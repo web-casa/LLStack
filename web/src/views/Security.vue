@@ -2,28 +2,31 @@
 <template>
   <Layout>
     <div class="page">
-      <div style="margin-bottom: 20px">
-        <h1 style="margin: 0; font-size: 22px; display: flex; align-items: center; gap: 8px">
-          🛡️ {{ $t('security.title') }}
-        </h1>
-        <p class="muted text-sm" style="margin: 4px 0 0 0">{{ $t('security.subtitle') }}</p>
+      <div class="page-head">
+        <div>
+          <h1>{{ $t('security.title') }}</h1>
+          <p class="muted text-sm" style="margin: 4px 0 0 0">{{ $t('security.subtitle') }}</p>
+        </div>
       </div>
 
       <div v-if="error" class="alert error">{{ error }}</div>
       <div v-if="notice" class="alert ok">{{ notice }}</div>
 
-      <!-- Site Seçim Kartı -->
+      <!-- Site Selection Card -->
       <div class="card">
-        <label style="margin: 0 0 6px 0; font-weight: 600">🌐 {{ $t('security.select_site_label') }}</label>
+        <label style="margin: 0 0 6px 0; font-weight: 600">{{ $t('security.select_site_label') }}</label>
         <select v-model="selectedSite" @change="loadSecurity" style="width: 100%; max-width: 400px">
           <option value="" disabled>{{ $t('security.select_site') }}</option>
           <option v-for="s in sites" :key="s.id" :value="s.id">{{ s.name }} ({{ s.id }})</option>
         </select>
       </div>
 
-      <!-- Site Seçilmemiş Durumu -->
+      <!-- Empty Selection State -->
       <div v-if="!selectedSite" class="card empty-state">
-        <div style="font-size: 40px; margin-bottom: 12px">🛡️</div>
+        <svg class="empty-glyph" viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <path d="M12 2.5l7.5 3.2v5.8c0 5.1-3.2 8.8-7.5 10.5-4.3-1.7-7.5-5.4-7.5-10.5V5.7L12 2.5z" />
+          <path d="M9 12l2 2 4-4" />
+        </svg>
         <p class="muted">{{ $t('security.select_site_prompt') }}</p>
       </div>
 
@@ -55,13 +58,15 @@
         >
           <div class="profile-header">
             <div>
-              <h3 style="margin: 0 0 4px 0; font-size: 17px">
-                {{ getProfileIcon(p.id) }} {{ p.label }}
+              <h3 style="margin: 0 0 4px 0; font-size: 16px; display: flex; align-items: center; gap: 8px">
+                <span class="badge mono">{{ getProfileTag(p.id) }}</span>
+                {{ p.label }}
               </h3>
               <p class="muted text-sm" style="margin: 0">{{ p.description }}</p>
             </div>
             <span v-if="currentProfile === p.id" class="badge ok">
-              ✓ {{ $t('security.active_badge') }}
+              <span class="status-dot"></span>
+              {{ $t('security.active_badge') }}
             </span>
           </div>
 
@@ -84,7 +89,7 @@
               :disabled="currentProfile === p.id || saving"
               @click="applyProfile(p.id)"
             >
-              {{ currentProfile === p.id ? '✓ ' + $t('security.active_badge') : '⚡ ' + $t('security.apply_button') }}
+              {{ currentProfile === p.id ? $t('security.active_badge') : $t('security.apply_button') }}
             </button>
           </div>
         </div>
@@ -113,10 +118,10 @@ const saving = ref(false)
 const error = ref('')
 const notice = ref('')
 
-function getProfileIcon(id) {
-  if (id === 'hardened') return '🔒'
-  if (id === 'balanced') return '⚖️'
-  return '🌱'
+function getProfileTag(id) {
+  if (id === 'hardened') return 'STRICT'
+  if (id === 'balanced') return 'BALANCED'
+  return 'BASE'
 }
 
 let loadSeq = 0
@@ -198,6 +203,10 @@ onMounted(fetchSites)
   text-align: center;
   padding: 48px 20px;
 }
+.empty-glyph {
+  color: var(--muted);
+  margin-bottom: 10px;
+}
 
 .security-grid {
   display: grid;
@@ -238,12 +247,12 @@ onMounted(fetchSites)
 
 .rule-code {
   font-size: 11.5px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
   padding: 3px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   display: inline-block;
-  color: #334155;
+  color: var(--ink-secondary);
   word-break: break-all;
 }
 </style>

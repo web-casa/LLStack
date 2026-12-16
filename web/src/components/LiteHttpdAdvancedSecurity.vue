@@ -629,13 +629,13 @@ onMounted(async () => {
 
 <style scoped>
 .m5-adv { display: flex; flex-direction: column; gap: 16px; }
-.flag-card { border-left: 4px solid #f59e0b; }
+.flag-card { border-color: var(--warn-border); background: var(--warn-soft); }
 .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
 .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
-.sub-box { padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: rgba(0, 0, 0, 0.015); }
-.sub-box h3 { margin: 0 0 8px; font-size: 14px; }
+.sub-box { padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.sub-box h3 { margin: 0 0 8px; font-size: 13.5px; }
 .kv-list { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
-.code-box { margin-top: 10px; padding: 10px; border-radius: 6px; background: #0f172a; color: #e2e8f0; font-size: 12px; overflow-x: auto; max-height: 220px; }
+.code-box { margin-top: 10px; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: #0c0c0f; color: #e4e4e7; font-size: 12px; overflow-x: auto; max-height: 220px; }
 .inline-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
 .row { display: flex; align-items: center; }
 .spacer { flex: 1; }

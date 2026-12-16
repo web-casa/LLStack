@@ -23,8 +23,8 @@
             </div>
             <div style="display: flex; align-items: center; gap: 12px;">
               <span class="badge" :class="app.status === 'active' ? 'ok' : 'error'">{{ app.status }}</span>
-              <button @click="restartApp(app.id)" class="btn" :title="$t('nodejs.restart_title')">🔄</button>
-              <button @click="deleteApp(app.id)" class="btn danger" :title="$t('nodejs.delete_title')">🗑️</button>
+              <button @click="restartApp(app.id)" class="btn" :title="$t('nodejs.restart_title')">{{ $t('server.restart') }}</button>
+              <button @click="deleteApp(app.id)" class="btn danger" :title="$t('nodejs.delete_title')">{{ $t('common.delete') }}</button>
             </div>
           </div>
         </div>

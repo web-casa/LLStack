@@ -903,19 +903,25 @@ onMounted(fetchSites)
   padding-bottom: 10px;
 }
 .tab-btn {
-  padding: 8px 14px;
+  padding: 7px 13px;
   border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--card);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
   color: var(--muted);
   cursor: pointer;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 500;
+  transition: all var(--t-fast) var(--ease-swiss);
+}
+.tab-btn:hover {
+  color: var(--ink);
+  background: var(--surface-hover);
 }
 .tab-btn.active {
   background: var(--primary);
   border-color: var(--primary);
-  color: #fff;
+  color: var(--primary-fg);
+  font-weight: 600;
 }
 .empty-box {
   text-align: center;
@@ -937,9 +943,9 @@ onMounted(fetchSites)
 }
 .kpi {
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 12px;
-  background: #f8fafc;
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  background: var(--surface-2);
 }
 .kpi-label {
   font-size: 12px;

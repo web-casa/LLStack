@@ -2,7 +2,12 @@
 <template>
   <Layout>
     <div class="page">
-      <h1>{{ $t('menu.files') }} <span style="font-size: 14px; color: var(--muted); font-weight: normal; margin-left: 8px;">{{ $t('filemanager.modern_file_manager') }}</span></h1>
+      <div class="page-head">
+        <div>
+          <h1>{{ $t('menu.files') }}</h1>
+          <p class="muted text-sm" style="margin: 4px 0 0 0">{{ $t('filemanager.modern_file_manager') }}</p>
+        </div>
+      </div>
       <div v-if="error" class="alert error">{{ error }}</div>
       <div v-if="notice" class="alert ok">{{ notice }}</div>
 
@@ -17,20 +22,20 @@
           </div>
           
           <!-- Breadcrumb -->
-          <div class="breadcrumb" style="flex: 1; display: flex; align-items: center; padding: 0 16px; background: var(--bg); border-radius: 6px; height: 38px; border: 1px solid var(--border);">
-            <span class="clickable" @click="goToPath('')">🏠 {{ $t('filemanager.root') }}</span>
+          <div class="breadcrumb" style="flex: 1; display: flex; align-items: center; padding: 0 14px; background: var(--surface-2); border-radius: var(--radius-sm); height: 36px; border: 1px solid var(--border); font-family: var(--font-mono); font-size: 12px;">
+            <span class="clickable" @click="goToPath('')">/ {{ $t('filemanager.root') }}</span>
             <span v-for="(p, i) in pathParts" :key="i">
-              <span style="margin: 0 8px; color: var(--muted);">/</span>
+              <span style="margin: 0 6px; color: var(--muted);">/</span>
               <span class="clickable" @click="goToPath(pathParts.slice(0, i+1).join('/'))">{{ p }}</span>
             </span>
           </div>
         </div>
 
-        <div class="row" style="border-top: 1px solid var(--border); padding-top: 16px;">
-          <button class="btn" @click="promptMkdir">📁 {{ $t('files.folder') }}</button>
-          <button class="btn" @click="promptNewFile">📄 {{ $t('filemanager.new_file') }}</button>
+        <div class="row" style="border-top: 1px solid var(--border); padding-top: 14px;">
+          <button class="btn" @click="promptMkdir">+ {{ $t('files.folder') }}</button>
+          <button class="btn" @click="promptNewFile">+ {{ $t('filemanager.new_file') }}</button>
           <div class="spacer"></div>
-          <button class="btn" @click="uploadInput.click()">⬆️ {{ $t('files.upload') }}</button>
+          <button class="btn primary" @click="uploadInput.click()">↑ {{ $t('files.upload') }}</button>
           <input ref="uploadInput" type="file" multiple style="display: none" @change="upload" />
         </div>
       </div>
@@ -38,12 +43,12 @@
       <!-- File List -->
       <div class="card" @dragover.prevent="dragOver = true" @dragleave.prevent="dragOver = false" @drop.prevent="handleDrop" :class="{'drag-active': dragOver}">
         <div v-if="dragOver" class="drag-overlay">{{ $t('filemanager.drop_files_to_upload') }}</div>
-        
-        <!-- Toplu İşlem Çubuğu -->
-        <div v-if="selected.length" style="padding: 12px; background: rgba(0,0,0,0.03); border-radius: 8px; margin-bottom: 16px; display: flex; gap: 12px; align-items: center;">
-          <span class="muted text-sm">{{ selected.length }} {{ $t('files.selected') || 'seçili' }}</span>
+
+        <!-- Bulk Action Bar -->
+        <div v-if="selected.length" style="padding: 10px 14px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); margin-bottom: 14px; display: flex; gap: 12px; align-items: center;">
+          <span class="muted text-sm mono">{{ selected.length }} selected</span>
           <div class="spacer"></div>
-          <button class="btn btn-sm btn-danger" @click="bulkRemove">🗑️ {{ $t('filemanager.delete') }}</button>
+          <button class="btn btn-sm danger" @click="bulkRemove">{{ $t('filemanager.delete') }}</button>
         </div>
         <table v-if="!loading" class="file-table">
           <thead>
@@ -60,15 +65,15 @@
           <tbody>
             <tr v-if="path !== ''" class="file-row">
               <td></td>
-              <td colspan="4" class="clickable" @click="goToPath(pathParts.slice(0, -1).join('/'))">📁 ..</td>
+              <td colspan="4" class="clickable mono" @click="goToPath(pathParts.slice(0, -1).join('/'))">../</td>
             </tr>
             <tr v-for="e in entries" :key="e.Path || e.path" class="file-row">
               <td style="text-align: center;">
                 <input type="checkbox" :value="e.Path || e.path" v-model="selected" />
               </td>
               <td>
-                <span v-if="e.IsDir" class="clickable" @click="enter(e)">📁 <strong>{{ e.Name || e.name }}</strong></span>
-                <span v-else>{{ iconFor(e.Name || e.name) }} {{ e.Name || e.name }}</span>
+                <span v-if="e.IsDir" class="clickable" @click="enter(e)"><span class="badge mono" style="margin-right: 6px">DIR</span><strong>{{ e.Name || e.name }}</strong></span>
+                <span v-else class="mono"><span class="badge" style="margin-right: 6px">{{ iconFor(e.Name || e.name) }}</span>{{ e.Name || e.name }}</span>
               </td>
               <td class="mono">{{ e.IsDir ? '—' : humanSize(e.Size ?? e.size) }}</td>
               <td class="muted">{{ new Date(e.ModTime || e.mod_time).toLocaleString() }}</td>
@@ -76,13 +81,13 @@
                 <div class="dropdown">
                   <button class="btn btn-sm">⋮</button>
                   <div class="dropdown-menu">
-                    <a v-if="!e.IsDir" @click.prevent="openEditor(e.Path || e.path)">✏️ {{ $t('filemanager.edit') }}</a>
-                    <a @click.prevent="promptRename(e.Path || e.path)">📝 {{ $t('filemanager.rename') }}</a>
-                    <a @click.prevent="promptCopy(e.Path || e.path)">📄 {{ $t('filemanager.copy') }}</a>
-                    <a @click.prevent="promptMove(e.Path || e.path)">🚚 {{ $t('filemanager.move') }}</a>
-                    <a v-if="!e.IsDir && isArchive(e.Name || e.name)" @click.prevent="extract(e.Path || e.path)">📦 {{ $t('filemanager.extract') }}</a>
-                    <a v-if="e.IsDir" @click.prevent="archiveDir(e.Path || e.path)">📦 {{ $t('filemanager.zip') }}</a>
-                    <a class="text-danger" @click.prevent="remove(e.Path || e.path)">🗑️ {{ $t('filemanager.delete') }}</a>
+                    <a v-if="!e.IsDir" @click.prevent="openEditor(e.Path || e.path)">{{ $t('filemanager.edit') }}</a>
+                    <a @click.prevent="promptRename(e.Path || e.path)">{{ $t('filemanager.rename') }}</a>
+                    <a @click.prevent="promptCopy(e.Path || e.path)">{{ $t('filemanager.copy') }}</a>
+                    <a @click.prevent="promptMove(e.Path || e.path)">{{ $t('filemanager.move') }}</a>
+                    <a v-if="!e.IsDir && isArchive(e.Name || e.name)" @click.prevent="extract(e.Path || e.path)">{{ $t('filemanager.extract') }}</a>
+                    <a v-if="e.IsDir" @click.prevent="archiveDir(e.Path || e.path)">{{ $t('filemanager.zip') }}</a>
+                    <a class="text-danger" @click.prevent="remove(e.Path || e.path)">{{ $t('filemanager.delete') }}</a>
                   </div>
                 </div>
               </td>
@@ -95,10 +100,10 @@
       <!-- Fullscreen Editor Modal -->
       <div v-if="editing" class="editor-modal">
         <div class="editor-header">
-          <h2 style="margin: 0; color: white;">✏️ {{ editing }}</h2>
+          <h2 class="mono" style="margin: 0; font-size: 13px;">{{ editing }}</h2>
           <div class="spacer"></div>
-          <button class="btn danger" @click="closeEditor">{{ $t('files.cancel') }}</button>
-          <button class="btn primary" @click="save">💾 {{ $t('files.save') }}</button>
+          <button class="btn btn-sm" @click="closeEditor">{{ $t('files.cancel') }}</button>
+          <button class="btn btn-sm primary" @click="save">{{ $t('files.save') }}</button>
         </div>
         <div ref="editorEl" class="editor-body"></div>
       </div>
@@ -107,14 +112,23 @@
 </template>
 
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, ref, computed } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import Layout from '../components/Layout.vue'
 import { api, b64decode, b64encode } from '../api'
 import { useI18n } from 'vue-i18n'
+import { useTheme } from '../stores/theme'
 
 const { t } = useI18n()
 const route = useRoute()
+const theme = useTheme()
+let monacoMod = null
+
+watch(() => theme.isDark, (dark) => {
+  if (monacoMod && editor) {
+    monacoMod.editor.setTheme(dark ? 'vs-dark' : 'vs')
+  }
+})
 
 const selected = ref([])
 
@@ -148,10 +162,10 @@ let fileMtime = ''
 const pathParts = computed(() => path.value ? path.value.split('/').filter(Boolean) : [])
 
 function iconFor(name) {
-  if (/\.(php|html|css|js|json|xml|yml|yaml|md|env|ini|conf|txt)$/i.test(name)) return '📄'
-  if (/\.(png|jpe?g|gif|webp|svg)$/i.test(name)) return '🖼️'
-  if (/\.(zip|tar|gz|rar)$/i.test(name)) return '📦'
-  return '📃'
+  if (/\.(php|html|css|js|json|xml|yml|yaml|md|env|ini|conf|txt)$/i.test(name)) return 'CODE'
+  if (/\.(png|jpe?g|gif|webp|svg)$/i.test(name)) return 'IMG'
+  if (/\.(zip|tar|gz|rar)$/i.test(name)) return 'ARC'
+  return 'FILE'
 }
 
 function isArchive(name) {
@@ -384,18 +398,22 @@ async function openEditor(relPath) {
     fileMtime = out.modified_at
     await nextTick()
     const { monaco, detectLanguage } = await import('../lib/monaco')
+    monacoMod = monaco
     const lang = detectLanguage(relPath)
     if (!editor) {
       editor = monaco.editor.create(editorEl.value, {
         value: b64decode(out.content_b64),
         language: lang,
-        theme: 'vs-dark',
+        theme: theme.isDark ? 'vs-dark' : 'vs',
+        fontFamily: "'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, Menlo, monospace",
+        fontSize: 13,
         automaticLayout: true,
         minimap: { enabled: false },
       })
     } else {
       editor.setValue(b64decode(out.content_b64))
       monaco.editor.setModelLanguage(editor.getModel(), lang)
+      monaco.editor.setTheme(theme.isDark ? 'vs-dark' : 'vs')
     }
   } catch (e) {
     error.value = e.message
@@ -476,7 +494,7 @@ onMounted(loadSites)
   font-size: 14px;
 }
 .clickable-row { cursor: pointer; transition: background 0.2s; }
-.clickable-row:hover { background: rgba(0,0,0,0.04); }
+.clickable-row:hover { background: var(--surface-subtle); }
 
 /* Dropdown */
 .dropdown { position: relative; display: inline-block; }
@@ -485,10 +503,10 @@ onMounted(loadSites)
   position: absolute;
   right: 0;
   top: 100%;
-  background: #fff;
+  background: var(--surface);
   min-width: 160px;
-  box-shadow: 0 4px 12px rgba(0,0,0,0.1);
-  border-radius: 6px;
+  box-shadow: var(--shadow-overlay);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   z-index: 10;
 }
@@ -501,25 +519,25 @@ onMounted(loadSites)
   font-size: 13px;
   cursor: pointer;
 }
-.dropdown-menu a:hover { background: var(--bg); }
-.text-danger { color: #dc3545 !important; }
+.dropdown-menu a:hover { background: var(--surface-hover); }
+.text-danger { color: var(--danger) !important; }
 
 /* Drag & Drop */
 .drag-active { border: 2px dashed var(--primary); position: relative; }
 .drag-overlay {
-  position: absolute; inset: 0; background: rgba(255,255,255,0.8);
+  position: absolute; inset: 0; background: color-mix(in srgb, var(--surface) 88%, transparent);
   display: flex; align-items: center; justify-content: center;
-  font-size: 20px; font-weight: bold; color: var(--primary); z-index: 5;
+  font-size: 16px; font-weight: 600; color: var(--ink); z-index: 5;
 }
 
 /* Modal Editor */
 .editor-modal {
-  position: fixed; inset: 0; background: #1e1e1e;
+  position: fixed; inset: 0; background: var(--bg);
   z-index: 9999; display: flex; flex-direction: column;
 }
 .editor-header {
-  padding: 16px 24px; background: #252526;
-  border-bottom: 1px solid #333; display: flex; align-items: center;
+  padding: 12px 20px; background: var(--surface-2); color: var(--ink);
+  border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 8px;
 }
 .editor-body { flex: 1; min-height: 0; }
 </style>

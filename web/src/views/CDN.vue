@@ -167,7 +167,7 @@ onMounted(load)
         <div class="card" style="text-align:center">
           <div style="font-size:32px;font-weight:700" :style="`color:${barColor(hitRatio)}`">{{ hitRatio }}%</div>
           <div class="muted">{{ $t('cdn.hit_ratio') }}</div>
-          <div style="background:#e5e7eb;border-radius:4px;height:8px;margin-top:6px">
+          <div style="background:var(--surface-subtle);border-radius:4px;height:6px;margin-top:6px">
             <div :style="`width:${hitRatio}%;background:${barColor(hitRatio)};height:8px;border-radius:4px`"></div>
           </div>
         </div>
@@ -213,7 +213,7 @@ onMounted(load)
               <td><span class="badge" :class="r.enabled?'ok':'error'">{{ r.enabled ? $t('cdn.on') : $t('cdn.off') }}</span></td>
               <td style="display:flex;gap:4px">
                 <button class="btn" style="padding:2px 8px" @click="openEdit(r)">{{ $t('cdn.edit_btn') }}</button>
-                <button class="btn danger" style="padding:2px 8px" @click="deleteRule(r.id)">✕</button>
+                <button class="btn danger" style="padding:2px 8px" @click="deleteRule(r.id)">×</button>
               </td>
             </tr>
             <tr v-if="!rules.length"><td colspan="5" class="muted">{{ $t('cdn.no_rules') }}</td></tr>

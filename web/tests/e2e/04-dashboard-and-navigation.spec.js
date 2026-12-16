@@ -36,5 +36,28 @@ test('04: primary routes render with zero JS/5xx errors across desktop (1440x900
     }
   }
 
+  // Verify V2-C Swiss Mono Ink Light/Dark toggle & persistence across reload.
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/', { waitUntil: 'domcontentloaded' })
+  const toggleBtn = page.locator('[data-testid="theme-toggle"]')
+  await expect(toggleBtn).toBeVisible()
+  const initiallyDark = await page.evaluate(() => document.documentElement.classList.contains('dark'))
+  await toggleBtn.click()
+  await expect.poll(() => page.evaluate(() => document.documentElement.classList.contains('dark'))).toBe(!initiallyDark)
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await expect.poll(() => page.evaluate(() => document.documentElement.classList.contains('dark'))).toBe(!initiallyDark)
+
+  // Verify zero horizontal overflow on dashboard after theme toggle.
+  const overflowX = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+  expect(overflowX).toBeLessThanOrEqual(0)
+
+  // Verify Command Palette (Ctrl+K) opens, filters, and closes cleanly with Escape.
+  await page.keyboard.press('Control+k')
+  await expect(page.locator('.cmdk-panel')).toBeVisible()
+  await page.locator('.cmdk-input').fill('sites')
+  await expect(page.locator('.cmdk-item').first()).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.cmdk-panel')).toBeHidden()
+
   trap.assertClean()
 })

@@ -2,7 +2,9 @@
 <template>
   <Layout>
     <div class="page">
-      <h1>{{ $t('menu.sites') }}</h1>
+      <div class="page-head">
+        <h1>{{ $t('menu.sites') }}</h1>
+      </div>
       <div v-if="error" class="alert error">{{ error }}</div>
       <div v-if="notice" class="alert ok">{{ notice }}</div>
 
@@ -14,10 +16,10 @@
             <input v-model="newSite.domain" :placeholder="$t('sites.placeholder_domain')" />
           </div>
           <div style="flex: 1">
-            <label>{{ $t('sites.app_type', 'Proje Tipi') }}</label>
+            <label>{{ $t('sites.app_type') }}</label>
             <select v-model="newSite.appType">
-              <option value="php">{{ $t('sites.app_php', 'Standart (PHP / HTML)') }}</option>
-              <option value="nodejs">{{ $t('sites.app_node', 'Node.js Uygulaması') }}</option>
+              <option value="php">{{ $t('sites.app_php') }}</option>
+              <option value="nodejs">{{ $t('sites.app_node') }}</option>
             </select>
           </div>
           <div style="flex: 1" v-if="newSite.appType === 'php'">
@@ -49,7 +51,7 @@
             </select>
           </div>
           <div style="flex: 1" v-if="newSite.appType === 'nodejs'">
-            <label>{{ $t('nodejs.port_label', 'Çalışma Portu') }}</label>
+            <label>{{ $t('nodejs.port_label') }}</label>
             <input v-model.number="newSite.nodePort" type="number" placeholder="3000" />
           </div>
           <button class="btn primary" @click="create" :disabled="busy">{{ $t('sites.create') }}</button>
@@ -75,37 +77,37 @@
               <td class="mono">{{ s.linux_user }}</td>
               <td><span class="badge" :class="s.status === 'active' ? 'ok' : 'warn'">{{ s.status }}</span></td>
               <td style="text-align: right; position: relative; display: flex; justify-content: flex-end; gap: 8px;">
-                <button class="btn btn-sm" @click="openBackupModal(s)">🗄️ {{ $t('sites.dropdown_backup') }}</button>
-                <router-link :to="'/sites/' + s.id + '/dashboard'" class="btn btn-sm primary">Yönet ➡</router-link>
+                <button class="btn btn-sm" @click="openBackupModal(s)">{{ $t('sites.dropdown_backup') }}</button>
+                <router-link :to="'/sites/' + s.id + '/dashboard'" class="btn btn-sm primary">{{ $t('sites.manage') }} →</router-link>
                 <div class="action-dropdown" @click.stop>
                   <button class="btn btn-sm action-btn" @click="toggleDropdown(s.id)">
-                    {{ $t('common.actions', 'Hızlı İşlemler') }} ▾
+                    {{ $t('common.actions') }} ▾
                   </button>
                   <div class="dropdown-menu" v-if="activeDropdown === s.id">
                     <button class="dropdown-item" @click="openWpModal(s); activeDropdown = null">
-                      <span>⚡</span> {{ $t('sites.install_wp') }}
+                      {{ $t('sites.install_wp') }}
                     </button>
                     <button class="dropdown-item" @click="openBackupModal(s); activeDropdown = null">
-                      <span>🗄️</span> {{ $t('sites.dropdown_backup') }}
+                      {{ $t('sites.dropdown_backup') }}
                     </button>
                     <router-link :to="'/sites/' + s.id + '/git'" class="dropdown-item">
-                      <span>🐙</span> {{ $t('sites.dropdown_git') }}
+                      {{ $t('sites.dropdown_git') }}
                     </router-link>
                     <router-link v-if="s.app_type === 'nodejs'" :to="'/sites/' + s.id + '/nodejs'" class="dropdown-item">
-                      <span>🟢</span> {{ $t('sites.dropdown_node') }}
+                      {{ $t('sites.dropdown_node') }}
                     </router-link>
                     <router-link :to="'/sites/' + s.id + '/staging'" class="dropdown-item">
-                      <span>🧪</span> {{ $t('sites.dropdown_staging') }}
+                      {{ $t('sites.dropdown_staging') }}
                     </router-link>
                     <router-link :to="'/sites/' + s.id + '/cloudflare'" class="dropdown-item">
-                      <span>☁️</span> {{ $t('sites.dropdown_cf') }}
+                      {{ $t('sites.dropdown_cf') }}
                     </router-link>
                     <router-link :to="'/sites/' + s.id + '/cdn'" class="dropdown-item">
-                      <span>⚡</span> {{ $t('sites.dropdown_cdn') }}
+                      {{ $t('sites.dropdown_cdn') }}
                     </router-link>
                     <div class="dropdown-divider"></div>
                     <button class="dropdown-item danger" @click="remove(s.id); activeDropdown = null">
-                      <span>🗑️</span> {{ $t('common.delete') }}
+                      {{ $t('common.delete') }}
                     </button>
                   </div>
                 </div>
@@ -120,20 +122,20 @@
       <div v-if="wpModal.open" class="modal-backdrop">
         <div class="modal-card">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px">
-            <h2 style="margin: 0">⚡ {{ $t('wp.modal_title') }} ({{ wpModal.site?.name }})</h2>
-            <button class="btn btn-sm" @click="wpModal.open = false">✕</button>
+            <h2 style="margin: 0">{{ $t('wp.modal_title') }} ({{ wpModal.site?.name }})</h2>
+            <button class="btn btn-sm ghost" @click="wpModal.open = false" aria-label="Close">×</button>
           </div>
 
           <div v-if="wpModal.result" class="alert ok">
-            <h4>🎉 {{ $t('wp.install_success') }}</h4>
+            <h4 style="margin: 0">{{ $t('wp.install_success') }}</h4>
             <p style="margin: 6px 0 0 0">{{ $t('wp.install_success_desc') }}</p>
-            <div class="mono" style="background: rgba(0,0,0,0.05); padding: 8px; border-radius: 6px; margin-top: 8px">
+            <div class="mono" style="background: var(--surface-subtle); border: 1px solid var(--border); padding: 10px 12px; border-radius: var(--radius-sm); margin-top: 8px">
               <div><strong>{{ $t('sites.db_name_label') }}</strong> {{ wpModal.result.db_name }}</div>
               <div><strong>{{ $t('sites.db_user_label') }}</strong> {{ wpModal.result.db_user }}</div>
             </div>
             <div style="margin-top: 10px">
               <a :href="'http://' + wpModal.site.name" target="_blank" class="btn primary btn-sm">
-                🌐 {{ $t('wp.open_site') }}
+                {{ $t('wp.open_site') }} ↗
               </a>
             </div>
           </div>
@@ -155,13 +157,13 @@
             </div>
 
             <div class="alert warn text-sm">
-              ℹ️ {{ $t('wp.modal_note') }}
+              {{ $t('wp.modal_note') }}
             </div>
 
             <div style="display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px">
               <button class="btn" @click="wpModal.open = false" :disabled="wpModal.busy">{{ $t('common.cancel') }}</button>
               <button class="btn primary" @click="installWordpress" :disabled="wpModal.busy">
-                {{ wpModal.busy ? $t('wp.installing') : '⚡ ' + $t('wp.start_install') }}
+                {{ wpModal.busy ? $t('wp.installing') : $t('wp.start_install') }}
               </button>
             </div>
           </template>
@@ -369,10 +371,10 @@ onMounted(load)
   background: var(--bg-body, #f8fafc);
 }
 .dropdown-item.danger {
-  color: #ef4444;
+  color: var(--danger);
 }
 .dropdown-item.danger:hover {
-  background: #fef2f2;
+  background: var(--danger-soft);
 }
 .dropdown-divider {
   height: 1px;

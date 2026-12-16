@@ -15,10 +15,10 @@
             </select>
           </div>
           <button class="btn primary" style="margin-top: 18px" @click="enableLE">
-            🔒 {{ $t('ssl.install_le') }}
+            {{ $t('ssl.install_le') }}
           </button>
           <button class="btn danger" style="margin-top: 18px" @click="disable">
-            🔓 {{ $t('ssl.disable_ssl') }}
+            {{ $t('ssl.disable_ssl') }}
           </button>
         </div>
       </div>

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 196 44" width="196" height="44" role="img" aria-label="LLStack">
+  <g transform="translate(2 4) scale(0.5625)">
+    <path d="M15.5 11h10L19 44h13.5l-2.2 10H6.5L15.5 11Z" fill="#059669"/>
+    <path d="M35.5 11h10L39 44h16.5l-2.2 10H26.5l9-43Z" fill="#10B981"/>
+  </g>
+  <text x="48" y="30" fill="#09090b" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="24" font-weight="800" letter-spacing="-0.8">LLStack</text>
+</svg>

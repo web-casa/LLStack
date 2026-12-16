@@ -4,9 +4,9 @@
       <h1>{{ $t('menu.sftp') }}</h1>
       <div v-if="error" class="alert error">{{ error }}</div>
       <div v-if="notice" class="alert ok">{{ notice }}</div>
-      <div v-if="createdCreds" class="alert warning" style="background:#fffbeb; color:#92400e; border:1px solid #fcd34d;">
+      <div v-if="createdCreds" class="alert warn">
         <strong>{{ $t('sftp.password_warning') }}</strong> {{ $t('sftp.password_desc') }}
-        <div class="mono" style="margin-top:6px; padding:6px 8px; background:#fef3c7; border-radius:4px">
+        <div class="mono" style="margin-top:6px; padding:8px 10px; background:var(--surface); border:1px solid var(--warn-border); border-radius:4px">
           <div>sftp -P {{ createdCreds.port }} {{ createdCreds.login_username }}@{{ hostName }}</div>
           <div style="margin-top:4px">Password: <strong>{{ createdCreds.password }}</strong></div>
         </div>
@@ -25,7 +25,7 @@
             <label>{{ $t('sftp.new_account') }}</label>
             <input v-model="newUser" :placeholder="$t('sftp.new_account_ph')" />
           </div>
-          <button class="btn primary" style="margin-top: 18px" :disabled="!siteId || !newUser" @click="createAccount">➕ {{ $t('sftp.create') }}</button>
+          <button class="btn primary" style="margin-top: 18px" :disabled="!siteId || !newUser" @click="createAccount">+ {{ $t('sftp.create') }}</button>
         </div>
         <div style="margin-top: 10px">
           <label>SSH Public Key (optional, Ed25519 / RSA / ECDSA)</label>

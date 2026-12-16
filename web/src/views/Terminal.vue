@@ -98,15 +98,29 @@
 </template>
 
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import Layout from '../components/Layout.vue'
 import { api } from '../api'
+import { useTheme } from '../stores/theme'
 
 const { t } = useI18n()
+const theme = useTheme()
+
+function xtermTheme() {
+  return theme.isDark
+    ? { background: '#09090b', foreground: '#fafafa', cursor: '#34d399', selectionBackground: 'rgba(52, 211, 153, 0.25)' }
+    : { background: '#0c0c0f', foreground: '#f4f4f5', cursor: '#10b981', selectionBackground: 'rgba(16, 185, 129, 0.25)' }
+}
+
+watch(() => theme.isDark, () => {
+  if (term) {
+    term.options.theme = xtermTheme()
+  }
+})
 const error = ref('')
 const notice = ref('')
 const enabled = ref(false)
@@ -232,8 +246,8 @@ async function connect() {
   term = new Terminal({
     cursorBlink: true,
     fontSize: 13,
-    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-    theme: { background: '#0b1120', foreground: '#e2e8f0' },
+    fontFamily: "'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
+    theme: xtermTheme(),
   })
   fitAddon = new FitAddon()
   term.loadAddon(fitAddon)
@@ -341,7 +355,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .page { display: flex; flex-direction: column; gap: 16px; }
 .page-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
-.security-banner { border-left: 4px solid #f59e0b; }
+.security-banner { border-color: var(--warn-border); background: var(--warn-soft); }
 .xterm-host { width: 100%; height: 460px; background: #0b1120; border-radius: 8px; padding: 8px; overflow: hidden; }
 .empty-box { text-align: center; padding: 36px 20px; }
 .inline-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }

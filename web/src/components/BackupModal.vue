@@ -2,19 +2,19 @@
   <div class="modal-backdrop" @click.self="emit('close')">
     <div class="modal-card backup-modal">
       <div class="bm-header">
-        <h2 style="margin: 0">🗄️ {{ $t('backups.modal_title') }} <span class="mono muted">{{ site.name }}</span></h2>
-        <button class="btn btn-sm" @click="emit('close')">✕</button>
+        <h2 style="margin: 0">{{ $t('backups.modal_title') }} <span class="mono muted">{{ site.name }}</span></h2>
+        <button class="btn btn-sm ghost" @click="emit('close')" aria-label="Close">×</button>
       </div>
 
       <div class="bm-tabs">
         <button :class="['bm-tab', tab === 'instant' && 'active']" @click="tab = 'instant'">
-          ⚡ {{ $t('backups.tab_instant') }}
+          {{ $t('backups.tab_instant') }}
         </button>
         <button :class="['bm-tab', tab === 'schedule' && 'active']" @click="tab = 'schedule'">
-          ⏱️ {{ $t('backups.tab_schedule') }}
+          {{ $t('backups.tab_schedule') }}
         </button>
         <button :class="['bm-tab', tab === 'history' && 'active']" @click="tab = 'history'">
-          🗂️ {{ $t('backups.tab_history') }}
+          {{ $t('backups.tab_history') }}
         </button>
       </div>
 
@@ -35,14 +35,14 @@
 
         <template v-else>
           <div v-if="run.state === 'done'" class="alert ok">
-            <strong>✅ {{ $t('backups.run_success') }}</strong>
+            <strong>{{ $t('backups.run_success') }}</strong>
             <div class="mono text-sm" style="margin-top: 6px">{{ run.rec?.location }}</div>
             <div class="muted text-sm" style="margin-top: 4px">
               {{ $t('backups.size') }}: {{ fmtBytes(run.rec?.size_bytes) }}
             </div>
           </div>
           <div v-else-if="run.state === 'failed'" class="alert error">
-            <strong>❌ {{ $t('backups.run_failed') }}</strong>
+            <strong>{{ $t('backups.run_failed') }}</strong>
             <div class="text-sm" style="margin-top: 6px">{{ run.message }}</div>
           </div>
           <div v-else-if="error" class="alert error">{{ error }}</div>
@@ -65,15 +65,15 @@
           <div style="margin: 14px 0">
             <label>{{ $t('backups.destination') }}</label>
             <select v-model="storage">
-              <option value="local">📁 {{ $t('backups.local_storage') }}</option>
-              <option value="s3">☁️ {{ $t('backups.s3_cloudflare_r2') }}</option>
+              <option value="local">{{ $t('backups.local_storage') }}</option>
+              <option value="s3">{{ $t('backups.s3_cloudflare_r2') }}</option>
             </select>
           </div>
 
           <div class="bm-actions">
             <button class="btn" @click="emit('close')">{{ $t('common.cancel') }}</button>
             <button class="btn primary" @click="start" :disabled="busy">
-              💾 {{ $t('backups.start_backup') }}
+              {{ $t('backups.start_backup') }}
             </button>
           </div>
         </template>
@@ -111,22 +111,22 @@
             </div>
           </div>
 
-          <div v-if="nextRun" class="bm-next-run">
-            ⏭️ {{ $t('backups.next_run', { time: nextRun.toLocaleString() }) }}
+          <div v-if="nextRun" class="bm-next-run mono">
+            {{ $t('backups.next_run', { time: nextRun.toLocaleString() }) }}
           </div>
         </template>
 
         <div class="bm-actions" style="margin-top: 14px">
           <button class="btn" @click="emit('close')">{{ $t('common.cancel') }}</button>
-          <button class="btn primary" @click="saveSchedule">⏱️ {{ $t('backups.save_schedule') }}</button>
+          <button class="btn primary" @click="saveSchedule">{{ $t('backups.save_schedule') }}</button>
         </div>
       </div>
 
-      <!-- ── Geçmiş ──────────────────────────────────────────────────────── -->
+      <!-- History -->
       <div v-else class="bm-body">
         <div class="bm-actions" style="margin-bottom: 10px">
           <span class="muted text-sm">{{ backups.length }} {{ $t('backups.history') }}</span>
-          <button class="btn btn-sm" @click="loadHistory">🔄 {{ $t('common.refresh') }}</button>
+          <button class="btn btn-sm" @click="loadHistory">{{ $t('common.refresh') }}</button>
         </div>
         <div class="bm-history">
           <table>
@@ -178,9 +178,9 @@ const busy = ref(false)
 const error = ref('')
 
 const kinds = computed(() => [
-  { value: 'full', icon: '💾', label: t('backups.bk_full'), desc: t('backups.bk_full_desc') },
-  { value: 'files', icon: '📁', label: t('backups.bk_files'), desc: t('backups.bk_files_desc') },
-  { value: 'db', icon: '🗃️', label: t('backups.bk_db'), desc: t('backups.bk_db_desc') },
+  { value: 'full', icon: 'FULL', label: t('backups.bk_full'), desc: t('backups.bk_full_desc') },
+  { value: 'files', icon: 'FS', label: t('backups.bk_files'), desc: t('backups.bk_files_desc') },
+  { value: 'db', icon: 'DB', label: t('backups.bk_db'), desc: t('backups.bk_db_desc') },
 ])
 
 function kindLabel(v) {
@@ -412,8 +412,8 @@ onUnmounted(stopTimers)
 }
 
 .bm-tab.active {
-  color: var(--accent, #2563eb);
-  border-bottom-color: var(--accent, #2563eb);
+  color: var(--ink);
+  border-bottom-color: var(--ink);
 }
 
 .bm-body {
@@ -440,8 +440,8 @@ onUnmounted(stopTimers)
 }
 
 .bm-kind.selected {
-  border-color: var(--accent, #2563eb);
-  background: rgba(37, 99, 235, 0.05);
+  border-color: var(--ink);
+  background: var(--surface-subtle);
 }
 
 .bm-kind-icon {
@@ -496,10 +496,10 @@ onUnmounted(stopTimers)
 }
 
 .spinner {
-  width: 44px;
-  height: 44px;
-  border: 4px solid var(--border-color, #e2e8f0);
-  border-top-color: var(--accent, #2563eb);
+  width: 40px;
+  height: 40px;
+  border: 3px solid var(--border);
+  border-top-color: var(--ink);
   border-radius: 50%;
   animation: bm-spin 1s linear infinite;
 }

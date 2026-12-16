@@ -75,7 +75,7 @@ onMounted(loadUsers)
               <option value="admin">{{ $t('users.role_admin') }}</option>
             </select>
           </div>
-          <button class="btn primary" style="margin-top: 18px" @click="createUser">➕ {{ $t('users.create_user') }}</button>
+          <button class="btn primary" style="margin-top: 18px" @click="createUser">+ {{ $t('users.create_user') }}</button>
         </div>
       </div>
 

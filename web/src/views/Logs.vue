@@ -6,9 +6,7 @@
       <div class="logs-header-card card">
         <div class="logs-title-row">
           <div>
-            <h1 style="margin: 0; font-size: 22px; display: flex; align-items: center; gap: 8px">
-              📡 {{ $t('logs.title') }}
-            </h1>
+            <h1 style="margin: 0; font-size: 20px;">{{ $t('logs.title') }}</h1>
             <p class="muted text-sm" style="margin: 4px 0 0 0">{{ $t('logs.subtitle') }}</p>
           </div>
 
@@ -27,7 +25,7 @@
             <label class="tool-label">{{ $t('logs.site_label') }}:</label>
             <select v-model="selectedSite" @change="restartTail" class="custom-select">
               <option value="" disabled>{{ $t('logs.select_site') }}</option>
-              <option v-for="s in sites" :key="s.id" :value="s.id">🌐 {{ s.name }}</option>
+              <option v-for="s in sites" :key="s.id" :value="s.id">{{ s.name }}</option>
             </select>
           </div>
 
@@ -39,14 +37,14 @@
                 :class="{ active: logType === 'access' }"
                 @click="switchType('access')"
               >
-                📄 {{ $t('logs.access_log') }}
+                {{ $t('logs.access_log') }}
               </button>
               <button
                 class="pill-tab"
                 :class="{ active: logType === 'error' }"
                 @click="switchType('error')"
               >
-                ⚠️ {{ $t('logs.error_log') }}
+                {{ $t('logs.error_log') }}
               </button>
             </div>
           </div>
@@ -54,65 +52,69 @@
           <!-- Anlık Filtreleme / Arama -->
           <div class="tool-item filter-wrapper">
             <div class="search-input-box">
-              <span class="search-icon">🔍</span>
+              <svg class="search-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.5" />
+                <path d="M10.5 10.5L14 14" stroke-linecap="round" />
+              </svg>
               <input
                 v-model="searchQuery"
                 type="text"
                 :placeholder="$t('logs.search_placeholder')"
                 class="search-input"
               />
-              <button v-if="searchQuery" @click="searchQuery = ''" class="clear-search-btn">✕</button>
+              <button v-if="searchQuery" @click="searchQuery = ''" class="clear-search-btn" aria-label="Clear">×</button>
             </div>
           </div>
 
           <!-- Aksiyon Butonları -->
           <div class="tool-actions">
-            <!-- Otomatik Kaydır -->
+            <!-- Auto Scroll -->
             <button
               class="btn btn-sm"
               :class="autoScroll ? 'primary' : ''"
               @click="autoScroll = !autoScroll"
               :title="autoScroll ? $t('logs.auto_scroll_on_title') : $t('logs.auto_scroll_off_title')"
             >
-              📌 {{ autoScroll ? $t('logs.auto_scroll_on') : $t('logs.auto_scroll_off') }}
+              {{ autoScroll ? $t('logs.auto_scroll_on') : $t('logs.auto_scroll_off') }}
             </button>
 
-            <!-- Duraklat / Devam Et -->
+            <!-- Pause / Resume -->
             <button
               class="btn btn-sm"
               :class="paused ? 'btn-success' : 'btn-warning'"
               @click="togglePause"
             >
-              {{ paused ? '▶️ ' + $t('logs.resume') : '⏸️ ' + $t('logs.pause') }}
+              {{ paused ? $t('logs.resume') : $t('logs.pause') }}
             </button>
 
-            <!-- Temizle -->
+            <!-- Clear -->
             <button class="btn btn-sm danger" @click="clearLogs">
-              🗑️ {{ $t('logs.clear') }}
+              {{ $t('logs.clear') }}
             </button>
 
-            <!-- İndir -->
+            <!-- Download -->
             <button class="btn btn-sm" @click="downloadLogs" :title="$t('logs.download_title')">
-              📥 {{ $t('logs.download') }}
+              {{ $t('logs.download') }}
             </button>
           </div>
         </div>
       </div>
 
-      <!-- Site Seçilmemiş Durumu -->
+      <!-- Empty Site State -->
       <div v-if="!selectedSite" class="empty-state card">
-        <div style="font-size: 40px; margin-bottom: 12px">📋</div>
+        <svg class="empty-glyph" viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <path d="M7 9l3 3-3 3M12 15h5" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
         <p class="muted">{{ $t('logs.select_site_prompt') }}</p>
       </div>
 
-      <!-- Terminal Konsolu -->
+      <!-- Log Stream Console -->
       <div v-else class="terminal-card" :class="{ fullscreen: isFullscreen }">
-        <!-- Terminal Üst Bar (macOS stili) -->
         <div class="terminal-topbar">
-          <div class="mac-buttons">
-            <span class="mac-btn red" @click="toggleFullscreen"></span>
-            <span class="mac-btn yellow" @click="clearLogs"></span>
-            <span class="mac-btn green" @click="togglePause"></span>
+          <div class="terminal-status-pill mono">
+            <span class="status-dot" :class="connected && !paused ? '' : 'warn'"></span>
+            <span>STREAM</span>
           </div>
 
           <div class="terminal-title mono">
@@ -123,8 +125,8 @@
           </div>
 
           <div class="terminal-tools">
-            <button class="icon-btn" @click="toggleFullscreen" :title="isFullscreen ? $t('logs.normal_size') : $t('logs.fullscreen')">
-              {{ isFullscreen ? '🗗' : '⛶' }}
+            <button class="icon-btn mono" @click="toggleFullscreen" :title="isFullscreen ? $t('logs.normal_size') : $t('logs.fullscreen')">
+              {{ isFullscreen ? 'EXIT' : 'FULL' }}
             </button>
           </div>
         </div>
@@ -410,15 +412,15 @@ onUnmounted(stopTail)
 }
 
 .stream-badge.live {
-  background: rgba(34, 197, 94, 0.15);
-  color: #16a34a;
-  border: 1px solid rgba(34, 197, 94, 0.3);
+  background: var(--ok-soft);
+  color: var(--ok);
+  border: 1px solid var(--ok-border);
 }
 
 .stream-badge.paused {
-  background: rgba(234, 179, 8, 0.15);
-  color: #ca8a04;
-  border: 1px solid rgba(234, 179, 8, 0.3);
+  background: var(--warn-soft);
+  color: var(--warn);
+  border: 1px solid var(--warn-border);
 }
 
 .pulse-dot {
@@ -450,29 +452,34 @@ onUnmounted(stopTail)
 }
 
 .tool-label {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
-  color: var(--text-muted, #64748b);
+  color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+  margin: 0;
 }
 
 .custom-select {
-  padding: 6px 12px;
-  font-size: 13px;
+  height: 30px;
+  padding: 0 26px 0 10px;
+  font-size: 12.5px;
   font-weight: 500;
-  border-radius: 8px;
-  border: 1px solid var(--border-color, #cbd5e1);
-  background: var(--bg-input, #ffffff);
-  color: var(--text-color, #1e293b);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background-color: var(--surface);
+  color: var(--ink);
   outline: none;
-  min-width: 180px;
+  min-width: 170px;
+  width: auto;
 }
 
 .pill-tabs {
   display: flex;
-  background: rgba(0, 0, 0, 0.05);
-  padding: 3px;
-  border-radius: 8px;
-  border: 1px solid rgba(0, 0, 0, 0.05);
+  background: var(--surface-subtle);
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
 }
 
 .pill-tab {
@@ -488,9 +495,8 @@ onUnmounted(stopTail)
 }
 
 .pill-tab.active {
-  background: var(--primary-color, #3b82f6);
-  color: #ffffff;
-  box-shadow: 0 2px 4px rgba(59, 130, 246, 0.25);
+  background: var(--primary);
+  color: var(--primary-fg);
 }
 
 .filter-wrapper {
@@ -514,12 +520,13 @@ onUnmounted(stopTail)
 
 .search-input {
   width: 100%;
-  padding: 6px 30px 6px 30px;
-  font-size: 13px;
-  border-radius: 8px;
-  border: 1px solid var(--border-color, #cbd5e1);
-  background: var(--bg-input, #ffffff);
-  color: var(--text-color, #1e293b);
+  height: 30px;
+  padding: 0 28px 0 30px;
+  font-size: 12.5px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
   outline: none;
 }
 
@@ -541,18 +548,25 @@ onUnmounted(stopTail)
   align-items: center;
 }
 
-/* Terminal Tasarımı */
+/* Swiss Obsidian Log Stream Console */
+.empty-state {
+  text-align: center;
+  padding: 48px 20px;
+}
+.empty-glyph {
+  color: var(--muted);
+  margin-bottom: 10px;
+}
 .terminal-card {
-  background: #090d16;
-  border-radius: 12px;
-  border: 1px solid #1e293b;
+  background: #09090b;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
   overflow: hidden;
-  box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.4);
   display: flex;
   flex-direction: column;
   height: calc(100vh - 280px);
   min-height: 520px;
-  transition: all 0.2s ease;
+  transition: border-color var(--t-fast) var(--ease-swiss);
 }
 
 .terminal-card.fullscreen {
@@ -560,66 +574,59 @@ onUnmounted(stopTail)
   inset: 12px;
   z-index: 2000;
   height: calc(100vh - 24px);
-  border-radius: 12px;
+  border-radius: var(--radius);
 }
 
 .terminal-topbar {
-  background: #131b2e;
-  padding: 10px 16px;
-  border-bottom: 1px solid #1e293b;
+  background: #111114;
+  padding: 9px 14px;
+  border-bottom: 1px solid #222227;
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
 
-.mac-buttons {
-  display: flex;
+.terminal-status-pill {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  color: #a1a1aa;
 }
-
-.mac-btn {
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-  display: inline-block;
-  cursor: pointer;
-}
-
-.mac-btn.red { background: #ef4444; }
-.mac-btn.yellow { background: #f59e0b; }
-.mac-btn.green { background: #10b981; }
 
 .terminal-title {
   font-size: 12px;
   font-weight: 600;
-  color: #94a3b8;
+  color: #a1a1aa;
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
-.terminal-title .sep { color: #475569; }
-.terminal-title .lines-count { color: #64748b; font-size: 11px; font-weight: normal; }
+.terminal-title .sep { color: #52525b; }
+.terminal-title .lines-count { color: #71717a; font-size: 11px; font-weight: normal; }
 
 .icon-btn {
   background: transparent;
-  border: 1px solid #334155;
-  color: #94a3b8;
-  border-radius: 6px;
-  padding: 2px 8px;
+  border: 1px solid #27272a;
+  color: #a1a1aa;
+  border-radius: var(--radius-xs);
+  padding: 3px 8px;
   cursor: pointer;
-  font-size: 14px;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
 }
-.icon-btn:hover { background: #1e293b; color: #f8fafc; }
+.icon-btn:hover { background: #1b1b20; color: #fafafa; border-color: #3f3f46; }
 
 .terminal-body {
   flex: 1;
   padding: 14px 18px;
   overflow-y: auto;
-  font-family: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', ui-monospace, SFMono-Regular, monospace;
-  font-size: 12.5px;
-  line-height: 1.6;
-  background: #090d16;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.65;
+  background: #09090b;
 }
 
 .terminal-row {

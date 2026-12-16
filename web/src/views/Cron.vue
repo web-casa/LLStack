@@ -16,7 +16,7 @@
       <div class="card">
         <div class="row" style="align-items: flex-end">
           <div style="flex: 2; min-width: 240px">
-            <label style="margin: 0 0 6px 0; font-weight: 600">🌐 {{ $t('cron.select_site_label') }}</label>
+            <label style="margin: 0 0 6px 0; font-weight: 600">{{ $t('cron.select_site_label') }}</label>
             <select v-model="selectedSite" @change="loadCrons" style="width: 100%">
               <option value="" disabled>{{ $t('cron.select_site') }}</option>
               <option v-for="s in sites" :key="s.id" :value="s.id">{{ s.name }} ({{ s.id }})</option>
@@ -24,7 +24,7 @@
           </div>
           <div style="flex: 1; display: flex; justify-content: flex-end">
             <button v-if="selectedSite" class="btn primary" @click="openCreateModal">
-              ➕ {{ $t('cron.add_job') }}
+              + {{ $t('cron.add_job') }}
             </button>
           </div>
         </div>
@@ -52,7 +52,7 @@
         </div>
 
         <div v-if="jobs.length === 0" class="empty-state" style="padding: 32px">
-          <div style="font-size: 32px; margin-bottom: 8px">📭</div>
+          <div class="mono muted" style="font-size: 11px; letter-spacing: 0.08em; margin-bottom: 8px">NO CRON JOBS</div>
           <p class="muted">{{ $t('cron.no_jobs') }}</p>
           <button class="btn primary btn-sm" style="margin-top: 10px" @click="openCreateModal">
             {{ $t('cron.add_first_job') }}
@@ -90,7 +90,7 @@
                   ▶ {{ $t('cron.run_now') }}
                 </button>
                 <button class="btn danger btn-sm" @click="deleteJob(j.id)" :title="$t('cron.delete_job_title')">
-                  🗑️ {{ $t('common.delete') }}
+                  {{ $t('common.delete') }}
                 </button>
               </td>
             </tr>
@@ -103,7 +103,7 @@
         <div class="modal-card">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px">
             <h3 style="margin: 0">⏰ {{ $t('cron.create_title') }}</h3>
-            <button class="btn btn-sm" @click="showModal = false">✕</button>
+            <button class="btn btn-sm" @click="showModal = false">×</button>
           </div>
 
           <form @submit.prevent="saveJob">
@@ -137,7 +137,7 @@
             <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px">
               <button type="button" class="btn" @click="showModal = false" :disabled="saving">{{ $t('common.cancel') }}</button>
               <button type="submit" class="btn primary" :disabled="saving">
-                {{ saving ? $t('common.saving') : '💾 ' + $t('common.save') }}
+                {{ saving ? $t('common.saving') : $t('common.save') }}
               </button>
             </div>
           </form>
@@ -271,21 +271,21 @@ onMounted(fetchSites)
 }
 
 .cron-pill {
-  background: #f1f5f9;
-  border: 1px solid #e2e8f0;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
   padding: 3px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   font-size: 12px;
-  color: #334155;
+  color: var(--ink-secondary);
 }
 
 .command-box {
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
   padding: 4px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   font-size: 12px;
-  color: #0f172a;
+  color: var(--ink);
   word-break: break-all;
   display: inline-block;
   max-width: 460px;
@@ -298,19 +298,20 @@ onMounted(fetchSites)
 }
 
 .preset-btn {
-  background: #f1f5f9;
-  border: 1px solid #e2e8f0;
-  border-radius: 6px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
   padding: 3px 8px;
   font-size: 11px;
-  color: #475569;
+  color: var(--muted);
   cursor: pointer;
   transition: all 0.15s ease;
 }
 
 .preset-btn:hover {
-  background: #e2e8f0;
-  color: #1e293b;
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--ink);
 }
 
 .modal-backdrop {

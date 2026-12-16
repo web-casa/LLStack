@@ -7,7 +7,7 @@
 
       <div class="card">
         <div class="row">
-          <button class="btn primary" :disabled="busy" @click="scan">🔍 {{ $t('drift.scan') }}</button>
+          <button class="btn primary" :disabled="busy" @click="scan">{{ $t('drift.scan') }}</button>
           <label style="margin: 0 8px">
             <input type="checkbox" v-model="autoRepair" @change="setAuto" style="width: auto" />
             {{ $t('drift.auto_repair') }}
@@ -26,7 +26,7 @@
               <td class="muted mono" style="max-width: 180px; overflow: hidden">{{ e.expected }}</td>
               <td class="mono">{{ e.actual }}</td>
               <td><span class="badge" :class="e.severity === 'critical' ? 'err' : 'warn'">{{ e.severity }}</span></td>
-              <td><button class="btn" @click="repair(e.site_id)">🔧 {{ $t('drift.repair') }}</button></td>
+              <td><button class="btn" @click="repair(e.site_id)">{{ $t('drift.repair') }}</button></td>
             </tr>
             <tr v-if="!events.length"><td colspan="6" class="muted">{{ $t('drift.no_drifts') }}</td></tr>
           </tbody>

@@ -48,12 +48,12 @@
             <label>{{ $t('databases.new_db_name') }}</label>
             <input v-model="newDb" :placeholder="$t('databases.placeholder_db')" />
           </div>
-          <button class="btn primary" style="margin-top: 18px" @click="createDb">➕ {{ $t('databases.add_db') }}</button>
+          <button class="btn primary" style="margin-top: 18px" @click="createDb">+ {{ $t('databases.add_db') }}</button>
           <div style="flex: 1; min-width: 160px">
             <label>{{ $t('databases.new_user') }}</label>
             <input v-model="newUser" :placeholder="$t('databases.placeholder_user')" />
           </div>
-          <button class="btn primary" style="margin-top: 18px" @click="createUser">➕ {{ $t('databases.add_user') }}</button>
+          <button class="btn primary" style="margin-top: 18px" @click="createUser">+ {{ $t('databases.add_user') }}</button>
         </div>
       </div>
 
@@ -74,10 +74,10 @@
               <td class="mono">{{ d.name }}</td>
               <td><span class="badge">{{ d.engine || 'mariadb' }}</span></td>
               <td>{{ d.charset }}</td>
-              <td>
-                <button class="btn" @click="selectForQuery(d)">🔍 {{ $t('databases.query_btn') }}</button>
-                <button class="btn" @click="openAdminer(d)">🔌 {{ $t('databases.open_adminer') }}</button>
-                <button class="btn danger" @click="dropDb(d)">{{ $t('common.delete') }}</button>
+              <td style="display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap">
+                <button class="btn btn-sm" @click="selectForQuery(d)">{{ $t('databases.query_btn') }}</button>
+                <button class="btn btn-sm" @click="openAdminer(d)">{{ $t('databases.open_adminer') }}</button>
+                <button class="btn btn-sm danger" @click="dropDb(d)">{{ $t('common.delete') }}</button>
               </td>
             </tr>
             <tr v-if="!dbs.length"><td colspan="4" class="muted">{{ $t('databases.no_db') }}</td></tr>
@@ -102,10 +102,10 @@
               <td class="mono">{{ u.username }}</td>
               <td><span class="badge">{{ u.engine || 'mariadb' }}</span></td>
               <td>{{ u.host }}</td>
-              <td>
-                <button class="btn" @click="grant(u)">🔑 {{ $t('databases.grant') }}</button>
-                <button class="btn" @click="resetPw(u)">🔁 {{ $t('databases.password') }}</button>
-                <button class="btn danger" @click="dropUser(u)">{{ $t('common.delete') }}</button>
+              <td style="display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap">
+                <button class="btn btn-sm" @click="grant(u)">{{ $t('databases.grant') }}</button>
+                <button class="btn btn-sm" @click="resetPw(u)">{{ $t('databases.password') }}</button>
+                <button class="btn btn-sm danger" @click="dropUser(u)">{{ $t('common.delete') }}</button>
               </td>
             </tr>
             <tr v-if="!users.length"><td colspan="4" class="muted">{{ $t('databases.no_users') }}</td></tr>
@@ -116,7 +116,7 @@
       <!-- Read-Only SQL Console -->
       <div class="card">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px">
-          <h2 style="margin: 0">🔍 {{ $t('databases.sql_console_title') }}</h2>
+          <h2 style="margin: 0">{{ $t('databases.sql_console_title') }}</h2>
           <span class="badge ok">{{ $t('databases.sql_readonly_badge') }}</span>
         </div>
         <p class="muted text-sm" style="margin-top: 0">{{ $t('databases.sql_console_desc') }}</p>
@@ -177,7 +177,7 @@
       <!-- Per-User Valkey / Redis Isolation -->
       <div class="card">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px">
-          <h2 style="margin: 0">⚡ {{ $t('databases.redis_title') }}</h2>
+          <h2 style="margin: 0">{{ $t('databases.redis_title') }}</h2>
           <span class="badge" :class="redisState?.active ? 'ok' : (redisState?.enabled ? 'warn' : '')">
             {{ redisState?.active ? $t('databases.redis_active') : (redisState?.enabled ? $t('databases.redis_enabled') : $t('databases.redis_disabled')) }}
           </span>
@@ -199,10 +199,10 @@
               {{ redisState.enabled ? $t('databases.redis_update') : $t('databases.redis_enable') }}
             </button>
             <button v-if="redisState.enabled" class="btn" @click="enableRedis(true)" :disabled="redisBusy">
-              🔁 {{ $t('databases.redis_rotate_pw') }}
+              {{ $t('databases.redis_rotate_pw') }}
             </button>
             <button v-if="redisState.enabled" class="btn" @click="loadRedis(true)" :disabled="redisBusy">
-              🩺 PING
+              PING
             </button>
             <button v-if="redisState.enabled" class="btn danger" @click="disableRedis" :disabled="redisBusy">
               {{ $t('databases.redis_disable') }}

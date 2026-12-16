@@ -1,10 +1,8 @@
 <template>
   <Layout>
     <div class="page">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px;">
-        <h1 style="margin: 0; display: flex; align-items: center; gap: 8px;">
-          🖥️ {{ $t('server.title') }}
-        </h1>
+      <div class="page-head">
+        <h1>{{ $t('server.title') }}</h1>
       </div>
 
       <div v-if="loadError" class="alert error" style="margin-bottom: 16px">{{ loadError }}</div>
@@ -15,22 +13,22 @@
 
           <!-- Kaynak Metrikleri -->
           <div class="card" v-if="metrics">
-            <h2>📊 {{ $t('server.metrics') }}</h2>
+            <h2>{{ $t('server.metrics') }}</h2>
             <div class="metrics-row">
               <div class="metric-box">
                 <div class="metric-title">{{ $t('dashboard.cpu_usage') }}</div>
-                <div class="metric-value">{{ metrics.cpu_percent.toFixed(1) }}%</div>
-                <div class="progress-bar"><div class="fill" :style="{width: metrics.cpu_percent + '%', background: metrics.cpu_percent > 85 ? '#ef4444' : metrics.cpu_percent > 60 ? '#f59e0b' : 'var(--primary)'}"></div></div>
+                <div class="metric-value tabular">{{ metrics.cpu_percent.toFixed(1) }}%</div>
+                <div class="progress-bar"><div class="fill" :style="{width: metrics.cpu_percent + '%', background: metrics.cpu_percent > 85 ? 'var(--danger)' : metrics.cpu_percent > 60 ? 'var(--warn)' : 'var(--primary)'}"></div></div>
               </div>
               <div class="metric-box">
                 <div class="metric-title">{{ $t('dashboard.ram_usage') }} ({{ metrics.ram_used_mb }}MB / {{ metrics.ram_total_mb }}MB)</div>
-                <div class="metric-value">{{ metrics.ram_percent.toFixed(1) }}%</div>
-                <div class="progress-bar"><div class="fill" :style="{width: metrics.ram_percent + '%', background: metrics.ram_percent > 90 ? '#ef4444' : metrics.ram_percent > 70 ? '#f59e0b' : 'var(--primary)'}"></div></div>
+                <div class="metric-value tabular">{{ metrics.ram_percent.toFixed(1) }}%</div>
+                <div class="progress-bar"><div class="fill" :style="{width: metrics.ram_percent + '%', background: metrics.ram_percent > 90 ? 'var(--danger)' : metrics.ram_percent > 70 ? 'var(--warn)' : 'var(--primary)'}"></div></div>
               </div>
               <div class="metric-box">
                 <div class="metric-title">Disk ({{ metrics.disk_used_gb }}GB / {{ metrics.disk_total_gb }}GB)</div>
-                <div class="metric-value">{{ metrics.disk_percent.toFixed(1) }}%</div>
-                <div class="progress-bar"><div class="fill" :style="{width: metrics.disk_percent + '%', background: metrics.disk_percent > 90 ? '#ef4444' : 'var(--primary)'}"></div></div>
+                <div class="metric-value tabular">{{ metrics.disk_percent.toFixed(1) }}%</div>
+                <div class="progress-bar"><div class="fill" :style="{width: metrics.disk_percent + '%', background: metrics.disk_percent > 90 ? 'var(--danger)' : 'var(--primary)'}"></div></div>
               </div>
             </div>
             <div class="muted text-sm" style="margin-top: 16px;">{{ $t('server.uptime') }}: {{ formatUptime(metrics.uptime_sec) }}</div>
@@ -39,7 +37,7 @@
           <!-- Güvenlik Duvarı -->
           <div class="card">
             <div style="display: flex; justify-content: space-between; align-items: center;">
-              <h2 style="margin: 0;">🛡️ {{ $t('server.firewall_title') }}</h2>
+              <h2 style="margin: 0;">{{ $t('server.firewall_title') }}</h2>
               <button class="btn btn-sm" @click="showAddRule = true">{{ $t('server.fw_add_btn') }}</button>
             </div>
 
@@ -101,11 +99,11 @@
             </div>
           </div>
 
-          <!-- SSH Port Değiştir -->
+          <!-- Change SSH Port -->
           <div class="card">
-            <h2>🔑 {{ $t('server.ssh_title') }}</h2>
+            <h2>{{ $t('server.ssh_title') }}</h2>
             <div class="alert warn text-sm" style="margin-bottom: 16px;">
-              ⚠️ <strong>Dikkat:</strong> {{ $t('server.ssh_warn') }}
+              <strong>{{ $t('server.warning_prefix') }}</strong> {{ $t('server.ssh_warn') }}
             </div>
             <div style="display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap;">
               <div>
@@ -123,9 +121,9 @@
             <div v-if="sshMsg" class="text-sm" :class="sshOk ? 'text-success' : 'text-error'" style="margin-top: 8px;">{{ sshMsg }}</div>
           </div>
 
-          <!-- Panel Port Değiştir -->
+          <!-- Change Panel Port -->
           <div class="card">
-            <h2>⚙️ {{ $t('server.panel_title') }}</h2>
+            <h2>{{ $t('server.panel_title') }}</h2>
             <div class="alert info text-sm" style="margin-bottom: 16px;">
               {{ $t('server.panel_info') }}
             </div>
@@ -146,16 +144,16 @@
         <!-- Sağ kolon: Servisler -->
         <div style="flex: 1; display: flex; flex-direction: column; gap: 16px;">
           <div class="card">
-            <h2>⚙️ {{ $t('server.services') }}</h2>
+            <h2>{{ $t('server.services') }}</h2>
             <div class="service-list">
               <div class="service-item" v-for="(status, name) in services" :key="name">
-                <span style="text-transform: capitalize; font-weight: 500;">{{ name }}</span>
+                <span class="mono" style="font-weight: 500;">{{ name }}</span>
                 <div style="display: flex; gap: 8px; align-items: center;">
-                  <span class="badge" :class="status === 'active' ? 'ok' : 'error'">{{ status }}</span>
+                  <span class="badge" :class="status === 'active' ? 'ok' : 'err'">{{ status }}</span>
                   <button v-if="name === 'fail2ban'" class="btn btn-sm" @click="toggleFail2ban(status)">
-                    {{ status === 'active' ? 'Kapat' : 'Aç' }}
+                    {{ status === 'active' ? $t('server.disable') : $t('server.enable') }}
                   </button>
-                  <button class="btn btn-sm" @click="restartService(name)" title="Yeniden Başlat">🔄</button>
+                  <button class="btn btn-sm" @click="restartService(name)" :title="$t('server.restart')">{{ $t('server.restart') }}</button>
                 </div>
               </div>
             </div>
@@ -163,7 +161,7 @@
 
           <!-- Server Info -->
           <div class="card">
-            <h2>ℹ️ {{ $t('server.server_info') }}</h2>
+            <h2>{{ $t('server.server_info') }}</h2>
             <div class="info-row"><span class="muted text-sm">Host</span><strong>{{ currentHost }}</strong></div>
             <div class="info-row"><span class="muted text-sm">SSH Port</span><strong>{{ sshOldPort }}</strong></div>
             <div class="info-row"><span class="muted text-sm">Panel Port</span><strong>{{ currentPort }}</strong></div>
@@ -213,7 +211,7 @@ const panelOk      = ref(false)
 function formatUptime(seconds) {
   const d = Math.floor(seconds / (3600 * 24))
   const h = Math.floor(seconds % (3600 * 24) / 3600)
-  return `${d} Gün ${h} Saat`
+  return `${d}d ${h}h`
 }
 
 async function loadData() {
@@ -355,28 +353,25 @@ onUnmounted(() => {
 @media (max-width: 900px) { .dashboard-grid { flex-direction: column; } }
 .metrics-row { display: flex; gap: 16px; margin-top: 16px; }
 @media (max-width: 700px) { .metrics-row { flex-direction: column; } }
-.metric-box { background: rgba(0,0,0,0.02); padding: 16px; border-radius: 8px; flex: 1; }
-.metric-title { font-size: 13px; color: var(--muted); margin-bottom: 8px; }
-.metric-value { font-size: 24px; font-weight: bold; margin-bottom: 12px; }
-.progress-bar { width: 100%; height: 6px; background: #e2e8f0; border-radius: 4px; overflow: hidden; }
+.metric-box { background: var(--surface-2); border: 1px solid var(--border); padding: 16px; border-radius: var(--radius-sm); flex: 1; }
+.metric-title { font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 8px; }
+.metric-value { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 12px; }
+.progress-bar { width: 100%; height: 4px; background: var(--surface-subtle); border-radius: 2px; overflow: hidden; }
 .progress-bar .fill { height: 100%; transition: width 0.3s ease, background 0.3s ease; }
-.service-list { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
-.service-item { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border-color); }
+.service-list { display: flex; flex-direction: column; gap: 2px; margin-top: 12px; }
+.service-item { display: flex; justify-content: space-between; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--border); }
 .service-item:last-child { border-bottom: none; }
-.fw-table { width: 100%; border-collapse: collapse; font-size: 14px; }
-.fw-table th { text-align: left; padding: 6px 8px; border-bottom: 2px solid var(--border-color); font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
-.fw-table td { padding: 8px 8px; border-bottom: 1px solid var(--border-color); }
+.fw-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.fw-table th { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.fw-table td { padding: 9px 10px; border-bottom: 1px solid var(--border); }
 .fw-table tr:last-child td { border-bottom: none; }
-.add-rule-form { margin-top: 16px; padding: 16px; background: rgba(0,0,0,0.03); border-radius: 8px; border: 1px solid var(--border-color); }
-.info-row { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--border-color); font-size: 14px; }
+.add-rule-form { margin-top: 16px; padding: 16px; background: var(--surface-2); border-radius: var(--radius-sm); border: 1px solid var(--border); }
+.info-row { display: flex; justify-content: space-between; padding: 9px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
 .info-row:last-child { border-bottom: none; }
-.form-label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
-.btn-danger { background: #ef4444; color: white; border-color: #ef4444; }
-.btn-danger:hover { background: #dc2626; }
-.btn-secondary { background: transparent; border: 1px solid var(--border-color); }
-.text-success { color: #16a34a; }
-.text-error { color: #ef4444; }
-.alert { padding: 10px 14px; border-radius: 6px; }
-.alert.warn { background: #fef3c7; border: 1px solid #f59e0b; color: #92400e; }
-.alert.info { background: #eff6ff; border: 1px solid #3b82f6; color: #1e40af; }
+.form-label { display: block; font-size: 11.5px; color: var(--muted); margin: 0 0 4px; }
+.btn-danger { color: var(--danger); border-color: var(--danger-border); background: transparent; }
+.btn-danger:hover:not(:disabled) { background: var(--danger-soft); border-color: var(--danger); }
+.btn-secondary { background: transparent; border: 1px solid var(--border); }
+.text-success { color: var(--ok); }
+.text-error { color: var(--danger); }
 </style>

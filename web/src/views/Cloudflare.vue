@@ -1,16 +1,16 @@
 <template>
   <Layout>
     <div class="page">
-      <h1>☁️ Cloudflare Yönetimi</h1>
+      <h1>Cloudflare Yönetimi</h1>
       <div v-if="notice" class="alert ok">{{ notice }}</div>
       <div v-if="error" class="alert error">{{ error }}</div>
 
       <!-- Global Hesap Kartı -->
       <div class="card" style="margin-bottom:20px">
         <h2 style="display:flex;align-items:center;gap:12px;margin:0">
-          🔑 Global Hesap Ayarları 
-          <span v-if="isConnected" class="badge ok" style="font-size:12px;font-weight:normal">✅ Bağlı</span>
-          <span v-else class="badge err" style="font-size:12px;font-weight:normal">🔴 Bağlı Değil</span>
+          Global Hesap Ayarları 
+          <span v-if="isConnected" class="badge ok" style="font-size:12px;font-weight:normal">Bağlı</span>
+          <span v-else class="badge err" style="font-size:12px;font-weight:normal">Bağlı Değil</span>
         </h2>
         <p class="muted text-sm" style="margin-bottom:12px">
           Tüm siteler bu hesap üzerinden yönetilir. Belirli bir site için ayrı token tanımlamak mümkündür.
@@ -27,13 +27,13 @@
         </div>
         <div style="display:flex;gap:10px;margin-top:14px;align-items:center">
           <button class="btn primary" @click="saveAccount" :disabled="saving">
-            {{ saving ? 'Kaydediliyor…' : '💾 Kaydet' }}
+            {{ saving ? 'Kaydediliyor…' : 'Kaydet' }}
           </button>
           <button v-if="isConnected" class="btn" @click="verifyToken" :disabled="verifying">
-            {{ verifying ? 'Doğrulanıyor…' : '✅ Token Doğrula' }}
+            {{ verifying ? 'Doğrulanıyor…' : 'Token Doğrula' }}
           </button>
           <button v-if="isConnected" class="btn" @click="loadZones" :disabled="loadingZones">
-            {{ loadingZones ? 'Yükleniyor…' : '🌐 Zone Listesi Yenile' }}
+            {{ loadingZones ? 'Yükleniyor…' : 'Zone Listesi Yenile' }}
           </button>
           <button v-if="isConnected" class="btn danger" style="margin-left:auto" @click="disconnectAccount" :disabled="saving">
             Bağlantıyı Kes
@@ -51,10 +51,10 @@
                 <td class="muted">{{ z.plan?.name || '—' }}</td>
                 <td style="text-align:right">
                   <template v-if="getSiteByDomain(z.name)">
-                    <span v-if="hasZoneMapping(getSiteByDomain(z.name).id, z.id)" class="badge ok">✅ Panele Ekli</span>
-                    <button v-else class="btn primary btn-sm" @click="autoMapSite(getSiteByDomain(z.name).id, z.id)">🔗 Eşleştir</button>
+                    <span v-if="hasZoneMapping(getSiteByDomain(z.name).id, z.id)" class="badge ok">Panele Ekli</span>
+                    <button v-else class="btn primary btn-sm" @click="autoMapSite(getSiteByDomain(z.name).id, z.id)">Eşleştir</button>
                   </template>
-                  <button v-else class="btn primary btn-sm" @click="openImportModal(z)">⬇️ İçe Aktar</button>
+                  <button v-else class="btn primary btn-sm" @click="openImportModal(z)">İçe Aktar</button>
                 </td>
               </tr>
             </tbody>
@@ -75,13 +75,13 @@
           <div v-if="siteId" style="flex:2">
             <label style="display:flex;justify-content:space-between">
               Zone ID
-              <a v-if="!siteCF.zone_id && isConnected" href="#" @click.prevent="findAndMapZone" style="font-size:12px;text-decoration:none">🔍 Bul ve Eşleştir</a>
+              <a v-if="!siteCF.zone_id && isConnected" href="#" @click.prevent="findAndMapZone" style="font-size:12px;text-decoration:none">Bul ve Eşleştir</a>
             </label>
             <input v-model="siteCF.zone_id" placeholder="xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" />
           </div>
           <div v-if="siteId" style="flex:1;display:flex;align-items:center;gap:8px;padding-top:18px">
             <input type="checkbox" v-model="siteCF.proxy_enabled" id="proxy" style="width:auto" />
-            <label for="proxy" style="margin:0">Proxy (🟠)</label>
+            <label for="proxy" style="margin:0">Proxy</label>
           </div>
           <button v-if="siteId" class="btn primary" style="margin-top:18px" @click="saveSiteCF">Kaydet</button>
         </div>
@@ -101,7 +101,7 @@
 
         <!-- ── DNS Kayıtları ── -->
         <div v-if="activeTab === 'dns'" class="card">
-          <h2>📡 DNS Kayıtları</h2>
+          <h2>DNS Kayıtları</h2>
           <!-- Yeni Kayıt Formu -->
           <div class="row" style="gap:8px;margin-bottom:14px;flex-wrap:wrap">
             <select v-model="newRec.type" style="width:90px">
@@ -124,7 +124,7 @@
                 <td class="mono">{{ rec.name }}</td>
                 <td class="mono" style="max-width:220px;overflow:hidden;text-overflow:ellipsis">{{ rec.content }}</td>
                 <td class="muted">{{ rec.ttl === 1 ? 'Auto' : rec.ttl }}</td>
-                <td>{{ rec.proxied ? '🟠' : '⚫' }}</td>
+                <td>{{ rec.proxied ? 'PROXIED' : 'DNS ONLY' }}</td>
                 <td class="muted" style="font-size:12px">{{ rec.modified?.split('T')[0] || '—' }}</td>
                 <td><button class="btn danger btn-sm" @click="deleteDNS(rec.id)">Sil</button></td>
               </tr>
@@ -135,7 +135,7 @@
 
         <!-- ── Zone Ayarları ── -->
         <div v-if="activeTab === 'settings'" class="card">
-          <h2>⚙️ Zone Ayarları</h2>
+          <h2>Zone Ayarları</h2>
           <div v-if="zoneSettings && zoneSettings.error" class="alert error">
             <strong>Ayarlar Çekilemedi:</strong> {{ zoneSettings.error }} <br><br>
             Not: Cloudflare API Token yetkileriniz arasında <b>"Zone Settings (Edit)"</b> izni eksik olabilir. Lütfen Cloudflare panelinizden API Token'ınızı düzenleyip bu yetkiyi eklediğinizden emin olun.
@@ -227,10 +227,10 @@
 
         <!-- ── Cache ── -->
         <div v-if="activeTab === 'cache'" class="card">
-          <h2>🚀 Cache Yönetimi</h2>
+          <h2>Cache Yönetimi</h2>
           <div class="row" style="gap:12px;margin-bottom:16px">
             <button class="btn danger" @click="purgeAll" :disabled="purging">
-              {{ purging ? 'Temizleniyor…' : '🗑️ Tüm Cache Temizle' }}
+              {{ purging ? 'Temizleniyor…' : 'Tüm Cache Temizle' }}
             </button>
           </div>
           <div>
@@ -246,7 +246,7 @@
 
         <!-- ── Firewall ── -->
         <div v-if="activeTab === 'firewall'" class="card">
-          <h2>🛡️ Cloudflare Firewall Kuralları</h2>
+          <h2>Cloudflare Firewall Kuralları</h2>
           <!-- Yeni Kural Formu -->
           <div style="background:var(--bg2);border-radius:8px;padding:14px;margin-bottom:16px">
             <h3 style="margin:0 0 10px">Yeni Kural</h3>
@@ -287,7 +287,7 @@
 
         <!-- ── Analytics ── -->
         <div v-if="activeTab === 'analytics'" class="card">
-          <h2>📊 Trafik Analizi</h2>
+          <h2>Trafik Analizi</h2>
           <div class="row" style="gap:10px;margin-bottom:16px">
             <button class="btn" :class="{ primary: analyticsPeriod === '-1440' }" @click="loadAnalytics('-1440')">Son 24 Saat</button>
             <button class="btn" :class="{ primary: analyticsPeriod === '-10080' }" @click="loadAnalytics('-10080')">Son 7 Gün</button>
@@ -416,11 +416,11 @@ const importModal = ref({
 })
 
 const tabs = [
-  { id: 'dns',       label: '📡 DNS Kayıtları' },
-  { id: 'settings',  label: '⚙️ Zone Ayarları' },
-  { id: 'cache',     label: '🚀 Cache' },
-  { id: 'firewall',  label: '🛡️ Firewall' },
-  { id: 'analytics', label: '📊 Analytics' },
+  { id: 'dns',       label: 'DNS Kayıtları' },
+  { id: 'settings',  label: 'Zone Ayarları' },
+  { id: 'cache',     label: 'Cache' },
+  { id: 'firewall',  label: 'Firewall' },
+  { id: 'analytics', label: 'Analytics' },
 ]
 const activeTab = ref('dns')
 
@@ -490,7 +490,7 @@ async function verifyToken() {
   try {
     const rawTok = account.value.api_token.startsWith('••••') ? '' : account.value.api_token
     await api('/cloudflare/verify', { method: 'POST', body: { token: rawTok } })
-    notice.value = '✅ Token geçerli!'
+    notice.value = 'Token geçerli!'
   } catch (e) { error.value = e.message } finally { verifying.value = false }
 }
 
@@ -785,7 +785,7 @@ watch(() => route.params.id, async (newId) => {
 .stat-label { font-size: 12px; color: var(--text-muted); text-transform: uppercase; margin-bottom: 6px; }
 .stat-value { font-size: 28px; font-weight: 700; }
 .modal-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; z-index: 999; }
-.modal { background: #fff; width: 450px; max-width: 90vw; padding: 24px; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.1); }
+.modal { background: var(--surface); border: 1px solid var(--border); width: 450px; max-width: 90vw; padding: 24px; border-radius: var(--radius-lg); box-shadow: var(--shadow-overlay); }
 .stat-sub   { font-size: 12px; margin-top: 4px; }
 .mono       { font-family: monospace; }
 </style>

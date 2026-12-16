@@ -2,8 +2,8 @@
 <template>
   <Layout>
     <div class="page">
-      <div style="margin-bottom: 20px">
-        <h1 style="margin: 0">{{ $t('menu.settings') }}</h1>
+      <div class="page-head">
+        <h1>{{ $t('menu.settings') }}</h1>
       </div>
 
       <div v-if="error" class="alert error">{{ error }}</div>
@@ -12,26 +12,26 @@
       <div class="settings-grid">
         <!-- Sol Sütun: Güvenlik & Hesap -->
         <div class="settings-col">
-          <!-- Kullanıcı Adı Değiştir -->
+          <!-- Change Username -->
           <div class="card">
-            <h2>👤 Kullanıcı Adı Değiştir</h2>
-            <p class="muted text-sm" style="margin-bottom: 12px">Mevcut kullanıcı adınız: <strong>{{ me.username }}</strong></p>
+            <h2>{{ $t('settings.change_username') }}</h2>
+            <p class="muted text-sm" style="margin-bottom: 12px">{{ $t('settings.current_username') }}: <strong class="mono">{{ me.username }}</strong></p>
             <div style="margin-top: 10px">
               <label>{{ $t('settings.current_pw') }}</label>
-              <input v-model="unPw" type="password" placeholder="Mevcut Şifreniz" />
+              <input v-model="unPw" type="password" :placeholder="$t('settings.current_pw')" />
             </div>
             <div style="margin-top: 10px">
-              <label>Yeni Kullanıcı Adı</label>
-              <input v-model="newUsername" type="text" placeholder="Yeni Kullanıcı Adı" />
+              <label>{{ $t('settings.new_username') }}</label>
+              <input v-model="newUsername" type="text" :placeholder="$t('settings.new_username')" />
             </div>
             <button class="btn primary" style="margin-top: 14px" @click="changeUsername">{{ $t('settings.change') }}</button>
           </div>
 
-          <!-- Şifre Değiştir -->
+          <!-- Change Password -->
           <div class="card">
-            <h2>🔑 {{ $t('settings.change_password') }}</h2>
+            <h2>{{ $t('settings.change_password') }}</h2>
             <div v-if="auth.user?.must_change_password" class="alert warn">
-              ⚠️ {{ $t('settings.must_change_pw') }}
+              {{ $t('settings.must_change_pw') }}
             </div>
             <div style="margin-top: 10px">
               <label>{{ $t('settings.current_pw') }}</label>
@@ -46,13 +46,13 @@
 
           <!-- TOTP 2FA -->
           <div class="card">
-            <h2>🛡️ {{ $t('settings.two_factor') }}</h2>
+            <h2>{{ $t('settings.two_factor') }}</h2>
             <template v-if="!me.totp_enabled">
               <p class="muted text-sm" style="margin-bottom: 12px">{{ $t('settings.totp_description') }}</p>
               <button class="btn" @click="mfaStart">{{ $t('settings.setup_totp') }}</button>
               <div v-if="mfaSecret" style="margin-top: 12px">
                 <div class="alert warn">{{ $t('settings.totp_secret_desc') }}</div>
-                <div class="mono" style="padding: 8px; background: rgba(0,0,0,0.04); border-radius: 8px; word-break: break-all">
+                <div class="mono" style="padding: 10px 12px; background: var(--surface-subtle); border: 1px solid var(--border); border-radius: var(--radius-sm); word-break: break-all">
                   {{ mfaSecret }}
                 </div>
                 <div class="muted text-sm" style="margin: 8px 0">{{ $t('settings.otpauth_url_label') }} <span class="mono">{{ mfaUrl }}</span></div>
@@ -63,7 +63,7 @@
             </template>
             <template v-else>
               <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 8px">
-                <span class="badge ok">✓ {{ $t('settings.totp_enabled') }}</span>
+                <span class="badge ok"><span class="status-dot"></span> {{ $t('settings.totp_enabled') }}</span>
               </div>
               <div style="margin-top: 12px">
                 <label>{{ $t('settings.current_pw') }}</label>
@@ -79,7 +79,7 @@
 
           <!-- Bot Protection (Admin Only) -->
           <div class="card" v-if="isAdmin">
-            <h2>🤖 {{ $t('settings.security') }}</h2>
+            <h2>{{ $t('settings.security') }}</h2>
             <div>
               <label>{{ $t('settings.provider') }}</label>
               <select v-model="captchaProvider">
@@ -103,7 +103,7 @@
 
           <!-- LiteHTTPD WebAdmin URL (Admin Only) -->
           <div class="card" v-if="isAdmin">
-            <h2>⚡ LiteHTTPD WebAdmin URL</h2>
+            <h2>LiteHTTPD WebAdmin URL</h2>
             <p class="muted text-sm" style="margin-bottom: 12px">Customize the LiteHTTPD WebAdmin URL linked from the top bar.</p>
             <div style="margin-top: 10px">
               <label>WebAdmin URL</label>
@@ -118,7 +118,7 @@
         <div class="settings-col">
           <!-- S3 / Cloudflare R2 (Admin Only) -->
           <div class="card" v-if="isAdmin">
-            <h2>☁️ {{ $t('settings.s3_title') }}</h2>
+            <h2>{{ $t('settings.s3_title') }}</h2>
             <p class="muted text-sm" style="margin-bottom: 12px">{{ $t('settings.s3_subtitle') }}</p>
             
             <div style="margin-bottom: 12px">
@@ -160,61 +160,61 @@
             <div style="display: flex; gap: 10px; margin-top: 14px">
               <button class="btn primary" @click="saveS3Settings">{{ $t('settings.save_settings') }}</button>
               <button v-if="s3Form.enabled" class="btn" @click="testS3Connection" :disabled="testingS3">
-                {{ testingS3 ? $t('settings.s3_testing') : '🔌 ' + $t('settings.s3_test_btn') }}
+                {{ testingS3 ? $t('settings.s3_testing') : $t('settings.s3_test_btn') }}
               </button>
             </div>
           </div>
 
           <!-- Global Automatic Backup (Admin Only) -->
           <div class="card" v-if="isAdmin">
-            <h2>🕐 Otomatik Yedekleme (Global)</h2>
-            <p class="muted text-sm" style="margin-bottom:12px">Tüm siteleri belirtilen saatte otomatik olarak yedekler. Her site için ayrıca site bazlı zamanlama da yapılabilir.</p>
+            <h2>{{ $t('settings.global_backup_title') }}</h2>
+            <p class="muted text-sm" style="margin-bottom:12px">{{ $t('settings.global_backup_desc') }}</p>
 
             <div style="margin-bottom:12px">
               <label style="margin:0;display:flex;align-items:center;gap:8px;cursor:pointer">
                 <input type="checkbox" v-model="globalBackup.enabled" style="width:auto" />
-                <strong>Global otomatik yedeklemeyi aktif et</strong>
+                <strong>{{ $t('settings.global_backup_enable') }}</strong>
               </label>
             </div>
 
             <template v-if="globalBackup.enabled">
               <div class="row" style="margin-top:10px;gap:12px">
                 <div style="flex:1">
-                  <label>Yedekleme Saati</label>
+                  <label>{{ $t('settings.backup_time') }}</label>
                   <input type="time" v-model="globalBackup.time" />
                 </div>
                 <div style="flex:1">
-                  <label>Sıklık</label>
+                  <label>{{ $t('settings.backup_frequency') }}</label>
                   <select v-model="globalBackup.frequency">
-                    <option value="daily">Her gün</option>
-                    <option value="monday">Pazartesi</option>
-                    <option value="tuesday">Salı</option>
-                    <option value="wednesday">Çarşamba</option>
-                    <option value="thursday">Perşembe</option>
-                    <option value="friday">Cuma</option>
-                    <option value="saturday">Cumartesi</option>
-                    <option value="sunday">Pazar</option>
+                    <option value="daily">{{ $t('settings.freq_daily') }}</option>
+                    <option value="monday">{{ $t('settings.freq_monday') }}</option>
+                    <option value="tuesday">{{ $t('settings.freq_tuesday') }}</option>
+                    <option value="wednesday">{{ $t('settings.freq_wednesday') }}</option>
+                    <option value="thursday">{{ $t('settings.freq_thursday') }}</option>
+                    <option value="friday">{{ $t('settings.freq_friday') }}</option>
+                    <option value="saturday">{{ $t('settings.freq_saturday') }}</option>
+                    <option value="sunday">{{ $t('settings.freq_sunday') }}</option>
                   </select>
                 </div>
                 <div style="flex:1">
-                  <label>Yedek Türü</label>
+                  <label>{{ $t('settings.backup_kind') }}</label>
                   <select v-model="globalBackup.kind">
-                    <option value="full">Tam (Dosya + DB)</option>
-                    <option value="files">Sadece Dosyalar</option>
-                    <option value="db">Sadece Veritabanı</option>
+                    <option value="full">{{ $t('settings.kind_full') }}</option>
+                    <option value="files">{{ $t('settings.kind_files') }}</option>
+                    <option value="db">{{ $t('settings.kind_db') }}</option>
                   </select>
                 </div>
               </div>
             </template>
 
             <div style="margin-top:14px">
-              <button class="btn primary" @click="saveGlobalBackup">Kaydet</button>
+              <button class="btn primary" @click="saveGlobalBackup">{{ $t('common.save') }}</button>
             </div>
           </div>
 
           <!-- Personal Access Tokens (PAT) -->
           <div class="card">
-            <h2>🔑 {{ $t('settings.pat') }}</h2>
+            <h2>{{ $t('settings.pat') }}</h2>
             <div class="row">
               <input v-model="patName" :placeholder="$t('settings.token_name')" style="flex: 1" />
               <button class="btn primary" @click="patCreate">{{ $t('settings.create') }}</button>
@@ -282,7 +282,7 @@ async function saveOlsSettings() {
         ols_url: olsUrl.value,
       },
     })
-    notice.value = 'OLS ayarları kaydedildi.'
+    notice.value = t('settings.ols_updated')
     await auth.me()
   } catch (e) {
     error.value = e.message
@@ -299,7 +299,7 @@ async function changeUsername() {
       method: 'POST',
       body: { password: unPw.value, new_username: newUsername.value },
     })
-    notice.value = 'Kullanıcı adı başarıyla değiştirildi.'
+    notice.value = t('settings.username_updated')
     unPw.value = ''
     newUsername.value = ''
     await auth.me()
