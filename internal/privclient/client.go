@@ -3,6 +3,7 @@
 package privclient
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -100,15 +101,26 @@ func (c *Client) CallWithKey(ctx context.Context, op string, args map[string]any
 		return nil, fmt.Errorf("priv helper'a bağlanılamadı: %w", err)
 	}
 	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(c.timeout)); err != nil {
+	deadline := time.Now().Add(c.timeout)
+	if dl, ok := ctx.Deadline(); ok {
+		if op == "site.tar_extract" || op == "site.tar_pack" || dl.Before(deadline) {
+			deadline = dl
+		}
+	}
+	if err := conn.SetDeadline(deadline); err != nil {
 		return nil, err
 	}
 
 	if _, err := conn.Write(payload); err != nil {
 		return nil, fmt.Errorf("istek yazılamadı: %w", err)
 	}
-	b, err := io.ReadAll(io.LimitReader(conn, maxResponseSize))
-	if err != nil {
+	// Half-close the write side immediately so AF_UNIX never sees unread client bytes on server close.
+	if uc, ok := conn.(*net.UnixConn); ok {
+		_ = uc.CloseWrite()
+	}
+	br := bufio.NewReader(io.LimitReader(conn, maxResponseSize))
+	b, err := br.ReadBytes('\n')
+	if err != nil && !(errors.Is(err, io.EOF) && len(bytes.TrimSpace(b)) > 0) {
 		return nil, fmt.Errorf("yanıt okunamadı: %w", err)
 	}
 

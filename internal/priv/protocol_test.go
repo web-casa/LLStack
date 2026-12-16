@@ -1,9 +1,11 @@
 package priv
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"net"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -108,5 +110,63 @@ func TestResponseRoundTrip(t *testing.T) {
 	}
 	if !resp.OK || resp.RequestID != "r9" {
 		t.Fatalf("yanıt alanları hatalı: %+v", resp)
+	}
+}
+
+// Regression: terminal.attach sends a JSON handshake then switches the same UnixConn
+// to bidirectional TermFrame streaming. writeResponseKeepOpen MUST NOT half-close
+// the socket write side (unlike one-shot writeResponse).
+func TestWriteResponseKeepOpenAllowsStreamingOnUnixSocket(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "term.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("listen unix: %v", err)
+	}
+	defer ln.Close()
+
+	srvErr := make(chan error, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			srvErr <- err
+			return
+		}
+		defer conn.Close()
+		if err := writeResponseKeepOpen(conn, Response{OK: true, Data: map[string]any{"session_id": "abc123"}, RequestID: "t1"}); err != nil {
+			srvErr <- err
+			return
+		}
+		if err := WriteTermFrame(conn, TermFrameStdout, []byte("hello-pty\n")); err != nil {
+			srvErr <- err
+			return
+		}
+		srvErr <- nil
+	}()
+
+	cli, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatalf("dial unix: %v", err)
+	}
+	defer cli.Close()
+	_ = cli.SetDeadline(time.Now().Add(3 * time.Second))
+
+	br := bufio.NewReader(cli)
+	line, err := br.ReadBytes('\n')
+	if err != nil {
+		t.Fatalf("read handshake: %v", err)
+	}
+	var resp Response
+	if err := json.Unmarshal(line, &resp); err != nil || !resp.OK {
+		t.Fatalf("invalid handshake: err=%v resp=%+v", err, resp)
+	}
+	ft, payload, err := ReadTermFrame(br)
+	if err != nil {
+		t.Fatalf("read streamed TermFrame after handshake: %v", err)
+	}
+	if ft != TermFrameStdout || string(payload) != "hello-pty\n" {
+		t.Fatalf("unexpected frame: type=%d payload=%q", ft, string(payload))
+	}
+	if err := <-srvErr; err != nil {
+		t.Fatalf("server streaming error: %v", err)
 	}
 }

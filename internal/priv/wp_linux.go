@@ -431,6 +431,10 @@ func ensureRootSubdir(root *os.Root, rel string, uid, gid uint32) error {
 	if err := d.Chown(int(uid), int(gid)); err != nil {
 		return fmt.Errorf("chown %s: %w", rel, err)
 	}
+	// llstack-priv.service runs with UMask=0077; explicitly chmod 0755 so LiteHTTPD (nobody) can traverse uploads/media dirs.
+	if err := d.Chmod(0o755); err != nil {
+		return fmt.Errorf("chmod %s: %w", rel, err)
+	}
 	return nil
 }
 

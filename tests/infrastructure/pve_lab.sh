@@ -17,6 +17,7 @@ KEEP_RUNNING=0
 SSH_KEY_GUEST=""
 SSH_USER_GUEST="root"
 GUEST_IP=""
+SUITE="acceptance"
 STOP_AFTER=1
 ALLOW_DESTROY=0
 
@@ -36,6 +37,7 @@ Options:
   --guest-user <user>       Guest SSH user (default: root)
   --guest-key <path>        Guest SSH private key path
   --evidence-dir <dir>      Output directory for JUnit/AVC/doctor logs (default: ~/.cache/qa-verify/...)
+  --suite <name>            Test suite for --action test/full: acceptance|compatibility|chaos (default: acceptance)
   --keep-running            Do not stop the VM at the end of --action full
   -h, --help                Show help
 EOF
@@ -57,6 +59,7 @@ while [[ $# -gt 0 ]]; do
     --guest-user) SSH_USER_GUEST="${2:-}"; shift 2 ;;
     --guest-key) SSH_KEY_GUEST="${2:-}"; shift 2 ;;
     --evidence-dir) EVIDENCE_DIR="${2:-}"; shift 2 ;;
+    --suite) SUITE="${2:-acceptance}"; shift 2 ;;
     --keep-running) KEEP_RUNNING=1; STOP_AFTER=0; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "Unknown option: $1" ;;
@@ -301,9 +304,8 @@ run_deploy_rpm() {
 
   log "Installing/upgrading llstack + llstack-selinux RPMs under SELinux Enforcing..."
   guest_exec "$ssh_cfg" "bash -euo pipefail -s" <<'EOF_RPM'
-dnf -y install --nogpgcheck /tmp/llstack-qa-rpms/llstack-*.rpm \
-  || dnf -y downgrade --nogpgcheck /tmp/llstack-qa-rpms/llstack-*.rpm \
-  || dnf -y reinstall --nogpgcheck /tmp/llstack-qa-rpms/llstack-*.rpm
+dnf -y install --nogpgcheck /tmp/llstack-qa-rpms/llstack-*.rpm || true
+rpm -Uvh --replacepkgs --oldpackage /tmp/llstack-qa-rpms/llstack-*.rpm
 systemctl daemon-reload
 systemctl enable --now llstack-priv.socket llstack-priv.service llstack.service
 systemctl restart llstack-priv.service llstack.service
@@ -321,14 +323,17 @@ run_test() {
   [[ -x "$pytest_bin" ]] || pytest_bin="$(command -v pytest || true)"
   [[ -n "$pytest_bin" ]] || die "pytest not found (install via: python3 -m venv tests/.venv && tests/.venv/bin/pip install -r tests/requirements.txt)"
 
+  local suite_dir="${repo_root}/tests/${SUITE}"
+  [[ -d "$suite_dir" ]] || die "Unknown --suite '${SUITE}' (expected acceptance|compatibility|chaos)"
+
   log "Pre-warming SSH ControlMaster for ${GUEST_IP}..."
   ssh -F "$ssh_cfg" -O check llstack-qa-guest >/dev/null 2>&1 || ssh -MNf -F "$ssh_cfg" llstack-qa-guest
 
-  log "Running pytest-testinfra acceptance suite against ${GUEST_IP} (evidence -> ${EVIDENCE_DIR})..."
+  log "Running pytest-testinfra suite '${SUITE}' against ${GUEST_IP} (evidence -> ${EVIDENCE_DIR})..."
   LLSTACK_SSH_HOST="llstack-qa-guest" \
   LLSTACK_SSH_CONFIG="$ssh_cfg" \
   LLSTACK_EVIDENCE_DIR="$EVIDENCE_DIR" \
-  "$pytest_bin" -v --junitxml="${EVIDENCE_DIR}/junit.xml" "${repo_root}/tests/acceptance/"
+  "$pytest_bin" -v --junitxml="${EVIDENCE_DIR}/junit-${SUITE}.xml" "$suite_dir"
 }
 
 run_stop() {

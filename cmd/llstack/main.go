@@ -194,7 +194,9 @@ func main() {
 	privReachable := false
 	if _, err := privC.Call(ctx, "priv.ping", nil); err == nil {
 		privReachable = true
-		fmBackend = fm.NewPrivBackend(privC, sitesRoot)
+		privBE := fm.NewPrivBackend(privC, sitesRoot)
+		privBE.SetStagingDir(filepath.Join(cfg.Paths.DataDir, "tmp"))
+		fmBackend = privBE
 		auditFound := false
 		for _, p := range []string{"/usr/bin/litehttpd-audit", "/usr/local/lsws/bin/litehttpd-audit"} {
 			if fi, statErr := os.Stat(p); statErr == nil && !fi.IsDir() {
@@ -384,8 +386,9 @@ func main() {
 	// Sağlık kontrolcüsü
 	healthChecker := health.NewChecker(st, mysqlDB, "http://127.0.0.1:7080")
 
-	// WordPress 1-Click Installer & Toolkit (wired to Per-User Valkey/Redis).
+	// WordPress 1-Click Installer & Toolkit (wired to Per-User Valkey/Redis + sandboxed extractor).
 	wpSvc := wordpress.NewService(st, dbSvc, privC, sitesRoot, au)
+	wpSvc.SetFilesExtractor(archives)
 	wpSvc.SetRedisService(redisSvc)
 
 	// Metrics collector reads per-site cgroups under the same llstack cgroup root as priv helper.

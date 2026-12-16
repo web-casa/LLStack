@@ -184,7 +184,15 @@ func handleTerminalAttach(cfg *runtimeCfg, pl *privLog, conn net.Conn, req Reque
 		"no_new_privs":    noNewPrivs,
 		"private_network": privNet == "yes",
 	}
-	writeResponse(conn, Response{OK: true, Data: meta, RequestID: req.RequestID})
+	if err := writeResponseKeepOpen(conn, Response{OK: true, Data: meta, RequestID: req.RequestID}); err != nil {
+		_ = ptmx.Close()
+		stopUnitOnce()
+		_ = cmd.Wait()
+		entry["result"] = "failed"
+		entry["error"] = fmt.Sprintf("write terminal handshake: %v", err)
+		pl.write(entry)
+		return
+	}
 
 	startedAt := time.Now()
 	var bytesIn atomic.Int64
@@ -241,6 +249,7 @@ func handleTerminalAttach(cfg *runtimeCfg, pl *privLog, conn net.Conn, req Reque
 				bytesOut.Add(int64(n))
 				lastActivity.Store(time.Now().UnixNano())
 				if wErr := sendFrame(TermFrameStdout, buf[:n]); wErr != nil {
+					closeReason.CompareAndSwap(nil, "client_write_closed")
 					sessCancel()
 					return
 				}

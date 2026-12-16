@@ -448,3 +448,75 @@ func (k *SigningKeyring) VerifyManifestStrict(m SignedManifest, expectedSiteID, 
 func ManifestFileName(backupName string) string {
 	return backupName + sigFileSuffix
 }
+
+// LoadVerifyOnlyKeyring loads public Ed25519 verification keys from either a
+// backup-signing-keyring.json file (private keys ignored/not required) or a JSON
+// array / object exported by GET /api/v1/backups/signing-keys.
+func LoadVerifyOnlyKeyring(path string) (*SigningKeyring, error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, errors.New("signing keys path is required")
+	}
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return nil, fmt.Errorf("stat signing keys: %w", err)
+	}
+	if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
+		return nil, errors.New("refusing symlink or non-regular signing keys file")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read signing keys: %w", err)
+	}
+
+	var entries []SigningKeyEntry
+	var disk keyringDisk
+	if err := json.Unmarshal(raw, &disk); err == nil && len(disk.Keys) > 0 {
+		for _, k := range disk.Keys {
+			entries = append(entries, SigningKeyEntry{
+				Version:      k.Version,
+				PublicKeyB64: k.PublicKeyB64,
+				CreatedAt:    k.CreatedAt,
+				RetiredAt:    k.RetiredAt,
+			})
+		}
+	} else {
+		var pubList []PublicSigningKey
+		if err := json.Unmarshal(raw, &pubList); err == nil && len(pubList) > 0 {
+			for _, k := range pubList {
+				entries = append(entries, SigningKeyEntry{
+					Version:      k.Version,
+					PublicKeyB64: k.PublicKeyB64,
+					CreatedAt:    k.CreatedAt,
+					RetiredAt:    k.RetiredAt,
+				})
+			}
+		} else {
+			var wrapped struct {
+				Keys []PublicSigningKey `json:"keys"`
+			}
+			if err := json.Unmarshal(raw, &wrapped); err == nil && len(wrapped.Keys) > 0 {
+				for _, k := range wrapped.Keys {
+					entries = append(entries, SigningKeyEntry{
+						Version:      k.Version,
+						PublicKeyB64: k.PublicKeyB64,
+						CreatedAt:    k.CreatedAt,
+						RetiredAt:    k.RetiredAt,
+					})
+				}
+			}
+		}
+	}
+	if len(entries) == 0 {
+		return nil, errors.New("no valid Ed25519 public keys found in signing keys file")
+	}
+	for _, k := range entries {
+		if k.Version == "" || k.PublicKeyB64 == "" {
+			return nil, errors.New("invalid public key entry (missing version or public_key_b64)")
+		}
+		pub, decErr := base64.StdEncoding.DecodeString(k.PublicKeyB64)
+		if decErr != nil || len(pub) != ed25519.PublicKeySize {
+			return nil, fmt.Errorf("corrupt Ed25519 public key for version %q", k.Version)
+		}
+	}
+	return &SigningKeyring{keys: entries}, nil
+}

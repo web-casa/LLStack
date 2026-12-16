@@ -41,6 +41,9 @@ test:
 test-race:
 	go test -race ./...
 
+test-failpoint:
+	go test -tags failpoint -race -count=1 ./internal/failpoint ./internal/site ./internal/php ./internal/backup
+
 vet:
 	CGO_ENABLED=0 go vet ./...
 

@@ -21,9 +21,14 @@ type ArchiveLimits struct {
 	MaxEntryPath int   // tek girdi yol uzunluğu
 }
 
-// DefaultArchiveLimits: 10 GiB çıktı, 100 bin dosya, 200:1 oran.
+// DefaultArchiveLimits: 16 GiB çıktı, 500 bin dosya, 200:1 oran.
 func DefaultArchiveLimits() ArchiveLimits {
-	return ArchiveLimits{MaxTotalSize: 10 << 30, MaxFiles: 100_000, MaxRatio: 200, MaxEntryPath: 4096}
+	return ArchiveLimits{MaxTotalSize: 16 << 30, MaxFiles: 500_000, MaxRatio: 200, MaxEntryPath: 4096}
+}
+
+type bulkTarBackend interface {
+	BulkPackTarGz(ctx context.Context, siteID string, dst io.Writer) error
+	BulkExtractTar(ctx context.Context, siteID string, r io.Reader, maxFiles int, maxBytes int64) (int, int64, error)
 }
 
 // ArchiveService, ZIP/TAR.GZ oluşturma ve çıkarma (FILE_MANAGER §12).
@@ -129,6 +134,11 @@ func (a *ArchiveService) createTarGz(ctx context.Context, siteID, out string, re
 // explicitly checking tar.Writer and gzip.Writer Close() errors so truncated backups
 // can never be silently marked successful.
 func (a *ArchiveService) StreamTarGz(ctx context.Context, siteID string, rels, abses []string, w io.Writer) error {
+	if len(rels) == 1 && (rels[0] == "." || rels[0] == "") {
+		if bulk, ok := a.fs.backend.(bulkTarBackend); ok {
+			return bulk.BulkPackTarGz(ctx, siteID, w)
+		}
+	}
 	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
 	closed := false
@@ -178,6 +188,9 @@ func (a *ArchiveService) StreamTarGz(ctx context.Context, siteID string, rels, a
 // through the site's FileService backend (os.Root + setuid under PrivBackend), enforcing
 // symlink/hardlink/setuid rejection and archive bomb bounds.
 func (a *ArchiveService) ExtractTarStream(ctx context.Context, siteID string, r io.Reader) (int, int64, error) {
+	if bulk, ok := a.fs.backend.(bulkTarBackend); ok {
+		return bulk.BulkExtractTar(ctx, siteID, r, a.limits.MaxFiles, a.limits.MaxTotalSize)
+	}
 	home, err := a.fs.siteHome(siteID)
 	if err != nil {
 		return 0, 0, err

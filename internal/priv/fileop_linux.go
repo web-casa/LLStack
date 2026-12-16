@@ -193,6 +193,44 @@ func fileWorkerMain(argv []string) int {
 		data, err = worker.doSymlink(siteID, paths[0], paths[1])
 	case "eval":
 		data, err = worker.doEval(siteID, paths[0])
+	case "tar_extract":
+		maxFiles := defaultTarOpMaxFiles
+		maxBytes := defaultTarOpMaxBytes
+		isGzip := false
+		if len(paths) > 0 {
+			if v, pErr := strconv.Atoi(paths[0]); pErr == nil && v > 0 {
+				maxFiles = v
+			}
+		}
+		if len(paths) > 1 {
+			if v, pErr := strconv.ParseInt(paths[1], 10, 64); pErr == nil && v > 0 {
+				maxBytes = v
+			}
+		}
+		if len(paths) > 2 && paths[2] == "1" {
+			isGzip = true
+		}
+		data, err = worker.doTarExtract(siteID, maxFiles, maxBytes, isGzip, os.Stdin)
+	case "tar_pack":
+		maxFiles := defaultTarOpMaxFiles
+		maxBytes := defaultTarOpMaxBytes
+		if len(paths) > 0 {
+			if v, pErr := strconv.Atoi(paths[0]); pErr == nil && v > 0 {
+				maxFiles = v
+			}
+		}
+		if len(paths) > 1 {
+			if v, pErr := strconv.ParseInt(paths[1], 10, 64); pErr == nil && v > 0 {
+				maxBytes = v
+			}
+		}
+		outFile := os.NewFile(3, "tar-out")
+		if outFile == nil {
+			err = errors.New("tar_pack missing output fd 3")
+		} else {
+			data, err = worker.doTarPack(siteID, maxFiles, maxBytes, outFile)
+			_ = outFile.Close()
+		}
 	default:
 		err = fmt.Errorf("bilinmeyen fiil: %q", verb)
 	}

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/web-casa/llstack-panel/internal/audit"
+	"github.com/web-casa/llstack-panel/internal/failpoint"
 	"github.com/web-casa/llstack-panel/internal/ols"
 	"github.com/web-casa/llstack-panel/internal/store"
 )
@@ -177,6 +178,9 @@ func (s *Service) SwitchVersion(ctx context.Context, siteID, version string) err
 	}
 
 	// Restart per-site systemd LSAPI worker on the new PHP version before vhost apply.
+	if err := failpoint.Hit("php.switch.lsphp_apply"); err != nil {
+		return fmt.Errorf("lsphp.apply: %w (desired state preserved; retry via Repair)", err)
+	}
 	if err := s.priv.LsphpApply(ctx, siteID, version); err != nil {
 		return fmt.Errorf("lsphp.apply: %w (desired state korundu; Repair ile yinelenebilir)", err)
 	}
@@ -185,6 +189,9 @@ func (s *Service) SwitchVersion(ctx context.Context, siteID, version string) err
 	v, err := s.buildVhost(ctx, st, version)
 	if err != nil {
 		return err
+	}
+	if err := failpoint.Hit("php.switch.vhost_apply"); err != nil {
+		return fmt.Errorf("vhost apply failed: %w (desired state preserved; retry via Repair)", err)
 	}
 	if err := s.vhost.Apply(ctx, v); err != nil {
 		return fmt.Errorf("vhost uygulanamadı: %w (desired state korundu; Repair ile yinelenebilir)", err)

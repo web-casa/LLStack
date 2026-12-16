@@ -66,8 +66,19 @@ func decodeRequest(r io.Reader) (*Request, error) {
 	return &req, nil
 }
 
-// writeResponse writes a single-line JSON response tagged with ProtocolVersion.
+// writeResponse writes a single-line JSON response tagged with ProtocolVersion
+// and half-closes the write side on UnixConn so one-shot RPC clients never hit ECONNRESET.
 func writeResponse(w io.Writer, resp Response) error {
+	err := writeResponseKeepOpen(w, resp)
+	if uc, ok := w.(interface{ CloseWrite() error }); ok {
+		_ = uc.CloseWrite()
+	}
+	return err
+}
+
+// writeResponseKeepOpen writes a single-line JSON response tagged with ProtocolVersion
+// WITHOUT half-closing the connection (required for streaming ops like terminal.attach).
+func writeResponseKeepOpen(w io.Writer, resp Response) error {
 	if resp.Version == 0 {
 		resp.Version = ProtocolVersion
 	}

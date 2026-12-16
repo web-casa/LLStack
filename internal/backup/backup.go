@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/web-casa/llstack-panel/internal/audit"
+	"github.com/web-casa/llstack-panel/internal/failpoint"
 	"github.com/web-casa/llstack-panel/internal/store"
 )
 
@@ -388,9 +389,16 @@ func (s *Service) runPipelineWithStorage(ctx context.Context, st *store.Site, ki
 	}
 	defer f.Close()
 
+	if err := failpoint.Hit("backup.create.before_upload"); err != nil {
+		return 0, "", err
+	}
 	hasher := sha256.New()
 	reader := io.TeeReader(f, hasher)
 	if err := storage.Save(ctx, name, reader); err != nil {
+		return 0, "", err
+	}
+	if err := failpoint.Hit("backup.create.after_upload"); err != nil {
+		_ = storage.Delete(ctx, name)
 		return 0, "", err
 	}
 
@@ -710,6 +718,11 @@ func (s *Service) Restore(ctx context.Context, siteID, name string) (*RestoreRes
 		bytesRestored = nBytes
 	}
 
+	if len(sqlSections) > 0 {
+		if err := failpoint.Hit("backup.restore.after_files_before_db"); err != nil {
+			return failAudit(err)
+		}
+	}
 	var dbsRestored []string
 	for _, sec := range sqlSections {
 		sr := io.NewSectionReader(staging, sec.start, sec.end-sec.start)

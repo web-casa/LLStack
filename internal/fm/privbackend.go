@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -20,13 +21,118 @@ import (
 // tüm dosya işlemleri priv helper'ın file.op'u üzerinden, SİTE UID'siyle
 // ve site cgroup'u içinde yürür — panel süreci asla dosyalara dokunmaz.
 type PrivBackend struct {
-	client    *privclient.Client
-	sitesRoot string
+	client     *privclient.Client
+	sitesRoot  string
+	stagingDir string
 }
 
 // NewPrivBackend, PrivBackend oluşturur.
 func NewPrivBackend(c *privclient.Client, sitesRoot string) *PrivBackend {
-	return &PrivBackend{client: c, sitesRoot: sitesRoot}
+	return &PrivBackend{
+		client:     c,
+		sitesRoot:  sitesRoot,
+		stagingDir: "/var/lib/llstack/tmp",
+	}
+}
+
+// SetStagingDir overrides the panel-owned staging directory shared with llstack-priv
+// for bulk single-fork tar pack/extract operations.
+func (p *PrivBackend) SetStagingDir(dir string) {
+	if strings.TrimSpace(dir) != "" {
+		p.stagingDir = dir
+	}
+}
+
+func (p *PrivBackend) effectiveStagingDir() string {
+	if p.stagingDir != "" {
+		return p.stagingDir
+	}
+	return "/var/lib/llstack/tmp"
+}
+
+// BulkPackTarGz streams the entire site home directory as gzip-compressed tar into dst
+// using a single setuid(www-<site>) os.OpenRoot worker in llstack-priv.
+func (p *PrivBackend) BulkPackTarGz(ctx context.Context, siteID string, dst io.Writer) error {
+	stageDir := p.effectiveStagingDir()
+	if err := os.MkdirAll(stageDir, 0o750); err != nil {
+		return fmt.Errorf("create staging dir: %w", err)
+	}
+	tmp, err := os.CreateTemp(stageDir, "pack-*.tar.gz")
+	if err != nil {
+		return fmt.Errorf("create pack staging file: %w", err)
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	opCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	if _, err := p.client.Call(opCtx, "site.tar_pack", map[string]any{
+		"site":       siteID,
+		"stage_name": filepath.Base(tmpPath),
+	}); err != nil {
+		return wrapPrivErr(err)
+	}
+	rf, err := os.Open(tmpPath)
+	if err != nil {
+		return err
+	}
+	defer rf.Close()
+	_, err = io.Copy(dst, rf)
+	return err
+}
+
+// BulkExtractTar extracts a tar stream into siteID's home directory using a single
+// setuid(www-<site>) os.OpenRoot worker in llstack-priv.
+func (p *PrivBackend) BulkExtractTar(ctx context.Context, siteID string, r io.Reader, maxFiles int, maxBytes int64) (int, int64, error) {
+	stageDir := p.effectiveStagingDir()
+	if err := os.MkdirAll(stageDir, 0o750); err != nil {
+		return 0, 0, fmt.Errorf("create staging dir: %w", err)
+	}
+	tmp, err := os.CreateTemp(stageDir, "extract-*.tar")
+	if err != nil {
+		return 0, 0, fmt.Errorf("create extract staging file: %w", err)
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return 0, 0, err
+	}
+	limit := maxBytes
+	if limit <= 0 {
+		limit = int64(16) << 30
+	}
+	// Tar stream overhead (512B headers per file) can exceed raw file byte total; allow small headroom.
+	nCopied, copyErr := io.Copy(tmp, io.LimitReader(r, limit+(64<<20)+1))
+	closeErr := tmp.Close()
+	if copyErr != nil {
+		return 0, 0, copyErr
+	}
+	if closeErr != nil {
+		return 0, 0, closeErr
+	}
+	if nCopied > limit+(64<<20) {
+		return 0, 0, fmt.Errorf("staged tar stream exceeds size limit (%d)", limit)
+	}
+	opCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	data, err := p.client.Call(opCtx, "site.tar_extract", map[string]any{
+		"site":       siteID,
+		"stage_name": filepath.Base(tmpPath),
+		"max_files":  maxFiles,
+		"max_bytes":  limit,
+		"gzip":       false,
+	})
+	if err != nil {
+		return 0, 0, wrapPrivErr(err)
+	}
+	return int(intOr(data, "files")), intOr(data, "bytes"), nil
 }
 
 // split, mutlak yolu (siteID, kök-göreli yol) olarak ayırır.

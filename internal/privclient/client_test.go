@@ -87,3 +87,45 @@ func TestCallNoServer(t *testing.T) {
 		t.Fatal("bağlantı hatası bekleniyordu")
 	}
 }
+
+func TestCallRapidSequentialNoECONNRESET(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "rapid.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				var req priv.Request
+				if err := json.NewDecoder(c).Decode(&req); err != nil {
+					return
+				}
+				b, _ := json.Marshal(priv.Response{
+					Version:   priv.ProtocolVersion,
+					OK:        true,
+					Data:      map[string]any{"op": req.Op},
+					RequestID: req.RequestID,
+				})
+				_, _ = c.Write(append(b, '\n'))
+			}(conn)
+		}
+	}()
+
+	c := New(sock, 3*time.Second)
+	for i := 0; i < 60; i++ {
+		data, err := c.Call(context.Background(), "site.prepare", map[string]any{"site": "qa123", "i": i})
+		if err != nil {
+			t.Fatalf("iteration %d failed (AF_UNIX ECONNRESET regression): %v", i, err)
+		}
+		if data["op"] != "site.prepare" {
+			t.Fatalf("iteration %d unexpected response: %+v", i, data)
+		}
+	}
+}

@@ -1,55 +1,38 @@
-# LLStack v2 Real-OS Acceptance & Security Verification Suite
+# LLStack v2 Dual-PVE Real-OS Test Lab
 
-Deterministic, zero-token real-VM verification suite built on **pytest-testinfra**, **Paramiko (SFTP)**, **Requests (API/SSE)**, and **websocket-client (Web Terminal)** targeting **EL9 / EL10 (SELinux Enforcing)**.
+Reusable real-OS verification harness supporting both:
+- **`bendi-pve`** (local Hangzhou Proxmox VE 9, isolated `vmbr2`, VMIDs `400–899`, auto-enabling and verifying **`CT 110 (mihomo-gw)` `proxy-gw`** acceleration for overseas repos/downloads), and
+- **`ovh-pve`** (online OVH bare-metal Proxmox VE 9, isolated `vmbr1` + ZFS `zfs-data`, direct overseas network, strictly protecting `VM 914`).
 
-## Supported PVE Test Labs
-
-Both **`bendi-pve`** (local Hangzhou PVE 9) and **`ovh-pve`** (online OVH bare-metal PVE 9) are supported via `tests/infrastructure/pve_lab.sh`:
-
-| Lab | Connection | Network & Acceleration | Safe Concurrency | Protected Assets (Hard-Blocked) |
-| :--- | :--- | :--- | :--- | :--- |
-| **`bendi-pve`** | `bendi-pve-ssh` | Isolated `vmbr2` (`192.168.2.0/24`); **automatically enables `CT 110 (mihomo-gw)` `proxy-gw`** (`GW/DNS 192.168.2.3`, tag `proxy-gw`) for overseas repos/downloads | Max 2–3 VMs (`VMID 400–899`, Linked Clones from `900–959`) | `100–199`, `300–399`, `900–959` |
-| **`ovh-pve`** | `ssh ovh-pve-cf` | Isolated `vmbr1` (`10.20.0.0/24`) + ZFS mirror `zfs-data`; direct overseas network | Max 4–5 VMs | `VM 914`, host firewall, `pveproxy` |
-
-## Quick Usage
-
-### 1. Create local Python test virtualenv (once)
+## Quick Start
 
 ```bash
 python3 -m venv tests/.venv
 tests/.venv/bin/pip install -r tests/requirements.txt
+
+# 1. Core EL9/EL10 System & M5 Security Acceptance (25 tests)
+./tests/infrastructure/pve_lab.sh --pve bendi --action full --suite acceptance --vmid 510 --rpm-dir /path/to/rpms-el9
+
+# 2. Real-App Compatibility Matrix (WordPress + WooCommerce + Laravel)
+./tests/infrastructure/pve_lab.sh --pve bendi --action test --suite compatibility --vmid 510
+
+# 3. Real-VM Chaos Fault Injection (SIGKILL llstack-priv, bad config, firewalld restart, cgroup stress)
+./tests/infrastructure/pve_lab.sh --pve bendi --action test --suite chaos --vmid 510
+
+# 4. Deterministic Go Failpoint Suite (zero overhead in default production builds)
+make test-failpoint
+
+# 5. L3 Independent-VM Cross-OS Disaster Recovery (EL9 VM 510 -> EL10 VM 511)
+LLSTACK_SRC_SSH_CONFIG=... LLSTACK_DST_SSH_CONFIG=... LLSTACK_EVIDENCE_DIR=... \
+  tests/.venv/bin/pytest -v tests/dr/
 ```
 
-### 2. Run full acceptance against a PVE test VM
+## Suites & Coverage
 
-```bash
-# bendi-pve (EL9 or EL10 VM, auto-enables & verifies CT 110 mihomo-gw proxy-gw)
-./tests/infrastructure/pve_lab.sh \
-  --pve bendi \
-  --action full \
-  --vmid 510 \
-  --rpm-dir /tmp/llstack-rpms-el9
-
-# ovh-pve (direct overseas network, ZFS-backed)
-./tests/infrastructure/pve_lab.sh \
-  --pve ovh \
-  --action full \
-  --vmid 610 \
-  --rpm-dir /tmp/llstack-rpms-el10
-```
-
-### 3. Run pytest directly against an already-prepared SSH target
-
-```bash
-LLSTACK_SSH_HOST=192.168.2.55 \
-LLSTACK_SSH_USER=root \
-LLSTACK_SSH_CONFIG=~/.ssh/bendi-guest.config \
-tests/.venv/bin/pytest -v tests/acceptance/
-```
-
-## Suites Included
-
-- `test_01_rpm_lifecycle.py`: EL9/EL10 RPM installation, tampered-RPM GPG rejection, systemd enablement, non-root `llstack` daemon permissions, `llstack-ctl doctor`, `audit-verify`.
-- `test_02_selinux_and_priv.py`: `SELinux Enforcing`, `llstack_t` / `llstack_priv_t` domain split, `SO_PEERCRED` socket rejection for non-`llstack` UIDs, runtime branding hygiene.
-- `test_03_sites_php_sftp_waf_logs.py`: Live site provisioning (UID/home/logs/vhost/HTTP 200), live WAF toggle writing `mod_security` into `vhconf.conf`, PHP security profile header, real-traffic SSE live logs via `llstack-priv`, standalone pure-Go SFTP (`:2222`) read/write/jail & zero `sshd_config.d` edits, Git injection/encryption guards, English API error strings.
-- `test_04_m5_threat_models.py`: Executable assertions derived directly from `docs/M5_SECURITY_THREAT_MODELS.md` (Web Terminal default-off, 30s single-use ticket, CSWSH `Origin` rejection, `CapEff=0`, `NoNewPrivs=1`, `PrivateNetwork=yes`, instant kill-switch; firewalld anti-lockout; L1 backup rehearsal semantics + real encrypted `Restore`; final zero-AVC & `audit-verify` gate).
+- **`tests/acceptance/` (25 tests)**: EL9/EL10 RPM lifecycle, tampered GPG rejection, systemd hardening, SELinux Enforcing + domain separation, `SO_PEERCRED` IPC rejection, live PHP/LiteHTTPD HTTP, WAF live sync, SSE `logs.read_chunk`, standalone pure-Go SFTP jail, Git injection/encryption, M5 Web Terminal CSWSH/sandbox/kill-switch, Firewalld anti-lockout, L1 rehearsal + real restore, fail-closed `ausearch --input-logs` zero-AVC & SHA-256 audit chain.
+- **`tests/compatibility/` (4 tests)**:
+  - `test_01_wordpress.py`: 1-click official WordPress install (sandboxed `llstack-priv site.tar_extract`), real HTTP install, pretty permalink post write, WP Toolkit scan/security-scan/harden, Per-User Valkey/Redis cache wiring, full encrypted backup/corrupt/restore, clean uninstall.
+  - `test_02_woocommerce.py`: Official WooCommerce activation, product & test order creation, two-client private cart/session cache-leak check, full backup/mutate/restore.
+  - `test_03_laravel.py`: Official Laravel scaffold via Composer (`www-<site>`), `.env` + MariaDB Unix socket + `public/` `.htaccess` rewrite, `php artisan migrate --force`, live DB write/read JSON API, full backup/truncate/restore, and final zero-AVC + `audit-verify` gate.
+- **`tests/chaos/` (1 comprehensive test)**: `SIGKILL llstack-priv` socket-activation recovery, malformed `.htaccess` isolation, `firewalld` restart survival, and noisy-neighbor systemd cgroup PID/CPU stress containment while verifying a healthy sibling site remains `200 OK` with 0 SELinux AVCs.
+- **`tests/dr/` (1 end-to-end dual-VM test)**: True L3 Disaster Recovery across independent VMs (EL9 → EL10) via `llstack-ctl dr-restore` with public-only Ed25519 signing verification, tampered-ciphertext fail-closed rejection, cross-site DB mapping, live HTTP 200 verification of restored WordPress content/media, and separate L1 `verify_ms` vs L3 `total_rto_ms` reporting.

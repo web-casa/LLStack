@@ -36,6 +36,7 @@ type runtimeCfg struct {
 	opTimeout   time.Duration
 	sitesRoot   string
 	stageDir    string
+	panelTmpDir string
 	nftDir      string
 	cgroupBase  string
 	systemdDir     string

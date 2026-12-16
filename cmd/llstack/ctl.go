@@ -18,7 +18,10 @@ import (
 	"time"
 
 	"github.com/web-casa/llstack-panel/internal/audit"
+	"github.com/web-casa/llstack-panel/internal/backup"
 	"github.com/web-casa/llstack-panel/internal/config"
+	"github.com/web-casa/llstack-panel/internal/db"
+	"github.com/web-casa/llstack-panel/internal/fm"
 	"github.com/web-casa/llstack-panel/internal/migratev1"
 	"github.com/web-casa/llstack-panel/internal/ols"
 	"github.com/web-casa/llstack-panel/internal/php"
@@ -59,6 +62,8 @@ func runCtl(args []string, stdout, stderr io.Writer) int {
 		return ctlMigrateV1(rest, stdout, stderr)
 	case "policy-unlock":
 		return ctlPolicyUnlock(rest, stdout, stderr)
+	case "dr-restore":
+		return ctlDRRestore(rest, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "llstack ctl: unknown subcommand %q\n", sub)
 		printCtlUsage(stderr)
@@ -80,6 +85,7 @@ func printCtlUsage(w io.Writer) {
 	fmt.Fprintln(w, "  upgrade        Atomic RPM upgrade with local old-RPM + SQLite rollback")
 	fmt.Fprintln(w, "  migrate-v1     Standalone LLStack v1 migration pipeline (inspect|dry-run|apply)")
 	fmt.Fprintln(w, "  policy-unlock  Emergency CLI unlock for Ed25519 .htaccess policy signing")
+	fmt.Fprintln(w, "  dr-restore     L3 cross-node encrypted backup restore with Ed25519 verification & RTO metrics")
 }
 
 func ctlDBBackup(args []string, stdout, stderr io.Writer) int {
@@ -967,5 +973,102 @@ func ctlPolicyUnlock(args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return 1
 	}
+	return 0
+}
+
+func ctlDRRestore(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("dr-restore", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	cfgPath := fs.String("config", "", "config file path")
+	targetSite := fs.String("site", "", "target site ID on this recovery host (required)")
+	sourceSite := fs.String("source-site", "", "expected source site ID recorded in manifest (optional)")
+	backupPath := fs.String("backup", "", "path to exported encrypted .apbk backup file (required)")
+	manifestPath := fs.String("manifest", "", "path to exported .apbk.sig.json manifest (required)")
+	masterKeyPath := fs.String("master-key", "", "path to source node 32-byte master.key (required)")
+	signingKeysPath := fs.String("signing-keys", "", "path to source Ed25519 public signing keys JSON (required)")
+	dbMapRaw := fs.String("db-map", "", "optional comma-separated source_db=target_db mappings")
+	socketPath := fs.String("socket", "/run/llstack/priv.sock", "llstack-priv Unix socket path")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if strings.TrimSpace(*targetSite) == "" || strings.TrimSpace(*backupPath) == "" ||
+		strings.TrimSpace(*manifestPath) == "" || strings.TrimSpace(*masterKeyPath) == "" ||
+		strings.TrimSpace(*signingKeysPath) == "" {
+		fmt.Fprintln(stderr, "dr-restore: --site, --backup, --manifest, --master-key, and --signing-keys are required")
+		return 2
+	}
+
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "dr-restore: load config: %v\n", err)
+		return 1
+	}
+	masterKey, err := os.ReadFile(*masterKeyPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "dr-restore: read master key: %v\n", err)
+		return 1
+	}
+	defer clear(masterKey)
+	if len(masterKey) != 32 {
+		fmt.Fprintf(stderr, "dr-restore: master key must be 32 bytes (got %d)\n", len(masterKey))
+		return 1
+	}
+	verifier, err := backup.LoadVerifyOnlyKeyring(*signingKeysPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "dr-restore: load signing keys: %v\n", err)
+		return 1
+	}
+
+	dbMap := map[string]string{}
+	for _, pair := range strings.Split(*dbMapRaw, ",") {
+		pair = strings.TrimSpace(pair)
+		if pair == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(pair, "=")
+		if !ok || strings.TrimSpace(k) == "" || strings.TrimSpace(v) == "" {
+			fmt.Fprintf(stderr, "dr-restore: invalid --db-map entry %q (expected src=dst)\n", pair)
+			return 2
+		}
+		dbMap[strings.TrimSpace(k)] = strings.TrimSpace(v)
+	}
+
+	st, err := store.Open(cfg.Database.Path)
+	if err != nil {
+		fmt.Fprintf(stderr, "dr-restore: open store: %v\n", err)
+		return 1
+	}
+	defer st.Close()
+
+	au := audit.New(st)
+	privC := privclient.New(*socketPath, 30*time.Second)
+	privBE := fm.NewPrivBackend(privC, cfg.Paths.SitesRoot)
+	privBE.SetStagingDir(filepath.Join(cfg.Paths.DataDir, "tmp"))
+	filesSvc := fm.New(privBE, au, cfg.Paths.SitesRoot)
+	archives := fm.NewArchiveService(filesSvc)
+
+	dumpEngine := db.NewMariaDBDumpEngine(cfg.MariaDB.User, cfg.MariaDB.Password, cfg.MariaDB.Socket)
+	bkSvc, err := backup.NewService(st, backup.NewLocalStorage(cfg.Paths.BackupDir), masterKey, archives, dumpEngine, au, 7)
+	if err != nil {
+		fmt.Fprintf(stderr, "dr-restore: init backup service: %v\n", err)
+		return 1
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	res, err := bkSvc.RestoreExternal(ctx, backup.ExternalRestoreRequest{
+		TargetSiteID: strings.TrimSpace(*targetSite),
+		SourceSiteID: strings.TrimSpace(*sourceSite),
+		BackupPath:   *backupPath,
+		ManifestPath: *manifestPath,
+		MasterKey:    masterKey,
+		Verifier:     verifier,
+		DBMap:        dbMap,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "dr-restore: %v\n", err)
+		return 1
+	}
+	writeJSON(stdout, res)
 	return 0
 }

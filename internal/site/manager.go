@@ -15,6 +15,7 @@ import (
 
 	"github.com/web-casa/llstack-panel/internal/audit"
 	"github.com/web-casa/llstack-panel/internal/auth"
+	"github.com/web-casa/llstack-panel/internal/failpoint"
 	"github.com/web-casa/llstack-panel/internal/ols"
 	"github.com/web-casa/llstack-panel/internal/store"
 )
@@ -242,12 +243,13 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (string, error)
 
 	steps := []struct {
 		name string
+		fp   string
 		fn   func() error
 	}{
-		{"user.create", func() error { return m.priv.UserCreate(ctx, user, home) }},
-		{"site.prepare", func() error { return m.priv.SitePrepare(ctx, siteID, user) }},
-		{"cgroup.limits", func() error { return m.priv.CgroupLimits(ctx, siteID, limits) }},
-		{"quota.set", func() error {
+		{"user.create", "site.create.user_create", func() error { return m.priv.UserCreate(ctx, user, home) }},
+		{"site.prepare", "site.create.site_prepare", func() error { return m.priv.SitePrepare(ctx, siteID, user) }},
+		{"cgroup.limits", "site.create.cgroup_limits", func() error { return m.priv.CgroupLimits(ctx, siteID, limits) }},
+		{"quota.set", "site.create.quota_set", func() error {
 			if err := m.priv.QuotaSet(ctx, user, limits.DiskMB, limits.Inodes); err != nil {
 				m.audit.Write(ctx, audit.Event{
 					Action: "site.create.warn", Target: siteID, Result: "warn",
@@ -256,13 +258,13 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (string, error)
 			}
 			return nil
 		}},
-		{"lsphp.apply", func() error {
+		{"lsphp.apply", "site.create.lsphp_apply", func() error {
 			if appType != "php" {
 				return nil
 			}
 			return m.priv.LsphpApply(ctx, siteID, req.PHPVersion)
 		}},
-		{"vhost.apply", func() error {
+		{"vhost.apply", "site.create.vhost_apply", func() error {
 			return m.vhost.Apply(ctx, ols.Vhost{
 				SiteID:     siteID,
 				Domain:     req.Domain,
@@ -275,7 +277,11 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (string, error)
 	}
 
 	for i, step := range steps {
-		if err := step.fn(); err != nil {
+		err := failpoint.Hit(step.fp)
+		if err == nil {
+			err = step.fn()
+		}
+		if err != nil {
 			m.compensateCreate(siteID, user, i)
 			failCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			_ = m.store.SetSiteStatus(failCtx, siteID, "failed")
@@ -289,7 +295,11 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (string, error)
 		}
 	}
 
-	if err := m.store.SetSiteStatus(ctx, siteID, "active"); err != nil {
+	activateErr := failpoint.Hit("site.create.db_activate")
+	if activateErr == nil {
+		activateErr = m.store.SetSiteStatus(ctx, siteID, "active")
+	}
+	if activateErr != nil {
 		// Runtime sağlıklı ama izlenemiyor → tutarlılık için telafi et.
 		m.compensateCreate(siteID, user, len(steps))
 		failCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -297,10 +307,10 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (string, error)
 		_ = m.store.ReleaseFailedSiteReservations(failCtx, siteID)
 		m.audit.Write(failCtx, audit.Event{
 			Action: "site.create", Target: siteID, Result: "failed",
-			Extra: map[string]any{"step": "db.status", "error": err.Error()},
+			Extra: map[string]any{"step": "db.status", "error": activateErr.Error()},
 		})
 		cancel()
-		return "", fmt.Errorf("site durumu kaydedilemedi: %w", err)
+		return "", fmt.Errorf("site durumu kaydedilemedi: %w", activateErr)
 	}
 	auditSite("success", nil)
 	return siteID, nil

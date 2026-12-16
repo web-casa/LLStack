@@ -63,6 +63,8 @@ jobs:
           CGO_ENABLED=0 go test -count=1 ./...
       - name: Race detector tests
         run: go test -race -count=1 ./...
+      - name: Deterministic failpoint fault-injection tests
+        run: go test -tags failpoint -race -count=1 ./internal/failpoint ./internal/site ./internal/php ./internal/backup
       - name: Vulnerability scan (govulncheck pinned)
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.11.0

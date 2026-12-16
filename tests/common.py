@@ -1,0 +1,305 @@
+"""Shared helpers for LLStack v2 real-OS acceptance, compatibility, chaos, and L3 DR suites."""
+
+from __future__ import annotations
+
+import os
+import secrets
+import socket
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+import requests
+import testinfra
+
+
+def pick_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+class PanelAPI:
+    """Thin authenticated HTTP client targeting a live LLStack panel over a local SSH tunnel."""
+
+    def __init__(self, base_url: str) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.sess = requests.Session()
+        self.csrf: str = ""
+        self.username: str = ""
+        self.password: str = ""
+
+    def _headers(self, method: str, extra: dict[str, str] | None = None) -> dict[str, str]:
+        hdrs: dict[str, str] = {}
+        if method.upper() not in ("GET", "HEAD") and self.csrf:
+            hdrs["X-CSRF-Token"] = self.csrf
+        if extra:
+            hdrs.update(extra)
+        return hdrs
+
+    def request(self, method: str, path: str, **kwargs: Any) -> requests.Response:
+        extra = kwargs.pop("headers", None)
+        kwargs.setdefault("timeout", 60)
+        url = f"{self.base_url}{path}"
+        hdrs = self._headers(method, extra)
+        # Tolerate brief local SSH tunnel reconnects (TCP ECONNREFUSED never reaches the server).
+        last_err: Exception | None = None
+        for attempt in range(8):
+            try:
+                return self.sess.request(method, url, headers=hdrs, **kwargs)
+            except requests.exceptions.ConnectionError as exc:
+                msg = str(exc)
+                if "Connection refused" in msg or "NewConnectionError" in msg:
+                    last_err = exc
+                    time.sleep(2.0)
+                    continue
+                raise
+        assert last_err is not None
+        raise last_err
+
+    def login(self, username: str, password: str) -> requests.Response:
+        r = self.sess.post(
+            f"{self.base_url}/api/v1/auth/login",
+            json={"username": username, "password": password},
+            timeout=15,
+        )
+        if r.status_code == 200:
+            data = r.json()
+            self.csrf = data.get("csrf_token") or data.get("csrf") or ""
+            self.username = username
+            self.password = password
+        return r
+
+
+def open_ssh_tunnels(ssh_host_alias: str, ssh_config_path: str) -> tuple[subprocess.Popen, dict[str, Any]]:
+    """Open resilient auto-reconnecting local SSH port forwards for Panel (:8080), SFTP (:2222), and LiteHTTPD (:80)."""
+    panel_port = pick_free_port()
+    sftp_port = pick_free_port()
+    http_port = pick_free_port()
+
+    loop_script = (
+        "trap 'exit 0' TERM INT; "
+        "while true; do "
+        f"ssh -N -F '{ssh_config_path}' "
+        "-o ControlMaster=no -o ControlPath=none "
+        "-o ServerAliveInterval=10 -o ServerAliveCountMax=3 "
+        "-o ExitOnForwardFailure=yes "
+        f"-L 127.0.0.1:{panel_port}:127.0.0.1:8080 "
+        f"-L 127.0.0.1:{sftp_port}:127.0.0.1:2222 "
+        f"-L 127.0.0.1:{http_port}:127.0.0.1:80 "
+        f"'{ssh_host_alias}' || true; "
+        "sleep 1; "
+        "done"
+    )
+    proc = subprocess.Popen(
+        ["bash", "-c", loop_script],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+
+    deadline = time.time() + 25
+    ready = False
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            err = proc.stderr.read() if proc.stderr else ""
+            raise RuntimeError(f"SSH tunnel supervisor exited prematurely ({proc.returncode}): {err}")
+        try:
+            r = requests.get(f"http://127.0.0.1:{panel_port}/api/v1/health", timeout=2)
+            if r.status_code in (200, 401, 503):
+                ready = True
+                break
+        except requests.RequestException:
+            time.sleep(0.4)
+    if not ready:
+        close_ssh_tunnels(proc)
+        raise RuntimeError("Timed out waiting for SSH panel tunnel to become reachable")
+
+    return proc, {
+        "panel_port": panel_port,
+        "sftp_port": sftp_port,
+        "http_port": http_port,
+        "panel_url": f"http://127.0.0.1:{panel_port}",
+        "http_url": f"http://127.0.0.1:{http_port}",
+    }
+
+
+def close_ssh_tunnels(proc: subprocess.Popen) -> None:
+    import signal
+
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def bootstrap_admin_api(
+    host,
+    panel_url: str,
+    user_env: str = "LLSTACK_ADMIN_USER",
+    pass_env: str = "LLSTACK_ADMIN_PASS",
+) -> PanelAPI:
+    """Authenticate as admin (via env override or .initial-admin-credentials bootstrap)."""
+    api = PanelAPI(panel_url)
+    env_user = os.environ.get(user_env, "admin")
+    env_pass = os.environ.get(pass_env, "")
+
+    if env_pass:
+        r = api.login(env_user, env_pass)
+        assert r.status_code == 200, f"env admin login failed: {r.status_code} {r.text}"
+        return api
+
+    cred = host.run("cat /var/lib/llstack/.initial-admin-credentials 2>/dev/null || true")
+    init_user, init_pass = "admin", ""
+    for line in cred.stdout.splitlines():
+        if line.startswith("username=") or line.startswith("Username:"):
+            init_user = line.split("=", 1)[-1].split(":", 1)[-1].strip()
+        elif line.startswith("password=") or line.startswith("Password:"):
+            init_pass = line.split("=", 1)[-1].split(":", 1)[-1].strip()
+
+    if init_pass:
+        r = api.login(init_user, init_pass)
+        if r.status_code == 200:
+            data = r.json()
+            if data.get("must_change_password") or (data.get("user") or {}).get("must_change_password"):
+                new_pass = "LLStackQA!" + secrets.token_hex(8)
+                rc = api.request(
+                    "POST",
+                    "/api/v1/auth/change-password",
+                    json={"old_password": init_pass, "new_password": new_pass},
+                )
+                assert rc.status_code == 200, f"bootstrap password change failed: {rc.status_code} {rc.text}"
+                r2 = api.login(init_user, new_pass)
+                assert r2.status_code == 200, f"re-login after bootstrap change failed: {r2.status_code} {r2.text}"
+                # Persist updated QA credentials inside ephemeral VM so subsequent suites in the same run can reuse it.
+                host.run(
+                    "umask 077 && printf 'username=%s\\npassword=%s\\n' "
+                    f"'{init_user}' '{new_pass}' > /var/lib/llstack/.initial-admin-credentials "
+                    "&& chown llstack:llstack /var/lib/llstack/.initial-admin-credentials "
+                    "&& chmod 0600 /var/lib/llstack/.initial-admin-credentials"
+                )
+            return api
+
+    pytest.fail(
+        "Unable to authenticate as admin: set LLSTACK_ADMIN_PASS or run against a VM with "
+        "/var/lib/llstack/.initial-admin-credentials."
+    )
+
+
+def capture_avc_start_ts(host) -> str:
+    res = host.run("LC_TIME=en_US.UTF-8 date '+%m/%d/%Y %H:%M:%S'")
+    assert res.rc == 0, f"failed to read guest date: {res.stderr}"
+    return res.stdout.strip()
+
+
+def assert_zero_selinux_avcs(host, start_ts: str, label: str = "guest") -> None:
+    """Fail-closed SELinux AVC audit sweep using --input-logs and separate date/time arguments."""
+    avc = host.run(f"LC_TIME=en_US.UTF-8 ausearch --input-logs -m avc -ts {start_ts}")
+    combined = (avc.stdout + "\n" + avc.stderr).strip()
+    assert avc.rc in (0, 1), f"[{label}] ausearch failed unexpectedly (rc={avc.rc}):\n{combined}"
+    assert "Invalid" not in combined and "Error" not in combined, f"[{label}] ausearch parse error:\n{combined}"
+    lines = [
+        ln
+        for ln in combined.splitlines()
+        if "type=AVC" in ln
+        and any(tok in ln for tok in ("llstack", "lshttpd", "httpd_t", "redis_t", "mysqld_t", "lsphp"))
+    ]
+    assert len(lines) == 0, f"[{label}] Unexpected SELinux AVC denials:\n" + "\n".join(lines[:20])
+
+
+def collect_host_evidence(host, start_ts: str, out_dir: Path, prefix: str = "") -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for name, cmd in (
+        (f"{prefix}doctor.txt", "sudo -u llstack llstack-ctl doctor -config /etc/llstack/llstack.yaml 2>&1 || true"),
+        (f"{prefix}audit-verify.txt", "sudo -u llstack llstack-ctl audit-verify -config /etc/llstack/llstack.yaml 2>&1 || true"),
+        (f"{prefix}avc.txt", f"LC_TIME=en_US.UTF-8 ausearch --input-logs -m avc -ts {start_ts} 2>&1 || true"),
+        (f"{prefix}os-release.txt", "cat /etc/os-release; uname -a; getenforce; rpm -qa 'llstack*'"),
+    ):
+        res = host.run(cmd)
+        (out_dir / name).write_text(res.stdout + res.stderr, encoding="utf-8")
+
+
+def create_php_site(admin_api: PanelAPI, domain: str, php_version: str = "8.5") -> str:
+    r = admin_api.request(
+        "POST",
+        "/api/v1/sites",
+        json={"domain": domain, "app_type": "php", "php_version": php_version},
+        timeout=90,
+    )
+    assert r.status_code in (200, 201), f"create site {domain} failed: {r.status_code} {r.text}"
+    sid = r.json().get("id") or r.json().get("site_id")
+    assert sid, f"missing site id in response: {r.text}"
+    return str(sid)
+
+
+def run_full_backup_and_wait(admin_api: PanelAPI, site_id: str, timeout_sec: int = 180) -> dict[str, Any]:
+    r = admin_api.request(
+        "POST",
+        f"/api/v1/sites/{site_id}/backups/run",
+        json={"kind": "full", "storage": "local"},
+        timeout=60,
+    )
+    assert r.status_code in (200, 201, 202), f"backup run failed: {r.status_code} {r.text}"
+    deadline = time.time() + timeout_sec
+    while time.time() < deadline:
+        lb = admin_api.request("GET", f"/api/v1/sites/{site_id}/backups")
+        assert lb.status_code == 200, lb.text
+        items = lb.json()
+        if isinstance(items, dict):
+            items = items.get("backups") or items.get("items") or []
+        if items:
+            latest = items[0]
+            st = latest.get("status")
+            if st == "success":
+                return latest
+            if st == "failed":
+                raise AssertionError(f"backup failed for site {site_id}: {latest}")
+        time.sleep(1.5)
+    raise AssertionError(f"timed out waiting for full backup on site {site_id}")
+
+
+def wait_http_200(http_url: str, domain: str, path: str = "/", expected_substr: str = "", timeout_sec: int = 20) -> requests.Response:
+    """Poll http_url+path with Host: domain, following same-domain 301/302 redirects over the local tunnel."""
+    from urllib.parse import urlparse
+
+    deadline = time.time() + timeout_sec
+    last_err = ""
+    while time.time() < deadline:
+        try:
+            cur_path = path
+            r = None
+            for _ in range(5):
+                r = requests.get(
+                    f"{http_url}{cur_path}",
+                    headers={"Host": domain},
+                    allow_redirects=False,
+                    timeout=10,
+                )
+                if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("Location"):
+                    loc = urlparse(r.headers["Location"])
+                    if loc.netloc in ("", domain, f"{domain}:80"):
+                        cur_path = (loc.path or "/") + (f"?{loc.query}" if loc.query else "")
+                        continue
+                break
+            assert r is not None
+            if r.status_code == 200 and (not expected_substr or expected_substr in r.text):
+                return r
+            last_err = f"status={r.status_code} loc={r.headers.get('Location', '')} body={r.text[:250]}"
+        except requests.RequestException as exc:
+            last_err = str(exc)
+        time.sleep(0.8)
+    raise AssertionError(f"GET {path} (Host: {domain}) did not return expected 200: {last_err}")
+
+
+def get_testinfra_host(ssh_alias: str, ssh_config_path: str):
+    return testinfra.get_host(f"ssh://{ssh_alias}", ssh_config=ssh_config_path)

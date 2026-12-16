@@ -27,7 +27,10 @@ import (
 // Version, -ldflags ile doldurulabilir (priv.ping yanıtında döner).
 var Version = "dev"
 
-const requestTimeout = 10 * time.Second
+const (
+	requestTimeout = 10 * time.Second
+	tarOpTimeout   = 10 * time.Minute
+)
 
 // Main is the entrypoint for llstack-priv; returns process exit code.
 func Main(argv []string) int {
@@ -89,6 +92,7 @@ func Main(argv []string) int {
 		opTimeout:   *opTimeout,
 		sitesRoot:   "/srv/llstack/sites",
 		stageDir:    "/var/lib/llstack-priv/stage",
+		panelTmpDir: "/var/lib/llstack/tmp",
 		nftDir:      "/etc/llstack/nftables",
 		cgroupBase:  "/sys/fs/cgroup/llstack",
 		systemdDir:  "/etc/systemd/system",
@@ -323,6 +327,34 @@ func handleConn(cfg *runtimeCfg, reg map[string]opFunc, pl *privLog, conn net.Co
 		}
 		if sha, ok := data["sha256"].(string); ok && sha != "" {
 			entry["sha256"] = sha
+		}
+		pl.write(entry)
+		return
+	}
+
+	// Bulk site tar pack/extract ops run in a single setuid(www-<site>) os.OpenRoot worker
+	// with a longer timeout so large WordPress/WooCommerce/Laravel backups & restores are fast.
+	if req.Op == "site.tar_extract" || req.Op == "site.tar_pack" {
+		_ = conn.SetDeadline(time.Now().Add(tarOpTimeout + 15*time.Second))
+		opCtx, cancel := context.WithTimeout(context.Background(), tarOpTimeout)
+		var data map[string]any
+		if req.Op == "site.tar_extract" {
+			data, err = runSiteTarExtract(opCtx, cfg, req.Args)
+		} else {
+			data, err = runSiteTarPack(opCtx, cfg, req.Args)
+		}
+		cancel()
+		if err != nil {
+			writeResponse(conn, Response{OK: false, Error: err.Error(), RequestID: req.RequestID})
+			entry["result"] = "failed"
+			entry["error"] = err.Error()
+			pl.write(entry)
+			return
+		}
+		writeResponse(conn, Response{OK: true, Data: data, RequestID: req.RequestID})
+		entry["result"] = "success"
+		if siteID, ok := data["site"].(string); ok && siteID != "" {
+			entry["site"] = siteID
 		}
 		pl.write(entry)
 		return
