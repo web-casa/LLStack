@@ -1,0 +1,290 @@
+# Reusable LiteHTTPD vs Apache 2.4 .htaccess Differential Test Corpus
+# Shared declarative test corpus covering 12 core .htaccess / rewrite / auth / security / cache semantics.
+# Each case deploys into an isolated subdirectory under the site docroot and issues identical HTTP
+# requests to both reference Apache httpd (127.0.0.1:8009) and live LiteHTTPD (127.0.0.1:80).
+
+cases:
+  - id: rewrite_basic_internal
+    category: RewriteRule
+    expect_mode: strict
+    files:
+      target.txt: "REWRITE-TARGET-OK"
+    htaccess: |
+      RewriteEngine On
+      RewriteRule ^hello$ target.txt [L]
+    requests:
+      - path: /hello
+        want_status: 200
+        want_body_contains: "REWRITE-TARGET-OK"
+
+  - id: rewrite_capture_and_qsa
+    category: RewriteRule
+    expect_mode: strict
+    files:
+      echo.php: '<?php echo "ITEM=" . ($_GET["id"] ?? "") . "|EXTRA=" . ($_GET["extra"] ?? ""); ?>'
+    htaccess: |
+      RewriteEngine On
+      RewriteRule ^product/([0-9]+)$ echo.php?id=$1 [QSA,L]
+    requests:
+      - path: /product/42?extra=blue
+        want_status: 200
+        want_body_contains: "ITEM=42|EXTRA=blue"
+
+  - id: rewrite_redirect_301_and_302
+    category: RewriteRule
+    expect_mode: strict
+    files:
+      dest.txt: "DEST-OK"
+    htaccess: |
+      RewriteEngine On
+      RewriteRule ^old-perm$ /__DIR__/dest.txt [R=301,L]
+      RewriteRule ^old-temp$ /__DIR__/dest.txt [R=302,L]
+    requests:
+      - path: /old-perm
+        want_status: 301
+        compare_header: Location
+      - path: /old-temp
+        want_status: 302
+        compare_header: Location
+
+  - id: rewritecond_not_file_not_dir
+    category: RewriteCond
+    expect_mode: strict
+    files:
+      real.txt: "REAL-STATIC-FILE"
+      router.php: '<?php echo "ROUTED:" . ($_SERVER["REQUEST_URI"] ?? ""); ?>'
+    htaccess: |
+      RewriteEngine On
+      RewriteCond %{REQUEST_FILENAME} !-f
+      RewriteCond %{REQUEST_FILENAME} !-d
+      RewriteRule ^.*$ router.php [L]
+    requests:
+      - path: /real.txt
+        want_status: 200
+        want_body_contains: "REAL-STATIC-FILE"
+      - path: /virtual/article/123
+        want_status: 200
+        want_body_contains: "ROUTED:"
+
+  - id: rewritecond_header_and_query_or
+    category: RewriteCond
+    expect_mode: strict
+    files:
+      special.txt: "SPECIAL-HIT"
+      normal.txt: "NORMAL-HIT"
+    htaccess: |
+      RewriteEngine On
+      RewriteCond %{HTTP:X-QA-Mode} ^beta$ [NC,OR]
+      RewriteCond %{QUERY_STRING} (^|&)mode=beta(&|$)
+      RewriteRule ^entry$ special.txt [L]
+      RewriteRule ^entry$ normal.txt [L]
+    requests:
+      - path: /entry
+        headers:
+          X-QA-Mode: BETA
+        want_status: 200
+        want_body_contains: "SPECIAL-HIT"
+      - path: /entry?mode=beta
+        want_status: 200
+        want_body_contains: "SPECIAL-HIT"
+      - path: /entry
+        want_status: 200
+        want_body_contains: "NORMAL-HIT"
+
+  - id: directory_index_custom
+    category: DirectoryIndex
+    expect_mode: strict
+    files:
+      landing.html: "CUSTOM-LANDING-INDEX"
+      sub/landing.html: "SUB-LANDING-INDEX"
+    htaccess: |
+      DirectoryIndex landing.html index.html
+    requests:
+      - path: /
+        want_status: 200
+        want_body_contains: "CUSTOM-LANDING-INDEX"
+      - path: /sub/
+        want_status: 200
+        want_body_contains: "SUB-LANDING-INDEX"
+
+  - id: redirect_and_redirectmatch
+    category: Redirect
+    expect_mode: strict
+    files:
+      v2/page.txt: "V2-PAGE"
+    htaccess: |
+      Redirect 301 /__DIR__/legacy /__DIR__/v2/page.txt
+      RedirectMatch 302 ^/__DIR__/go/([a-z]+)$ /__DIR__/v2/$1.txt
+    requests:
+      - path: /legacy
+        want_status: 301
+        compare_header: Location
+      - path: /go/page
+        want_status: 302
+        compare_header: Location
+
+  - id: filesmatch_sensitive_protection
+    category: FilesMatch
+    expect_mode: strict
+    files:
+      .env: "DB_PASSWORD=topsecret"
+      wp-config.php: "<?php echo 'SHOULD-NOT-LEAK'; ?>"
+      public.txt: "PUBLIC-ALLOWED"
+    htaccess: |
+      <FilesMatch "(^\.env$|^wp-config\.php$)">
+        Require all denied
+      </FilesMatch>
+    requests:
+      - path: /.env
+        want_status: 403
+        want_body_not_contains: "topsecret"
+      - path: /wp-config.php
+        want_status: 403
+        want_body_not_contains: "SHOULD-NOT-LEAK"
+      - path: /public.txt
+        want_status: 200
+        want_body_contains: "PUBLIC-ALLOWED"
+
+  - id: require_access_control
+    category: Require
+    expect_mode: strict
+    files:
+      blocked/secret.txt: "DENIED-CONTENT"
+      localonly/info.txt: "LOCALHOST-OK"
+    extra_htaccess:
+      blocked: |
+        Require all denied
+      localonly: |
+        Require ip 127.0.0.1 ::1
+    requests:
+      - path: /blocked/secret.txt
+        want_status: 403
+        want_body_not_contains: "DENIED-CONTENT"
+      - path: /localonly/info.txt
+        want_status: 200
+        want_body_contains: "LOCALHOST-OK"
+
+  - id: errordocument_custom_404_403
+    category: ErrorDocument
+    expect_mode: strict
+    files:
+      err404.html: "CUSTOM-404-PAGE-MARKER"
+      err403.html: "CUSTOM-403-PAGE-MARKER"
+      secret.dat: "NO-READ"
+    htaccess: |
+      ErrorDocument 404 /__DIR__/err404.html
+      ErrorDocument 403 /__DIR__/err403.html
+      <Files "secret.dat">
+        Require all denied
+      </Files>
+    requests:
+      - path: /does-not-exist-999
+        want_status: 404
+        want_body_contains: "CUSTOM-404-PAGE-MARKER"
+      - path: /secret.dat
+        want_status: 403
+        want_body_not_contains: "NO-READ"
+        apache_body_contains: "CUSTOM-403-PAGE-MARKER"
+        known_diff_note: "LiteHTTPD 1.9.5 (litehttpd_htaccess v1.0) enforces 403 access denial on <Files> Require all denied with empty body instead of invoking custom ErrorDocument 403 subrequest"
+
+  - id: headers_set_and_append
+    category: Header
+    expect_mode: strict
+    files:
+      hdr.txt: "HEADER-BODY"
+    htaccess: |
+      Header set X-LLStack-Diff "matched-v2"
+      Header always set X-Content-Type-Options "nosniff"
+    requests:
+      - path: /hdr.txt
+        want_status: 200
+        want_body_contains: "HEADER-BODY"
+        compare_header: X-LLStack-Diff
+
+  - id: basic_auth_boundary
+    category: AuthType
+    expect_mode: strict
+    needs_htpasswd: true
+    files:
+      protected.txt: "AUTH-PROTECTED-SECRET"
+    htaccess: |
+      <FilesMatch "^\.ht">
+        Require all denied
+      </FilesMatch>
+      AuthType Basic
+      AuthName "LLStackQA"
+      AuthUserFile __HTPASSWD__
+      Require valid-user
+    requests:
+      - path: /.htpasswd
+        want_status: 403
+        want_body_not_contains: "qauser"
+      - path: /protected.txt
+        want_status: 401
+        want_body_not_contains: "AUTH-PROTECTED-SECRET"
+      - path: /protected.txt
+        basic_auth: "qauser:WrongPass!"
+        want_status: 401
+        want_body_not_contains: "AUTH-PROTECTED-SECRET"
+      - path: /protected.txt
+        basic_auth: "qauser:GoodPass!2026"
+        want_status: 200
+        want_body_contains: "AUTH-PROTECTED-SECRET"
+
+  - id: subdir_inheritance_override
+    category: Inheritance
+    expect_mode: strict
+    files:
+      a.txt: "PARENT-A"
+      child/b.txt: "CHILD-B"
+    htaccess: |
+      Header set X-Scope "parent"
+    extra_htaccess:
+      child: |
+        Header set X-Scope "child"
+    requests:
+      - path: /a.txt
+        want_status: 200
+        compare_header: X-Scope
+      - path: /child/b.txt
+        want_status: 200
+        compare_header: X-Scope
+
+  - id: malformed_htaccess_isolation
+    category: FaultIsolation
+    expect_mode: isolation_only
+    files:
+      bad/index.txt: "BAD-DIR"
+      good/index.txt: "SIBLING-GOOD-OK"
+    extra_htaccess:
+      bad: |
+        RewriteRule [unclosed-bracket
+        InvalidUnknownDirectiveXYZ foo bar
+    requests:
+      - path: /good/index.txt
+        want_status: 200
+        want_body_contains: "SIBLING-GOOD-OK"
+
+  - id: litehttpd_lscache_cookie_isolation
+    category: LSCache
+    expect_mode: litehttpd_extension
+    files:
+      cache.php: '<?php header("X-LiteSpeed-Cache-Control: public,max-age=60"); echo "USER=" . ($_COOKIE["wordpress_logged_in_qa"] ?? "guest") . "|T=" . microtime(true); ?>'
+    htaccess: |
+      <IfModule LiteSpeed>
+        CacheLookup on
+        RewriteEngine On
+        RewriteCond %{HTTP_COOKIE} wordpress_logged_in_
+        RewriteRule .* - [E=Cache-Control:no-cache]
+      </IfModule>
+    requests:
+      - path: /cache.php
+        headers:
+          Cookie: "wordpress_logged_in_qa=alice"
+        want_status: 200
+        want_body_contains: "USER=alice"
+      - path: /cache.php
+        headers:
+          Cookie: "wordpress_logged_in_qa=bob"
+        want_status: 200
+        want_body_contains: "USER=bob"

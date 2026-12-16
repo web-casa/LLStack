@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -176,7 +177,10 @@ func main() {
 	}
 	pipeline.SetACMEWebroot(acmeDir)
 
+	siteLocks := ols.NewSiteLockMap()
 	siteMgr := site.NewManager(st, site.NewPrivOps(privC), pipeline, au, sitesRoot)
+	siteMgr.SetVhostConfig(certsRoot, acmeDir)
+	siteMgr.SetSiteLocks(siteLocks)
 
 	// Durable jobs ledger: mark any jobs left running before an abrupt restart as interrupted.
 	jobQueue := jobs.New(st)
@@ -280,6 +284,8 @@ func main() {
 	}
 	redisSvc := redis.NewService(st, privC, cipher, au)
 	phpSvc := php.NewService(st, php.NewPrivOps(privC), pipeline, au, sitesRoot, certsRoot)
+	phpSvc.SetACMEWebroot(acmeDir)
+	phpSvc.SetSiteLocks(siteLocks)
 	if privReachable {
 		if vers, err := phpSvc.SyncVersions(ctx); err != nil {
 			log.Warn("startup php.detect failed", "error", err)
@@ -297,6 +303,7 @@ func main() {
 		acmeEmail = "admin@localhost"
 	}
 	acmeClient := ssl.NewLetsEncryptClient(acmeEmail, acmeSolver)
+	acmeClient.AccountStore = ssl.NewStoreAccountKeyStore(st, cipher)
 	if cfg.SSL.ACMEDirectoryURL != "" {
 		acmeClient.DirectoryURL = cfg.SSL.ACMEDirectoryURL
 	}
@@ -306,6 +313,7 @@ func main() {
 
 	sslSvc := ssl.NewService(st, ssl.NewCertStore(certsRoot), acmeClient, pipeline, au, sitesRoot, certsRoot, 30*24*time.Hour)
 	sslSvc.SetACMEWebroot(acmeDir)
+	sslSvc.SetSiteLocks(siteLocks)
 
 	sftpSvc := sftp.NewService(st, au, sitesRoot)
 	var sftpSrv *sftp.Server
@@ -348,6 +356,7 @@ func main() {
 		os.Exit(1)
 	}
 	bkSvc.SetSigner(signingKeyring)
+	bkSvc.SetStagingDir(filepath.Join(cfg.Paths.DataDir, "tmp"))
 	bkSvc.SetRehearsalLimits(backup.RehearsalLimits{
 		MaxFiles:      cfg.Backup.RehearsalMaxFiles,
 		MaxPlainBytes: int64(cfg.Backup.RehearsalMaxPlainGB) << 30,
@@ -372,13 +381,17 @@ func main() {
 		accessKey, _, _ := st.GetSetting(ctx, "s3_access_key")
 		rawSecretKey, _, _ := st.GetSetting(ctx, "s3_secret_key")
 		secretKey, _ := cipher.DecryptSetting(rawSecretKey)
+		timeoutStr, _, _ := st.GetSetting(ctx, "s3_response_header_timeout_sec")
+		s3TimeoutSec, _ := strconv.Atoi(timeoutStr)
 		if endpoint != "" && bucket != "" && accessKey != "" {
 			bkSvc.SetS3Storage(backup.NewS3Storage(backup.S3Config{
-				Endpoint:  endpoint,
-				Bucket:    bucket,
-				Region:    region,
-				AccessKey: accessKey,
-				SecretKey: secretKey,
+				Endpoint:                 endpoint,
+				Bucket:                   bucket,
+				Region:                   region,
+				AccessKey:                accessKey,
+				SecretKey:                secretKey,
+				StagingDir:               filepath.Join(cfg.Paths.DataDir, "tmp"),
+				ResponseHeaderTimeoutSec: s3TimeoutSec,
 			}))
 			log.Info("s3 uzak depolama aktif", "endpoint", endpoint, "bucket", bucket)
 		}

@@ -188,3 +188,66 @@ func TestWorkerTarExtractIgnoresStrictDaemonUmask0077(t *testing.T) {
 		t.Fatalf("wp-config.php mode = %o, want 0640 (err=%v)", cfg.Mode().Perm(), err)
 	}
 }
+
+func TestWorkerTarExtractOverReadOnlyFilesAndDirs(t *testing.T) {
+	sitesRoot := t.TempDir()
+	home := filepath.Join(sitesRoot, "site01", "home")
+	sitesDefault := filepath.Join(home, "sites", "default")
+	vendorDir := filepath.Join(home, "vendor")
+	if err := os.MkdirAll(sitesDefault, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(vendorDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settingsPath := filepath.Join(sitesDefault, "settings.php")
+	htaccessPath := filepath.Join(vendorDir, ".htaccess")
+	if err := os.WriteFile(settingsPath, []byte("old-settings"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(htaccessPath, []byte("old-htaccess"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	// Mimic Drupal 11 read-only sites/default directory hardening (0555).
+	if err := os.Chmod(sitesDefault, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = os.Chmod(sitesDefault, 0o755)
+		_ = os.Chmod(settingsPath, 0o644)
+		_ = os.Chmod(htaccessPath, 0o644)
+	})
+
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	_ = tw.WriteHeader(&tar.Header{Name: "sites/default/", Mode: 0o555, Typeflag: tar.TypeDir})
+	_ = tw.WriteHeader(&tar.Header{Name: "sites/default/settings.php", Mode: 0o444, Size: int64(len("restored-settings")), Typeflag: tar.TypeReg})
+	_, _ = tw.Write([]byte("restored-settings"))
+	_ = tw.WriteHeader(&tar.Header{Name: "vendor/.htaccess", Mode: 0o444, Size: int64(len("restored-htaccess")), Typeflag: tar.TypeReg})
+	_, _ = tw.Write([]byte("restored-htaccess"))
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	w := &fileWorker{sitesRoot: sitesRoot}
+	if _, err := w.doTarExtract("site01", 100, 1<<20, false, bytes.NewReader(buf.Bytes())); err != nil {
+		t.Fatalf("doTarExtract over read-only Drupal layout failed: %v", err)
+	}
+
+	gotSet, err := os.ReadFile(settingsPath)
+	if err != nil || string(gotSet) != "restored-settings" {
+		t.Fatalf("settings.php = %q (err=%v), want restored-settings", string(gotSet), err)
+	}
+	gotHt, err := os.ReadFile(htaccessPath)
+	if err != nil || string(gotHt) != "restored-htaccess" {
+		t.Fatalf("vendor/.htaccess = %q (err=%v), want restored-htaccess", string(gotHt), err)
+	}
+	di, err := os.Stat(sitesDefault)
+	if err != nil || di.Mode().Perm() != 0o555 {
+		t.Fatalf("sites/default mode = %o, want preserved 0555 (err=%v)", di.Mode().Perm(), err)
+	}
+	si, err := os.Stat(settingsPath)
+	if err != nil || si.Mode().Perm() != 0o444 {
+		t.Fatalf("settings.php mode = %o, want preserved 0444 (err=%v)", si.Mode().Perm(), err)
+	}
+}

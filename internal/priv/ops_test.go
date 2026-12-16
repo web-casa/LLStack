@@ -418,7 +418,7 @@ func TestAllOpsHappyPathBins(t *testing.T) {
 			"app_name":       "my-api",
 			"app_path":       "/api",
 			"startup_script": "npm start",
-			"port":           3000,
+			"port":           29000,
 			"node_version":   "24",
 			"env_vars":       map[string]string{"NODE_ENV": "production"},
 		},
@@ -457,6 +457,10 @@ func TestNodeApplyHardenedAndRejectsInjection(t *testing.T) {
 		{"site": "site001", "app_id": "app01", "app_name": "api", "app_path": "/", "startup_script": "npm start", "port": 3000, "node_version": "24", "env_vars": map[string]string{"FOO": "bar\nUser=root"}},
 		{"site": "site001", "app_id": "app01", "app_name": "api", "app_path": "/../../etc", "startup_script": "npm start", "port": 3000, "node_version": "24"},
 		{"site": "site001", "app_id": "app01", "app_name": "api", "app_path": "/", "startup_script": "npm start", "port": 80, "node_version": "24"},
+		// Ports outside dedicated 29000..29999 range (including 3000, 8080, 3306) and spaces in app_name must be rejected.
+		{"site": "site001", "app_id": "app01", "app_name": "api", "app_path": "/", "startup_script": "npm start", "port": 3000, "node_version": "24"},
+		{"site": "site001", "app_id": "app01", "app_name": "api", "app_path": "/", "startup_script": "npm start", "port": 8080, "node_version": "24"},
+		{"site": "site001", "app_id": "app01", "app_name": "My App", "app_path": "/", "startup_script": "npm start", "port": 29001, "node_version": "24"},
 	}
 	for i, args := range bad {
 		if _, _, err := fn(cfg, mustJSON(t, args)); err == nil {
@@ -466,7 +470,7 @@ func TestNodeApplyHardenedAndRejectsInjection(t *testing.T) {
 
 	p, _, err := fn(cfg, mustJSON(t, map[string]any{
 		"site": "site001", "app_id": "app01", "app_name": "web",
-		"app_path": "/app", "startup_script": "npm run start", "port": 3000,
+		"app_path": "/app", "startup_script": "npm run start", "port": 29001,
 		"node_version": "24", "env_vars": map[string]string{"NODE_ENV": "production"},
 	}))
 	if err != nil {
@@ -483,8 +487,12 @@ func TestNodeApplyHardenedAndRejectsInjection(t *testing.T) {
 		"WorkingDirectory=/srv/llstack/sites/site001/home/app\n",
 		"NoNewPrivileges=yes\n",
 		"PrivateTmp=yes\n",
+		"PrivateDevices=yes\n",
 		"Slice=llstack-site-site001.slice\n",
 		"ProtectSystem=strict\n",
+		"IPAddressDeny=any\n",
+		"IPAddressAllow=127.0.0.1/32\n",
+		"Environment=HOST=127.0.0.1\n",
 		`Environment="NODE_ENV=production"`,
 	} {
 		if !strings.Contains(unit, want) {

@@ -1130,6 +1130,21 @@ func (s *Server) handleSSLRenew(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+func (s *Server) handleSSLAccountRotate(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireStrictAdmin(w, r); !ok {
+		return
+	}
+	if s.deps.SSL == nil {
+		writeErr(w, http.StatusServiceUnavailable, "ssl service is not configured")
+		return
+	}
+	if err := s.deps.SSL.RotateACMEAccountKey(r.Context()); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "rotated"})
+}
+
 func (s *Server) handleSSLCustom(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireAdmin(w, r); !ok {
 		return

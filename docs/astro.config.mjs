@@ -196,6 +196,7 @@ export default defineConfig({
 					label: 'Reference',
 					translations: { 'zh-CN': '参考' },
 					items: [
+						{ slug: 'reference/compatibility', label: 'Compatibility Matrix', translations: { 'zh-CN': '兼容性矩阵' } },
 						{ slug: 'reference/api', label: 'API Reference', translations: { 'zh-CN': 'API 参考' } },
 						{ slug: 'reference/cli', label: 'CLI Reference', translations: { 'zh-CN': '命令行参考' } },
 						{ slug: 'reference/faq', label: 'FAQ', translations: { 'zh-CN': '常见问题' } },

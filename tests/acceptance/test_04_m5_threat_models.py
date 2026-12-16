@@ -167,7 +167,7 @@ def test_encrypted_backup_l1_rehearsal_and_real_restore(host, admin_api: PanelAP
 def test_final_zero_selinux_avcs_and_valid_audit_chain(host, run_start_avc_ts: str):
     """Hard gate: zero SELinux AVC denials across the entire session + intact SHA-256 audit hash chain."""
     # ausearch takes date and time as TWO separate arguments after -ts; rc=1 with '<no matches>' means 0 AVCs.
-    avc = host.run(f"LC_TIME=en_US.UTF-8 ausearch --input-logs -m avc -ts {run_start_avc_ts}")
+    avc = host.run(f"LC_TIME=C ausearch --input-logs -m avc -ts {run_start_avc_ts}")
     combined = (avc.stdout + "\n" + avc.stderr).strip()
     assert avc.rc in (0, 1), f"ausearch failed unexpectedly (rc={avc.rc}):\n{combined}"
     assert "Invalid" not in combined and "Error" not in combined, f"ausearch parse error:\n{combined}"

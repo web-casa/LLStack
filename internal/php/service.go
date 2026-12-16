@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -32,17 +31,39 @@ type vhostApplier interface {
 
 // Service, PHP yönetim servisi.
 type Service struct {
-	store     *store.Store
-	priv      privOps
-	vhost     vhostApplier
-	audit     *audit.Service
-	sitesRoot string
-	certsRoot string
+	store       *store.Store
+	priv        privOps
+	vhost       vhostApplier
+	audit       *audit.Service
+	sitesRoot   string
+	certsRoot   string
+	acmeWebroot string
+	siteLocks   *ols.SiteLockMap
 }
 
 // NewService, Service oluşturur.
 func NewService(st *store.Store, p privOps, v vhostApplier, au *audit.Service, sitesRoot, certsRoot string) *Service {
-	return &Service{store: st, priv: p, vhost: v, audit: au, sitesRoot: sitesRoot, certsRoot: certsRoot}
+	return &Service{
+		store:       st,
+		priv:        p,
+		vhost:       v,
+		audit:       au,
+		sitesRoot:   sitesRoot,
+		certsRoot:   certsRoot,
+		acmeWebroot: ols.DefaultACMEWebroot,
+	}
+}
+
+// SetACMEWebroot configures the HTTP-01 challenge webroot embedded in vhost renders.
+func (s *Service) SetACMEWebroot(dir string) {
+	if dir != "" {
+		s.acmeWebroot = dir
+	}
+}
+
+// SetSiteLocks injects the shared per-site mutex map preventing concurrent vhost lost updates.
+func (s *Service) SetSiteLocks(locks *ols.SiteLockMap) {
+	s.siteLocks = locks
 }
 
 // VersionInfo represents a PHP runtime entry enriched with REMI EL9/EL10 matrix metadata.
@@ -186,6 +207,9 @@ func (s *Service) SwitchVersion(ctx context.Context, siteID, version string) err
 	}
 
 	// Sistem yakınsar.
+	unlock := s.siteLocks.Lock(siteID)
+	defer unlock()
+
 	v, err := s.buildVhost(ctx, st, version)
 	if err != nil {
 		return err
@@ -302,67 +326,12 @@ func (s *Service) VerifySiteIni(ctx context.Context, siteID string) (map[string]
 	return res, nil
 }
 
-// buildVhost constructs the complete desired ols.Vhost from store metadata,
-// preserving SSL/TLSRedirect, WAF/Gzip feature flags, and Node.js ProxyApps.
+// buildVhost delegates to the single source-of-truth ols.BuildDesiredVhostFromStore,
+// preserving SSL/TLSRedirect, WAF/Gzip feature flags, ACMEWebroot, and Node.js ProxyApps.
 func (s *Service) buildVhost(ctx context.Context, st *store.Site, version string) (ols.Vhost, error) {
-	domains, err := s.store.ListDomainsBySite(ctx, st.ID)
-	if err != nil {
-		return ols.Vhost{}, err
-	}
-	aliases := []string{}
-	sslOn := false
-	mainDomain := st.Name
-	for _, d := range domains {
-		if d.Kind == "alias" {
-			aliases = append(aliases, d.Domain)
-		}
-		if d.Kind == "main" {
-			mainDomain = d.Domain
-			sslOn = d.SSLenabled == 1
-		}
-	}
-
-	var flags struct {
-		WAFEnabled  bool `json:"waf_enabled"`
-		EnableGzip  bool `json:"enable_gzip"`
-		TLSRedirect *bool `json:"tls_redirect"`
-	}
-	if st.FeatureFlags != "" {
-		_ = json.Unmarshal([]byte(st.FeatureFlags), &flags)
-	}
-
-	var proxyApps []ols.ProxyApp
-	if apps, err := s.store.ListNodeApps(ctx, st.ID); err == nil {
-		for _, a := range apps {
-			if a.Status == "active" && a.Port > 0 {
-				proxyApps = append(proxyApps, ols.ProxyApp{
-					Name: a.AppName,
-					Path: a.AppPath,
-					Port: a.Port,
-				})
-			}
-		}
-	}
-
-	v := ols.Vhost{
-		SiteID:     st.ID,
-		Domain:     st.Name,
-		Aliases:    aliases,
-		PHPVersion: version,
-		IndexFiles: []string{"index.php", "index.html"},
-		WAF:        flags.WAFEnabled,
-		EnableGzip: flags.EnableGzip,
-		ProxyApps:  proxyApps,
-	}
-	if sslOn && mainDomain != "" && s.certsRoot != "" {
-		v.SSL = &ols.SSLConfig{
-			CertPath: filepath.ToSlash(filepath.Join(s.certsRoot, mainDomain, "fullchain.pem")),
-			KeyPath:  filepath.ToSlash(filepath.Join(s.certsRoot, mainDomain, "privkey.pem")),
-		}
-		v.TLSRedirect = true
-		if flags.TLSRedirect != nil {
-			v.TLSRedirect = *flags.TLSRedirect
-		}
-	}
-	return v, nil
+	return ols.BuildDesiredVhostFromStore(ctx, s.store, st, ols.DesiredVhostOptions{
+		CertsRoot:          s.certsRoot,
+		ACMEWebroot:        s.acmeWebroot,
+		PHPVersionOverride: version,
+	})
 }

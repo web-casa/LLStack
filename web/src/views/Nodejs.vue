@@ -44,7 +44,7 @@
             <div style="display: flex; gap: 8px; margin-top: 16px;">
               <div style="flex: 1">
                 <label>{{ $t('nodejs.port_label') }}</label>
-                <input v-model.number="form.port" type="number" required />
+                <input v-model.number="form.port" type="number" min="29000" max="29999" required />
               </div>
               <div style="flex: 1">
                 <label>{{ $t('nodejs.node_version_label') }}</label>
@@ -97,7 +97,7 @@ const form = ref({
   app_name: '',
   app_path: '/',
   startup_script: 'npm start',
-  port: 3000,
+  port: 29000,
   node_version: '24',
   env_vars: '{}'
 })
@@ -131,7 +131,7 @@ const createApp = async () => {
       app_name: '',
       app_path: '/',
       startup_script: 'npm start',
-      port: 3000,
+      port: 29000,
       node_version: '24',
       env_vars: '{}'
     }

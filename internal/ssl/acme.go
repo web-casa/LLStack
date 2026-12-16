@@ -3,6 +3,7 @@ package ssl
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -16,6 +17,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/acme"
@@ -87,13 +89,17 @@ func (s *LocalSolver) CleanUp(ctx context.Context, domain, token, keyAuth string
 // LetsEncryptClient obtains and renews TLS certificates via ACME HTTP-01.
 // Supports Let's Encrypt production by default or private ACME CAs (e.g. StepCA / Pebble)
 // via DirectoryURL + root-owned CABundlePath (never disables TLS certificate verification).
-// Note: persistent ACME account key reuse is tracked for a subsequent release.
+// When AccountStore is configured, ECDSA P-256 account keys are encrypted-at-rest and reused
+// per normalized DirectoryURL to avoid Let's Encrypt New-Account rate limits.
 type LetsEncryptClient struct {
 	DirectoryURL string
 	Contact      string
 	CABundlePath string
 	HTTPClient   *http.Client
 	Solver       Solver
+	AccountStore AccountKeyStore
+
+	acctMu sync.Mutex
 }
 
 // NewLetsEncryptClient creates an ACME client targeting Let's Encrypt production by default.
@@ -131,24 +137,105 @@ func (c *LetsEncryptClient) resolveHTTPClient() (*http.Client, error) {
 	}, nil
 }
 
-func (c *LetsEncryptClient) createClient() (*acme.Client, error) {
+func (c *LetsEncryptClient) loadOrCreateAccountKey(ctx context.Context, dirURL string) (crypto.Signer, error) {
+	if c.AccountStore == nil {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			return nil, fmt.Errorf("generate acme account key: %w", err)
+		}
+		return key, nil
+	}
+	c.acctMu.Lock()
+	defer c.acctMu.Unlock()
+
+	existing, err := c.AccountStore.LoadAccountKey(ctx, dirURL)
+	if err != nil {
+		// Fail-closed: never overwrite corrupted/unreadable/plaintext keys silently.
+		return nil, err
+	}
+	if existing != nil {
+		return existing, nil
+	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, fmt.Errorf("generate acme account key: %w", err)
+	}
+	// Persist before contacting the CA so we never register an orphaned account.
+	if err := c.AccountStore.SaveAccountKey(ctx, dirURL, key); err != nil {
+		return nil, err
+	}
+	return key, nil
+}
+
+// RotateAccountKey explicitly replaces the persisted ACME account key for the configured DirectoryURL.
+// Intended for audited operator recovery if an upstream ACME account was deactivated or master.key changed.
+func (c *LetsEncryptClient) RotateAccountKey(ctx context.Context) error {
+	if c.AccountStore == nil {
+		return errors.New("acme account store is not configured")
+	}
+	dirURL := NormalizeDirectoryURL(c.DirectoryURL)
+	c.acctMu.Lock()
+	defer c.acctMu.Unlock()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return fmt.Errorf("generate replacement acme account key: %w", err)
+	}
+	return c.AccountStore.SaveAccountKey(ctx, dirURL, key)
+}
+
+func (c *LetsEncryptClient) createRegisteredClient(ctx context.Context) (*acme.Client, error) {
+	dirURL := NormalizeDirectoryURL(c.DirectoryURL)
+	key, err := c.loadOrCreateAccountKey(ctx, dirURL)
+	if err != nil {
+		return nil, err
 	}
 	httpClient, err := c.resolveHTTPClient()
 	if err != nil {
 		return nil, err
 	}
-	dirURL := strings.TrimSpace(c.DirectoryURL)
-	if dirURL == "" {
-		dirURL = acme.LetsEncryptURL
-	}
-	return &acme.Client{
+	client := &acme.Client{
 		Key:          key,
 		DirectoryURL: dirURL,
 		HTTPClient:   httpClient,
-	}, nil
+	}
+
+	// RFC 8555 §7.3.1: Probe existing account first via onlyReturnExisting (GetReg)
+	// and cache client.KID so subsequent AuthorizeOrder calls do not repeat newAccount lookups.
+	reg, err := client.GetReg(ctx, "")
+	if err == nil {
+		if reg.Status != "" && reg.Status != acme.StatusValid {
+			return nil, fmt.Errorf("acme account status is %q (not valid); rotate ACME account key before retrying", reg.Status)
+		}
+		if reg.URI != "" {
+			client.KID = acme.KeyID(reg.URI)
+		}
+		return client, nil
+	}
+	if !errors.Is(err, acme.ErrNoAccount) {
+		return nil, fmt.Errorf("acme account lookup: %w", err)
+	}
+
+	acct := &acme.Account{}
+	if strings.TrimSpace(c.Contact) != "" {
+		acct.Contact = []string{"mailto:" + strings.TrimSpace(c.Contact)}
+	}
+	reg, err = client.Register(ctx, acct, acme.AcceptTOS)
+	if errors.Is(err, acme.ErrAccountAlreadyExists) {
+		reg, err = client.GetReg(ctx, "")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("acme register: %w", err)
+	}
+	if reg != nil {
+		if reg.Status != "" && reg.Status != acme.StatusValid {
+			return nil, fmt.Errorf("acme account status is %q (not valid); rotate ACME account key before retrying", reg.Status)
+		}
+		if reg.URI != "" {
+			client.KID = acme.KeyID(reg.URI)
+		}
+	}
+	return client, nil
 }
 
 // Obtain requests a new certificate and ECDSA P-256 private key via ACME HTTP-01.
@@ -157,17 +244,9 @@ func (c *LetsEncryptClient) Obtain(ctx context.Context, domain string) (certPEM,
 		return nil, nil, errors.New("acme solver is not configured")
 	}
 
-	client, err := c.createClient()
+	client, err := c.createRegisteredClient(ctx)
 	if err != nil {
 		return nil, nil, err
-	}
-
-	acct := &acme.Account{}
-	if strings.TrimSpace(c.Contact) != "" {
-		acct.Contact = []string{"mailto:" + strings.TrimSpace(c.Contact)}
-	}
-	if _, err := client.Register(ctx, acct, acme.AcceptTOS); err != nil && err != acme.ErrAccountAlreadyExists {
-		return nil, nil, fmt.Errorf("acme register: %w", err)
 	}
 
 	order, err := client.AuthorizeOrder(ctx, acme.DomainIDs(domain))

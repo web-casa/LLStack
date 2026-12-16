@@ -9,6 +9,10 @@ PVE_TARGET=""
 ACTION=""
 VMID=""
 CLONE_FROM=""
+CLONE_FULL=0
+VM_CORES=""
+VM_MEMORY=""
+VM_IPCONFIG0=""
 VM_NAME=""
 RPM_DIR=""
 PROXY_GW="auto"
@@ -29,7 +33,11 @@ Options:
   --pve <bendi|ovh>         Target PVE host (required)
   --action <name>           preflight | prepare | deploy-rpm | test | stop | full (required)
   --vmid <id>               Target ephemeral VMID (bendi: 400-899 only; ovh: never 914)
-  --clone-from <tmpl_id>    Optional template VMID to Linked Clone if --vmid does not exist
+  --clone-from <tmpl_id>    Optional template VMID to clone if --vmid does not exist
+  --clone-full              Use full clone (--full 1) instead of linked clone
+  --cores <n>               Optional vCPU count applied after clone (e.g., 1 for 1C/1G matrix)
+  --memory <mb>             Optional RAM in MiB applied after clone (e.g., 1024 for 1C/1G matrix)
+  --ipconfig0 <spec>        Optional cloud-init ipconfig0 applied after clone
   --name <vm_name>          Name for newly cloned VM (default: llstack-qa-<vmid>)
   --rpm-dir <dir>           Local directory containing llstack-*.rpm & llstack-selinux-*.rpm
   --proxy-gw <auto|on|off>  Overseas proxy mode (default: auto => ON via CT 110 mihomo-gw on bendi, OFF on ovh)
@@ -37,7 +45,7 @@ Options:
   --guest-user <user>       Guest SSH user (default: root)
   --guest-key <path>        Guest SSH private key path
   --evidence-dir <dir>      Output directory for JUnit/AVC/doctor logs (default: ~/.cache/qa-verify/...)
-  --suite <name>            Test suite for --action test/full: acceptance|compatibility|chaos|lifecycle|e2e (default: acceptance)
+  --suite <name>            Test suite for --action test/full: acceptance|compatibility|chaos|lifecycle|differential|performance|dr|e2e (default: acceptance)
   --keep-running            Do not stop the VM at the end of --action full
   -h, --help                Show help
 EOF
@@ -52,6 +60,10 @@ while [[ $# -gt 0 ]]; do
     --action) ACTION="${2:-}"; shift 2 ;;
     --vmid) VMID="${2:-}"; shift 2 ;;
     --clone-from) CLONE_FROM="${2:-}"; shift 2 ;;
+    --clone-full) CLONE_FULL=1; shift ;;
+    --cores) VM_CORES="${2:-}"; shift 2 ;;
+    --memory) VM_MEMORY="${2:-}"; shift 2 ;;
+    --ipconfig0) VM_IPCONFIG0="${2:-}"; shift 2 ;;
     --name) VM_NAME="${2:-}"; shift 2 ;;
     --rpm-dir) RPM_DIR="${2:-}"; shift 2 ;;
     --proxy-gw) PROXY_GW="${2:-}"; shift 2 ;;
@@ -267,9 +279,18 @@ run_prepare() {
   if ! pve_exec "${PVE_SUDO}qm status ${VMID}" >/dev/null 2>&1; then
     [[ -n "$CLONE_FROM" ]] || die "VM ${VMID} does not exist and --clone-from was not specified"
     local name="${VM_NAME:-llstack-qa-${VMID}}"
-    log "Cloning template ${CLONE_FROM} -> VM ${VMID} (${name})..."
-    pve_exec "${PVE_SUDO}qm clone ${CLONE_FROM} ${VMID} --name ${name} --full 0"
+    log "Cloning template ${CLONE_FROM} -> VM ${VMID} (${name}, full=${CLONE_FULL})..."
+    pve_exec "${PVE_SUDO}qm clone ${CLONE_FROM} ${VMID} --name ${name} --full ${CLONE_FULL}"
     pve_exec "${PVE_SUDO}qm set ${VMID} --tags 'ephemeral;ci;llstack'"
+    if [[ -n "$VM_CORES" ]]; then
+      pve_exec "${PVE_SUDO}qm set ${VMID} --cores ${VM_CORES}"
+    fi
+    if [[ -n "$VM_MEMORY" ]]; then
+      pve_exec "${PVE_SUDO}qm set ${VMID} --memory ${VM_MEMORY}"
+    fi
+    if [[ -n "$VM_IPCONFIG0" ]]; then
+      pve_exec "${PVE_SUDO}qm set ${VMID} --ipconfig0 $(printf '%q' "$VM_IPCONFIG0")"
+    fi
   fi
   if ! pve_exec "${PVE_SUDO}qm status ${VMID} | grep -q 'status: running'"; then
     log "Starting VM ${VMID}..."
@@ -315,8 +336,8 @@ EOF_RPM
 
 run_test() {
   case "$SUITE" in
-    acceptance|compatibility|chaos|lifecycle|e2e) ;;
-    *) die "Unknown --suite '${SUITE}' (expected acceptance|compatibility|chaos|lifecycle|e2e)" ;;
+    acceptance|compatibility|chaos|lifecycle|differential|performance|dr|e2e) ;;
+    *) die "Unknown --suite '${SUITE}' (expected acceptance|compatibility|chaos|lifecycle|differential|performance|dr|e2e)" ;;
   esac
 
   local repo_root
@@ -363,6 +384,9 @@ run_test() {
   LLSTACK_SSH_HOST="llstack-qa-guest" \
   LLSTACK_SSH_CONFIG="$ssh_cfg" \
   LLSTACK_EVIDENCE_DIR="$EVIDENCE_DIR" \
+  LLSTACK_PEBBLE_BIN="${LLSTACK_PEBBLE_BIN:-}" \
+  LLSTACK_TOXIPROXY_BIN="${LLSTACK_TOXIPROXY_BIN:-}" \
+  LLSTACK_K6_BIN="${LLSTACK_K6_BIN:-}" \
   "$pytest_bin" -v --junitxml="${EVIDENCE_DIR}/junit-${SUITE}.xml" "$suite_dir"
 }
 

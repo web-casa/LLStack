@@ -83,15 +83,25 @@ class PanelAPI:
         return r
 
 
-def open_ssh_tunnels(ssh_host_alias: str, ssh_config_path: str) -> tuple[subprocess.Popen, dict[str, Any]]:
-    """Open resilient auto-reconnecting local SSH port forwards for Panel (:8080), SFTP (:2222), HTTP (:80), and HTTPS (:443)."""
+def open_ssh_tunnels(
+    ssh_host_alias: str,
+    ssh_config_path: str,
+    extra_forwards: dict[str, int] | None = None,
+) -> tuple[subprocess.Popen, dict[str, Any]]:
+    """Open resilient auto-reconnecting local SSH port forwards for Panel (:8080), SFTP (:2222), HTTP (:80), HTTPS (:443), and optional extra ports."""
+    ports: dict[str, int] = {"panel": 8080, "sftp": 2222, "http": 80, "https": 443}
+    if extra_forwards:
+        ports.update(extra_forwards)
     if _testlab_ssh is not None:
-        return _testlab_ssh.open_ssh_tunnels(ssh_host_alias, ssh_config_path)
+        return _testlab_ssh.open_ssh_tunnels(ssh_host_alias, ssh_config_path, ports=ports)
 
-    panel_port = pick_free_port()
-    sftp_port = pick_free_port()
-    http_port = pick_free_port()
-    https_port = pick_free_port()
+    local_ports: dict[str, int] = {}
+    fwd_flags: list[str] = []
+    for name, rport in ports.items():
+        lport = pick_free_port()
+        local_ports[name] = lport
+        fwd_flags.append(f"-L 127.0.0.1:{lport}:127.0.0.1:{rport}")
+    panel_port = local_ports["panel"]
 
     loop_script = (
         "trap 'exit 0' TERM INT; "
@@ -100,27 +110,32 @@ def open_ssh_tunnels(ssh_host_alias: str, ssh_config_path: str) -> tuple[subproc
         "-o ControlMaster=no -o ControlPath=none "
         "-o ServerAliveInterval=10 -o ServerAliveCountMax=3 "
         "-o ExitOnForwardFailure=yes "
-        f"-L 127.0.0.1:{panel_port}:127.0.0.1:8080 "
-        f"-L 127.0.0.1:{sftp_port}:127.0.0.1:2222 "
-        f"-L 127.0.0.1:{http_port}:127.0.0.1:80 "
-        f"-L 127.0.0.1:{https_port}:127.0.0.1:443 "
+        f"{' '.join(fwd_flags)} "
         f"'{ssh_host_alias}' || true; "
         "sleep 1; "
         "done"
     )
+    stderr_log_path = Path(ssh_config_path).with_name(f"ssh-tunnel-{ssh_host_alias}.stderr.log")
+    old_umask = os.umask(0o077)
+    try:
+        stderr_file = open(stderr_log_path, "a+", encoding="utf-8")
+        os.chmod(stderr_log_path, 0o600)
+    finally:
+        os.umask(old_umask)
     proc = subprocess.Popen(
         ["bash", "-c", loop_script],
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
+        stderr=stderr_file,
         text=True,
         start_new_session=True,
     )
+    stderr_file.close()
 
     deadline = time.time() + 25
     ready = False
     while time.time() < deadline:
         if proc.poll() is not None:
-            err = proc.stderr.read() if proc.stderr else ""
+            err = stderr_log_path.read_text(encoding="utf-8", errors="replace")[-2000:] if stderr_log_path.exists() else ""
             raise RuntimeError(f"SSH tunnel supervisor exited prematurely ({proc.returncode}): {err}")
         try:
             r = requests.get(f"http://127.0.0.1:{panel_port}/api/v1/health", timeout=2)
@@ -133,15 +148,11 @@ def open_ssh_tunnels(ssh_host_alias: str, ssh_config_path: str) -> tuple[subproc
         close_ssh_tunnels(proc)
         raise RuntimeError("Timed out waiting for SSH panel tunnel to become reachable")
 
-    return proc, {
-        "panel_port": panel_port,
-        "sftp_port": sftp_port,
-        "http_port": http_port,
-        "https_port": https_port,
-        "panel_url": f"http://127.0.0.1:{panel_port}",
-        "http_url": f"http://127.0.0.1:{http_port}",
-        "https_url": f"https://127.0.0.1:{https_port}",
-    }
+    info: dict[str, Any] = {f"{name}_port": lport for name, lport in local_ports.items()}
+    info["panel_url"] = f"http://127.0.0.1:{local_ports['panel']}"
+    info["http_url"] = f"http://127.0.0.1:{local_ports['http']}"
+    info["https_url"] = f"https://127.0.0.1:{local_ports['https']}"
+    return proc, info
 
 
 def close_ssh_tunnels(proc: subprocess.Popen) -> None:
@@ -217,7 +228,7 @@ def bootstrap_admin_api(
 
 
 def capture_avc_start_ts(host) -> str:
-    res = host.run("LC_TIME=en_US.UTF-8 date '+%m/%d/%Y %H:%M:%S'")
+    res = host.run("LC_TIME=C date '+%x %H:%M:%S'")
     assert res.rc == 0, f"failed to read guest date: {res.stderr}"
     return res.stdout.strip()
 
@@ -228,7 +239,7 @@ def assert_zero_selinux_avcs(host, start_ts: str, label: str = "guest") -> None:
         _testlab_evidence.assert_zero_selinux_avcs(host, start_ts, label=label)
         return
     assert host.check_output("getenforce").strip() == "Enforcing", f"[{label}] SELinux is not Enforcing"
-    avc = host.run(f"LC_TIME=en_US.UTF-8 ausearch --input-logs -m avc,user_avc -ts {start_ts}")
+    avc = host.run(f"LC_TIME=C ausearch --input-logs -m avc,user_avc -ts {start_ts}")
     combined = (avc.stdout + "\n" + avc.stderr).strip()
     if avc.rc == 1 and "<no matches>" in combined:
         return
@@ -256,7 +267,7 @@ def collect_host_evidence(host, start_ts: str, out_dir: Path, prefix: str = "") 
     for name, cmd in (
         (f"{prefix}doctor.txt", "sudo -u llstack llstack-ctl doctor -config /etc/llstack/llstack.yaml 2>&1 || true"),
         (f"{prefix}audit-verify.txt", "sudo -u llstack llstack-ctl audit-verify -config /etc/llstack/llstack.yaml 2>&1 || true"),
-        (f"{prefix}avc.txt", f"LC_TIME=en_US.UTF-8 ausearch --input-logs -m avc,user_avc -ts {start_ts} 2>&1 || true"),
+        (f"{prefix}avc.txt", f"LC_TIME=C ausearch --input-logs -m avc,user_avc -ts {start_ts} 2>&1 || true"),
         (f"{prefix}os-release.txt", "cat /etc/os-release; uname -a; getenforce; rpm -qa 'llstack*'"),
     ):
         res = host.run(cmd)
@@ -339,3 +350,28 @@ def wait_http_200(http_url: str, domain: str, path: str = "/", expected_substr: 
 
 def get_testinfra_host(ssh_alias: str, ssh_config_path: str):
     return testinfra.get_host(f"ssh://{ssh_alias}", ssh_config=ssh_config_path)
+
+
+def stage_tool_binary(
+    host,
+    ssh_config_path: str,
+    ssh_host_alias: str,
+    local_path: Path,
+    remote_dest: str,
+    cache_name: str,
+) -> None:
+    """Stage a static linux/amd64 QA tool binary to remote_dest (0755, bin_t), reusing /var/tmp/llstack-qa-bin/<cache_name> when present."""
+    cache_path = f"/var/tmp/llstack-qa-bin/{cache_name}"
+    if host.file(cache_path).exists and host.file(cache_path).size > 100_000:
+        cp = host.run(f"cp -f '{cache_path}' '{remote_dest}' && chown root:root '{remote_dest}' && chmod 0755 '{remote_dest}' && restorecon -F '{remote_dest}'")
+        assert cp.rc == 0, f"failed copying cached tool {cache_path}: {cp.stderr}"
+        return
+
+    host.run("mkdir -p /var/tmp/llstack-qa-bin && chmod 0755 /var/tmp/llstack-qa-bin")
+    cmd = (
+        f"gzip -1 -c '{local_path}' | ssh -o ControlMaster=no -o ControlPath=none -F '{ssh_config_path}' '{ssh_host_alias}' "
+        f"\"gunzip -c > '{remote_dest}' && cp -f '{remote_dest}' '{cache_path}' && "
+        f"chown root:root '{remote_dest}' '{cache_path}' && chmod 0755 '{remote_dest}' '{cache_path}' && restorecon -F '{remote_dest}'\""
+    )
+    res = subprocess.run(["bash", "-euo", "pipefail", "-c", cmd], capture_output=True, text=True, timeout=600)
+    assert res.returncode == 0, f"staging {local_path} -> {remote_dest} failed: {res.stderr}"

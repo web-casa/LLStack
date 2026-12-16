@@ -33,6 +33,7 @@ type Service struct {
 	certsRoot   string
 	acmeWebroot string
 	renewBefore time.Duration
+	siteLocks   *ols.SiteLockMap
 }
 
 // NewService, Service oluşturur. renewBefore: yenileme eşiği (örn. 30 gün).
@@ -49,6 +50,28 @@ func (s *Service) SetACMEWebroot(dir string) {
 	if dir != "" {
 		s.acmeWebroot = dir
 	}
+}
+
+// SetSiteLocks injects the shared per-site mutex map preventing concurrent vhost lost updates.
+func (s *Service) SetSiteLocks(locks *ols.SiteLockMap) {
+	s.siteLocks = locks
+}
+
+// RotateACMEAccountKey rotates the persisted ACME account private key with audit trail.
+func (s *Service) RotateACMEAccountKey(ctx context.Context) error {
+	rotator, ok := s.acme.(interface{ RotateAccountKey(context.Context) error })
+	if !ok {
+		return fmt.Errorf("configured ACME client does not support persistent account key rotation")
+	}
+	if err := rotator.RotateAccountKey(ctx); err != nil {
+		s.audit.Write(ctx, audit.Event{
+			Action: "ssl.acme_account.rotate", Target: "acme", Result: "failed",
+			Extra: map[string]any{"error": err.Error()},
+		})
+		return err
+	}
+	s.audit.Write(ctx, audit.Event{Action: "ssl.acme_account.rotate", Target: "acme", Result: "success"})
+	return nil
 }
 
 // EnableLetsEncrypt, sitenin ana domaini için LE sertifikası edinir ve kurar.
@@ -115,6 +138,9 @@ func (s *Service) install(ctx context.Context, st *store.Site, domain, issuer st
 		return err
 	}
 
+	unlock := s.siteLocks.Lock(st.ID)
+	defer unlock()
+
 	v, err := s.buildVhost(ctx, st)
 	if err != nil {
 		return err
@@ -154,6 +180,9 @@ func (s *Service) DisableSSL(ctx context.Context, siteID string) error {
 	if err := s.store.SetDomainSSL(ctx, d.ID, false); err != nil {
 		return err
 	}
+	unlock := s.siteLocks.Lock(st.ID)
+	defer unlock()
+
 	v, err := s.buildVhost(ctx, st)
 	if err != nil {
 		return err
@@ -353,50 +382,13 @@ func (s *Service) Info(ctx context.Context, siteID string) (map[string]any, erro
 	}, nil
 }
 
-// buildVhost, site kaydından vhost desired state'ini üretir; ana domainin
-// ssl_enabled durumuna göre SSL bloğu eklenir.
+	// buildVhost uses the unified ols.BuildDesiredVhostFromStore so SSL install/renew/disable
+// never drops WAF, Gzip, or active Node.js ProxyApps.
 func (s *Service) buildVhost(ctx context.Context, st *store.Site) (ols.Vhost, error) {
-	domains, err := s.store.ListDomainsBySite(ctx, st.ID)
-	if err != nil {
-		return ols.Vhost{}, err
-	}
-	aliases := []string{}
-	sslOn := false
-	var mainDomain string
-	for _, d := range domains {
-		if d.Kind == "alias" {
-			aliases = append(aliases, d.Domain)
-		}
-		if d.Kind == "main" {
-			mainDomain = d.Domain
-			sslOn = d.SSLenabled == 1
-		}
-	}
-	var phpVersion string
-	if st.PHPVersionID.Valid {
-		phpVersion, err = s.store.GetPHPVersion(ctx, st.PHPVersionID.Int64)
-		if err != nil {
-			return ols.Vhost{}, err
-		}
-	}
-	v := ols.Vhost{
-		SiteID:      st.ID,
-		Domain:      st.Name,
-		Aliases:     aliases,
-		PHPVersion:  phpVersion,
-		IndexFiles:  []string{"index.php", "index.html"},
+	return ols.BuildDesiredVhostFromStore(ctx, s.store, st, ols.DesiredVhostOptions{
+		CertsRoot:   s.certsRoot,
 		ACMEWebroot: s.acmeWebroot,
-	}
-	if sslOn && mainDomain != "" {
-		v.SSL = &ols.SSLConfig{
-			CertPath: certPath(s.certsRoot, mainDomain),
-			KeyPath:  keyPath(s.certsRoot, mainDomain),
-		}
-		// SSL açıkken http→https yönlendirmesi zorunlu (şablon, ACME
-		// challenge yolunu muaf tutar — yenileme kesilmez).
-		v.TLSRedirect = true
-	}
-	return v, nil
+	})
 }
 
 // mainDomain, sitenin ana domainini döndürür.

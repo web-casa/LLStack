@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/web-casa/llstack-panel/internal/auth"
 	"github.com/web-casa/llstack-panel/internal/config"
@@ -519,5 +520,95 @@ func TestSSLRenewEndpointRBAC(t *testing.T) {
 	admin.login("ssladmin", "AdminPass!123456")
 	if code, _ := admin.post("/api/v1/sites/nonexistent/ssl/renew", nil, true); code != http.StatusBadRequest && code != http.StatusServiceUnavailable {
 		t.Fatalf("admin ssl renew missing site = %d, want 400 or 503", code)
+	}
+
+	// ACME account rotate: non-admin -> 403; admin -> 200 or 503 when SSL nil
+	if code, _ := tenant.post("/api/v1/ssl/acme-account/rotate", nil, true); code != http.StatusForbidden {
+		t.Fatalf("tenant acme rotate = %d, want 403", code)
+	}
+	if code, _ := admin.post("/api/v1/ssl/acme-account/rotate", nil, true); code != http.StatusOK && code != http.StatusServiceUnavailable && code != http.StatusInternalServerError {
+		t.Fatalf("admin acme rotate = %d, unexpected status", code)
+	}
+}
+
+func TestSystemStatsNonBlocking(t *testing.T) {
+	ts, st, _ := testServer(t)
+	ctx := context.Background()
+	adminRoleID, _ := st.GetRoleIDByName(ctx, "admin")
+	aHash, err := auth.HashPassword("TestPass!123456")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.InsertUser(ctx, store.User{
+		Username: "statsadmin", PasswordHash: aHash, RoleID: adminRoleID, Status: "active",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	admin := newClient(t, ts.URL)
+	admin.login("statsadmin", "TestPass!123456")
+
+	// Warm initial sample, then assert cached GET /api/v1/system/stats does not block 1s.
+	if code, _ := admin.get("/api/v1/system/stats"); code != http.StatusOK {
+		t.Fatalf("warmup system/stats = %d, want 200", code)
+	}
+	start := time.Now()
+	code, body := admin.get("/api/v1/system/stats")
+	elapsed := time.Since(start)
+	if code != http.StatusOK {
+		t.Fatalf("system/stats = %d body=%s, want 200", code, body)
+	}
+	if elapsed > 250*time.Millisecond {
+		t.Fatalf("GET /api/v1/system/stats blocked for %s (want <250ms non-blocking cache)", elapsed)
+	}
+}
+
+func TestNodeAppPortRangeAndGlobalUniqueness(t *testing.T) {
+	ts, st, _ := testServer(t)
+	ctx := context.Background()
+	adminRoleID, _ := st.GetRoleIDByName(ctx, "admin")
+	aHash, err := auth.HashPassword("TestPass!123456")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.InsertUser(ctx, store.User{
+		Username: "nodeadmin", PasswordHash: aHash, RoleID: adminRoleID, Status: "active",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []store.Site{
+		{ID: "sitea", Name: "a.example.test", LinuxUser: "www-sitea", HomeDir: "/srv/llstack/sites/sitea/home", Status: "active", Limits: `{}`, FeatureFlags: `{}`},
+		{ID: "siteb", Name: "b.example.test", LinuxUser: "www-siteb", HomeDir: "/srv/llstack/sites/siteb/home", Status: "active", Limits: `{}`, FeatureFlags: `{}`},
+	} {
+		if err := st.InsertSite(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	admin := newClient(t, ts.URL)
+	admin.login("nodeadmin", "TestPass!123456")
+
+	// Out-of-range port (3000) and space in app_name must be rejected with 400.
+	if code, _ := admin.post("/api/v1/sites/sitea/nodejs", map[string]any{
+		"app_name": "api", "app_path": "/", "startup_script": "node app.js", "port": 3000, "node_version": "24",
+	}, true); code != http.StatusBadRequest {
+		t.Fatalf("out-of-range port 3000 = %d, want 400", code)
+	}
+	if code, _ := admin.post("/api/v1/sites/sitea/nodejs", map[string]any{
+		"app_name": "bad name", "app_path": "/", "startup_script": "node app.js", "port": 29050, "node_version": "24",
+	}, true); code != http.StatusBadRequest {
+		t.Fatalf("space in app_name = %d, want 400", code)
+	}
+
+	// Pre-assign port 29050 on sitea -> siteb attempting to steal 29050 must receive 409 Conflict!
+	if err := st.InsertNodeApp(ctx, &store.NodeApp{
+		ID: "nodea1", SiteID: "sitea", AppName: "api", AppPath: "/",
+		StartupScript: "node app.js", Port: 29050, NodeVersion: "24", EnvVars: "{}", Status: "active",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := admin.post("/api/v1/sites/siteb/nodejs", map[string]any{
+		"app_name": "api2", "app_path": "/", "startup_script": "node app.js", "port": 29050, "node_version": "24",
+	}, true); code != http.StatusConflict {
+		t.Fatalf("cross-site duplicate port 29050 = %d, want 409 Conflict", code)
 	}
 }

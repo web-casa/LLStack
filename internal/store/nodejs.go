@@ -53,6 +53,21 @@ func (s *Store) GetNodeApp(ctx context.Context, siteID, id string) (*NodeApp, er
 	return &a, nil
 }
 
+func (s *Store) GetNodeAppByPort(ctx context.Context, port int) (*NodeApp, error) {
+	var a NodeApp
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, site_id, app_name, app_path, startup_script, port, node_version, env_vars, status
+		 FROM node_apps WHERE port = ?`, port).Scan(
+		&a.ID, &a.SiteID, &a.AppName, &a.AppPath, &a.StartupScript, &a.Port, &a.NodeVersion, &a.EnvVars, &a.Status)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get node app by port: %w", err)
+	}
+	return &a, nil
+}
+
 func (s *Store) InsertNodeApp(ctx context.Context, a *NodeApp) error {
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO node_apps (id, site_id, app_name, app_path, startup_script, port, node_version, env_vars, status)

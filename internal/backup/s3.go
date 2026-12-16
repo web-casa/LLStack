@@ -25,11 +25,13 @@ import (
 
 // S3Config, S3 / Cloudflare R2 bağlantı yapılandırması.
 type S3Config struct {
-	Endpoint  string `json:"endpoint"`   // örn: "https://<account_id>.r2.cloudflarestorage.com" veya "https://s3.amazonaws.com"
-	Bucket    string `json:"bucket"`     // bucket adı
-	Region    string `json:"region"`     // örn: "auto" (R2 için) veya "us-east-1"
-	AccessKey string `json:"access_key"` // Access Key ID
-	SecretKey string `json:"secret_key"` // Secret Access Key
+	Endpoint                 string `json:"endpoint"`   // örn: "https://<account_id>.r2.cloudflarestorage.com" veya "https://s3.amazonaws.com"
+	Bucket                   string `json:"bucket"`     // bucket adı
+	Region                   string `json:"region"`     // örn: "auto" (R2 için) veya "us-east-1"
+	AccessKey                string `json:"access_key"` // Access Key ID
+	SecretKey                string `json:"secret_key"` // Secret Access Key
+	StagingDir               string `json:"-"`          // Disk-backed staging dir (DataDir/tmp) to avoid PrivateTmp tmpfs OOM
+	ResponseHeaderTimeoutSec int    `json:"response_header_timeout_sec,omitempty"`
 }
 
 // S3Storage, backup.Storage arayüzünü S3 REST API üzerinden uygular.
@@ -89,6 +91,17 @@ func NewS3Storage(cfg S3Config) *S3Storage {
 	}
 	cfg.Endpoint = strings.TrimRight(cfg.Endpoint, "/")
 
+	respHdrTimeout := 5 * time.Minute
+	if cfg.ResponseHeaderTimeoutSec > 0 {
+		sec := cfg.ResponseHeaderTimeoutSec
+		if sec < 3 {
+			sec = 3
+		}
+		if sec > 600 {
+			sec = 600
+		}
+		respHdrTimeout = time.Duration(sec) * time.Second
+	}
 	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
 	return &S3Storage{
 		cfg: cfg,
@@ -101,7 +114,7 @@ func NewS3Storage(cfg S3Config) *S3Storage {
 			Transport: &http.Transport{
 				DialContext:           safeS3DialContext(dialer),
 				TLSHandshakeTimeout:   15 * time.Second,
-				ResponseHeaderTimeout: 5 * time.Minute,
+				ResponseHeaderTimeout: respHdrTimeout,
 				IdleConnTimeout:       90 * time.Second,
 			},
 		},
@@ -110,13 +123,22 @@ func NewS3Storage(cfg S3Config) *S3Storage {
 
 func (s *S3Storage) objectURL(objectKey string) string {
 	cleanKey := strings.TrimLeft(objectKey, "/")
-	return fmt.Sprintf("%s/%s/%s", s.cfg.Endpoint, s.cfg.Bucket, cleanKey)
+	parts := strings.Split(cleanKey, "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	return fmt.Sprintf("%s/%s/%s", s.cfg.Endpoint, url.PathEscape(s.cfg.Bucket), strings.Join(parts, "/"))
 }
 
-// Save streams r to a private 0600 temp file to measure exact Content-Length & SHA-256
-// without buffering gigabyte site backups into RAM, then streams the PUT body to S3/R2.
+// Save streams r to a private 0600 temp file (in StagingDir when configured) to measure exact
+// Content-Length & SHA-256 without buffering gigabyte site backups into RAM, then streams PUT to S3/R2.
 func (s *S3Storage) Save(ctx context.Context, name string, r io.Reader) error {
-	tmp, err := os.CreateTemp("", ".llstack-s3put-*")
+	if s.cfg.StagingDir != "" {
+		if err := os.MkdirAll(s.cfg.StagingDir, 0o700); err != nil {
+			return fmt.Errorf("s3 staging dir: %w", err)
+		}
+	}
+	tmp, err := os.CreateTemp(s.cfg.StagingDir, ".llstack-s3put-*")
 	if err != nil {
 		return fmt.Errorf("s3 temp file: %w", err)
 	}
@@ -146,6 +168,11 @@ func (s *S3Storage) Save(ctx context.Context, name string, r io.Reader) error {
 
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
+		// Best-effort remote cleanup with detached timeout in case the server committed the object
+		// before the connection reset/timed out while sending the HTTP response.
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		_ = s.Delete(cleanCtx, name)
+		cancel()
 		return fmt.Errorf("s3 put isteği: %w", err)
 	}
 	defer resp.Body.Close()
@@ -173,7 +200,7 @@ func (s *S3Storage) Open(ctx context.Context, name string) (io.ReadCloser, error
 	}
 
 	if resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(resp.Body)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		resp.Body.Close()
 		return nil, fmt.Errorf("s3 get başarısız (%d): %s", resp.StatusCode, string(body))
 	}
@@ -182,8 +209,10 @@ func (s *S3Storage) Open(ctx context.Context, name string) (io.ReadCloser, error
 
 // Delete, S3/R2'deki nesneyi siler (DELETE).
 func (s *S3Storage) Delete(ctx context.Context, name string) error {
+	ctrlCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	u := s.objectURL(name)
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, u, nil)
+	req, err := http.NewRequestWithContext(ctrlCtx, http.MethodDelete, u, nil)
 	if err != nil {
 		return err
 	}
@@ -197,7 +226,7 @@ func (s *S3Storage) Delete(ctx context.Context, name string) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 300 && resp.StatusCode != http.StatusNotFound {
-		body, _ := io.ReadAll(resp.Body)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return fmt.Errorf("s3 delete başarısız (%d): %s", resp.StatusCode, string(body))
 	}
 	return nil
@@ -216,29 +245,35 @@ func (s *S3Storage) List(ctx context.Context) ([]string, error) {
 
 	var keys []string
 	var contToken string
-	for page := 0; page < 1000; page++ {
-		u := fmt.Sprintf("%s/%s?list-type=2", s.cfg.Endpoint, s.cfg.Bucket)
+	const maxPages = 1000
+	for page := 0; page < maxPages; page++ {
+		pageCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		u := fmt.Sprintf("%s/%s?list-type=2", s.cfg.Endpoint, url.PathEscape(s.cfg.Bucket))
 		if contToken != "" {
 			u += "&continuation-token=" + url.QueryEscape(contToken)
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		req, err := http.NewRequestWithContext(pageCtx, http.MethodGet, u, nil)
 		if err != nil {
+			cancel()
 			return nil, err
 		}
 		s.signRequest(req, nil)
 
 		resp, err := s.httpClient.Do(req)
 		if err != nil {
+			cancel()
 			return nil, fmt.Errorf("s3 list isteği: %w", err)
 		}
 		if resp.StatusCode >= 300 {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 			resp.Body.Close()
+			cancel()
 			return nil, fmt.Errorf("s3 list başarısız (%d): %s", resp.StatusCode, string(body))
 		}
 		var res ListBucketResult
 		decErr := xml.NewDecoder(resp.Body).Decode(&res)
 		resp.Body.Close()
+		cancel()
 		if decErr != nil {
 			return nil, fmt.Errorf("s3 list xml parse: %w", decErr)
 		}
@@ -246,24 +281,26 @@ func (s *S3Storage) List(ctx context.Context) ([]string, error) {
 			keys = append(keys, c.Key)
 		}
 		if !res.IsTruncated || res.NextContinuationToken == "" {
-			break
+			return keys, nil
 		}
 		contToken = res.NextContinuationToken
 	}
-	return keys, nil
+	return nil, fmt.Errorf("s3 list exceeded %d pages without completing pagination", maxPages)
 }
 
-// TestConnection, S3/R2 erişim ve yazma yetkisini test eder.
+// TestConnection verifies write AND delete permissions on S3/R2 within a bounded control timeout.
 func (s *S3Storage) TestConnection(ctx context.Context) error {
-	testFile := "llstack-test-" + time.Now().Format("20060102150405") + ".txt"
+	ctrlCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	testFile := fmt.Sprintf("llstack-test-%d.txt", time.Now().UTC().UnixNano())
 	testContent := []byte("llstack s3 connection test ok")
 
-	// 1. Yazma testi
-	if err := s.Save(ctx, testFile, bytes.NewReader(testContent)); err != nil {
+	if err := s.Save(ctrlCtx, testFile, bytes.NewReader(testContent)); err != nil {
 		return fmt.Errorf("yazma testi başarısız: %w", err)
 	}
-	// 2. Silme testi
-	_ = s.Delete(ctx, testFile)
+	if err := s.Delete(ctrlCtx, testFile); err != nil {
+		return fmt.Errorf("silme testi başarısız: %w", err)
+	}
 	return nil
 }
 

@@ -310,11 +310,16 @@ func newRegistry(cfg *runtimeCfg) map[string]opFunc {
 }
 
 var (
-	reNodeAppName  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._ -]{0,63}$`)
+	reNodeAppName  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}$`)
 	reNodeAppPath  = regexp.MustCompile(`^/[a-zA-Z0-9/_.-]{0,127}$`)
 	reNodeVersion  = regexp.MustCompile(`^[0-9]{1,2}(\.[0-9]{1,3}){0,2}$`)
 	reNodeStartup  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._/:=@+, -]{0,255}$`)
 	reNodeEnvKey   = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
+)
+
+const (
+	minNodeAppPort = 29000
+	maxNodeAppPort = 29999
 )
 
 var forbiddenNodeEnvKeys = map[string]bool{
@@ -328,6 +333,7 @@ var forbiddenNodeEnvKeys = map[string]bool{
 	"BASH_ENV":        true,
 	"ENV":             true,
 	"PORT":            true,
+	"HOST":            true,
 }
 
 // opNodeApply constructs a hardened systemd unit strictly inside the privileged
@@ -368,8 +374,8 @@ func opNodeApply(cfg *runtimeCfg, raw json.RawMessage) (*plan, any, error) {
 	if !reNodeVersion.MatchString(a.NodeVersion) {
 		return nil, nil, errors.New("node.apply: invalid node_version")
 	}
-	if a.Port < 1024 || a.Port > 65535 {
-		return nil, nil, errors.New("node.apply: port must be 1024..65535")
+	if a.Port < minNodeAppPort || a.Port > maxNodeAppPort {
+		return nil, nil, fmt.Errorf("node.apply: port must be in dedicated range %d..%d", minNodeAppPort, maxNodeAppPort)
 	}
 	startup := strings.TrimSpace(a.StartupScript)
 	if !reNodeStartup.MatchString(startup) {
@@ -419,11 +425,24 @@ func opNodeApply(cfg *runtimeCfg, raw json.RawMessage) (*plan, any, error) {
 		fmt.Fprintf(&sb, "Environment=%s\n", strconv.Quote(k+"="+a.EnvVars[k]))
 	}
 	fmt.Fprintf(&sb, "Environment=PORT=%d\n", a.Port)
+	sb.WriteString("Environment=HOST=127.0.0.1\n")
 	sb.WriteString("Restart=on-failure\n")
+	sb.WriteString("RestartSec=2s\n")
+	sb.WriteString("UMask=0027\n")
 	sb.WriteString("NoNewPrivileges=yes\n")
 	sb.WriteString("PrivateTmp=yes\n")
+	sb.WriteString("PrivateDevices=yes\n")
 	sb.WriteString("ProtectSystem=strict\n")
+	sb.WriteString("ProtectKernelTunables=yes\n")
+	sb.WriteString("ProtectKernelModules=yes\n")
+	sb.WriteString("ProtectControlGroups=yes\n")
 	sb.WriteString("RestrictSUIDSGID=yes\n")
+	sb.WriteString("LockPersonality=yes\n")
+	sb.WriteString("CapabilityBoundingSet=\n")
+	sb.WriteString("RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\n")
+	sb.WriteString("IPAddressDeny=any\n")
+	sb.WriteString("IPAddressAllow=127.0.0.1/32\n")
+	sb.WriteString("IPAddressAllow=::1/128\n")
 	fmt.Fprintf(&sb, "ReadWritePaths=%s %s\n\n", homeDir, siteTmp)
 	sb.WriteString("[Install]\nWantedBy=multi-user.target\n")
 
@@ -434,7 +453,7 @@ func opNodeApply(cfg *runtimeCfg, raw json.RawMessage) (*plan, any, error) {
 	p := &plan{}
 	p.write(fileWrite{path: servicePath, content: sb.String(), mode: 0o644})
 	p.exec(systemctl, "daemon-reload")
-	p.exec(systemctl, "enable", "--now", serviceName)
+	p.exec(systemctl, "enable", serviceName)
 	p.exec(systemctl, "restart", serviceName)
 	return p, map[string]any{"service": serviceName, "slice": siteSlice}, nil
 }
@@ -463,8 +482,8 @@ func opNodeRemove(cfg *runtimeCfg, raw json.RawMessage) (*plan, any, error) {
 
 	systemctl, _ := bin("systemctl")
 	p := &plan{}
-	p.exec(systemctl, "stop", serviceName)
-	p.exec(systemctl, "disable", serviceName)
+	p.execBestEffort(systemctl, "stop", serviceName)
+	p.execBestEffort(systemctl, "disable", serviceName)
 	p.remove(servicePath)
 	p.exec(systemctl, "daemon-reload")
 	return p, map[string]any{"service": serviceName}, nil

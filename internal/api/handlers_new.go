@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 
 	"github.com/web-casa/llstack-panel/internal/backup"
@@ -307,14 +308,17 @@ func (s *Server) handleS3SettingsGet(w http.ResponseWriter, r *http.Request) {
 	accessKey, _, _ := s.deps.Store.GetSetting(r.Context(), "s3_access_key")
 	secretKey, _, _ := s.deps.Store.GetSetting(r.Context(), "s3_secret_key")
 	enabled, _, _ := s.deps.Store.GetSetting(r.Context(), "s3_enabled")
+	timeoutStr, _, _ := s.deps.Store.GetSetting(r.Context(), "s3_response_header_timeout_sec")
+	timeoutSec, _ := strconv.Atoi(timeoutStr)
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"endpoint":   endpoint,
-		"bucket":     bucket,
-		"region":     region,
-		"access_key": accessKey,
-		"enabled":    enabled == "1",
-		"has_secret": secretKey != "",
+		"endpoint":                    endpoint,
+		"bucket":                      bucket,
+		"region":                      region,
+		"access_key":                  accessKey,
+		"enabled":                     enabled == "1",
+		"has_secret":                  secretKey != "",
+		"response_header_timeout_sec": timeoutSec,
 	})
 }
 
@@ -323,38 +327,58 @@ func (s *Server) handleS3SettingsSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Endpoint  string `json:"endpoint"`
-		Bucket    string `json:"bucket"`
-		Region    string `json:"region"`
-		AccessKey string `json:"access_key"`
-		SecretKey string `json:"secret_key"`
-		Enabled   bool   `json:"enabled"`
+		Endpoint                 string `json:"endpoint"`
+		Bucket                   string `json:"bucket"`
+		Region                   string `json:"region"`
+		AccessKey                string `json:"access_key"`
+		SecretKey                string `json:"secret_key"`
+		Enabled                  bool   `json:"enabled"`
+		ResponseHeaderTimeoutSec int    `json:"response_header_timeout_sec"`
 	}
 	if !decodeBody(w, r, &req) {
 		return
 	}
 
-	_ = s.deps.Store.SetSetting(r.Context(), "s3_endpoint", req.Endpoint)
-	_ = s.deps.Store.SetSetting(r.Context(), "s3_bucket", req.Bucket)
-	_ = s.deps.Store.SetSetting(r.Context(), "s3_region", req.Region)
-	_ = s.deps.Store.SetSetting(r.Context(), "s3_access_key", req.AccessKey)
+	var encSecret string
 	if req.SecretKey != "" {
 		if s.deps.Cipher == nil {
 			writeErr(w, http.StatusInternalServerError, "encryption cipher unavailable; refusing plaintext s3 secret key")
 			return
 		}
-		enc, err := s.deps.Cipher.EncryptSetting(req.SecretKey)
+		var err error
+		encSecret, err = s.deps.Cipher.EncryptSetting(req.SecretKey)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, "failed to encrypt s3 secret key")
 			return
 		}
-		_ = s.deps.Store.SetSetting(r.Context(), "s3_secret_key", enc)
 	}
+
 	en := "0"
 	if req.Enabled {
 		en = "1"
 	}
-	_ = s.deps.Store.SetSetting(r.Context(), "s3_enabled", en)
+	kv := [][2]string{
+		{"s3_endpoint", req.Endpoint},
+		{"s3_bucket", req.Bucket},
+		{"s3_region", req.Region},
+		{"s3_access_key", req.AccessKey},
+		{"s3_enabled", en},
+		{"s3_response_header_timeout_sec", strconv.Itoa(req.ResponseHeaderTimeoutSec)},
+	}
+	if encSecret != "" {
+		kv = append(kv, [2]string{"s3_secret_key", encSecret})
+	}
+	for _, pair := range kv {
+		if err := s.deps.Store.SetSetting(r.Context(), pair[0], pair[1]); err != nil {
+			writeErr(w, http.StatusInternalServerError, "failed to persist s3 setting "+pair[0]+": "+err.Error())
+			return
+		}
+	}
+
+	stagingDir := ""
+	if s.deps.Cfg != nil && s.deps.Cfg.Paths.DataDir != "" {
+		stagingDir = filepath.Join(s.deps.Cfg.Paths.DataDir, "tmp")
+	}
 
 	// Update live S3 storage engine (explicitly clearing in-memory client when disabled).
 	if !req.Enabled {
@@ -372,11 +396,13 @@ func (s *Server) handleS3SettingsSave(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		s3Storage := backup.NewS3Storage(backup.S3Config{
-			Endpoint:  req.Endpoint,
-			Bucket:    req.Bucket,
-			Region:    req.Region,
-			AccessKey: req.AccessKey,
-			SecretKey: sec,
+			Endpoint:                 req.Endpoint,
+			Bucket:                   req.Bucket,
+			Region:                   req.Region,
+			AccessKey:                req.AccessKey,
+			SecretKey:                sec,
+			StagingDir:               stagingDir,
+			ResponseHeaderTimeoutSec: req.ResponseHeaderTimeoutSec,
 		})
 		if s.deps.Backups != nil {
 			s.deps.Backups.SetS3Storage(s3Storage)
@@ -391,11 +417,12 @@ func (s *Server) handleS3Test(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Endpoint  string `json:"endpoint"`
-		Bucket    string `json:"bucket"`
-		Region    string `json:"region"`
-		AccessKey string `json:"access_key"`
-		SecretKey string `json:"secret_key"`
+		Endpoint                 string `json:"endpoint"`
+		Bucket                   string `json:"bucket"`
+		Region                   string `json:"region"`
+		AccessKey                string `json:"access_key"`
+		SecretKey                string `json:"secret_key"`
+		ResponseHeaderTimeoutSec int    `json:"response_header_timeout_sec"`
 	}
 	if !decodeBody(w, r, &req) {
 		return
@@ -408,13 +435,19 @@ func (s *Server) handleS3Test(w http.ResponseWriter, r *http.Request) {
 			req.SecretKey = raw
 		}
 	}
+	stagingDir := ""
+	if s.deps.Cfg != nil && s.deps.Cfg.Paths.DataDir != "" {
+		stagingDir = filepath.Join(s.deps.Cfg.Paths.DataDir, "tmp")
+	}
 
 	s3Storage := backup.NewS3Storage(backup.S3Config{
-		Endpoint:  req.Endpoint,
-		Bucket:    req.Bucket,
-		Region:    req.Region,
-		AccessKey: req.AccessKey,
-		SecretKey: req.SecretKey,
+		Endpoint:                 req.Endpoint,
+		Bucket:                   req.Bucket,
+		Region:                   req.Region,
+		AccessKey:                req.AccessKey,
+		SecretKey:                req.SecretKey,
+		StagingDir:               stagingDir,
+		ResponseHeaderTimeoutSec: req.ResponseHeaderTimeoutSec,
 	})
 
 	if err := s3Storage.TestConnection(r.Context()); err != nil {

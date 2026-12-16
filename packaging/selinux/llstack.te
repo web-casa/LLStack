@@ -1,4 +1,4 @@
-policy_module(llstack, 2.3.2)
+policy_module(llstack, 2.3.3)
 
 ########################################
 #
@@ -49,6 +49,11 @@ logging_log_file(llstack_priv_log_t)
 type llstack_term_devpts_t;
 term_pty(llstack_term_devpts_t)
 
+# Dedicated least-privilege SELinux port type for managed Node.js reverse proxy apps (TCP 29000-29999).
+# Never uses corenet_tcp_connect_all_unreserved_ports(httpd_t) so DB/panel/internal ports stay blocked.
+type llstack_node_port_t;
+corenet_port(llstack_node_port_t)
+
 require {
 	type init_t;
 	type cgroup_t;
@@ -78,6 +83,7 @@ allow llstack_t self:netlink_route_socket r_netlink_socket_perms;
 kernel_read_system_state(llstack_t)
 kernel_read_net_sysctls(llstack_t)
 kernel_read_vm_sysctls(llstack_t)
+fs_getattr_xattr_fs(llstack_t)
 dev_read_urand(llstack_t)
 dev_read_rand(llstack_t)
 dev_read_sysfs(llstack_t)
@@ -99,6 +105,7 @@ corenet_tcp_bind_all_unreserved_ports(llstack_t)
 corenet_tcp_connect_http_port(llstack_t)
 corenet_tcp_connect_http_cache_port(llstack_t)
 corenet_tcp_connect_all_unreserved_ports(llstack_t)
+allow llstack_t llstack_node_port_t:tcp_socket name_connect;
 
 # Config (/etc/llstack) - read only
 list_dirs_pattern(llstack_t, llstack_etc_t, llstack_etc_t)
@@ -230,6 +237,7 @@ optional_policy(`
 	allow httpd_t unconfined_service_t:unix_stream_socket connectto;
 	list_dirs_pattern(httpd_t, llstack_acme_t, llstack_acme_t)
 	read_files_pattern(httpd_t, llstack_acme_t, llstack_acme_t)
+	allow httpd_t llstack_node_port_t:tcp_socket name_connect;
 ')
 
 ########################################

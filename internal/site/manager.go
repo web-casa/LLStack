@@ -91,11 +91,14 @@ type CreateRequest struct {
 // Manager, site yaşam döngüsünü düzenler. Tüm dış sistemler arayüzler
 // üzerinden gelir — birim testleri sahte uygulamalarla çalışır.
 type Manager struct {
-	store     *store.Store
-	priv      privOps
-	vhost     vhostApplier
-	audit     *audit.Service
-	sitesRoot string
+	store       *store.Store
+	priv        privOps
+	vhost       vhostApplier
+	audit       *audit.Service
+	sitesRoot   string
+	certsRoot   string
+	acmeWebroot string
+	siteLocks   *ols.SiteLockMap
 }
 
 // privOps, site yaşam döngüsünün ihtiyaç duyduğu priv helper işlemleri.
@@ -120,7 +123,51 @@ type vhostApplier interface {
 
 // NewManager, Manager oluşturur.
 func NewManager(st *store.Store, p privOps, v vhostApplier, au *audit.Service, sitesRoot string) *Manager {
-	return &Manager{store: st, priv: p, vhost: v, audit: au, sitesRoot: sitesRoot}
+	return &Manager{
+		store:       st,
+		priv:        p,
+		vhost:       v,
+		audit:       au,
+		sitesRoot:   sitesRoot,
+		acmeWebroot: ols.DefaultACMEWebroot,
+	}
+}
+
+// SetVhostConfig configures certsRoot and acmeWebroot for ReconcileVhost.
+func (m *Manager) SetVhostConfig(certsRoot, acmeWebroot string) {
+	m.certsRoot = certsRoot
+	if acmeWebroot != "" {
+		m.acmeWebroot = acmeWebroot
+	}
+}
+
+// SetSiteLocks injects the shared per-site mutex map preventing concurrent vhost lost updates.
+func (m *Manager) SetSiteLocks(locks *ols.SiteLockMap) {
+	m.siteLocks = locks
+}
+
+// ReconcileVhost rebuilds and applies the site's complete LiteHTTPD vhost from SQLite desired state,
+// preserving domains, SSL/TLSRedirect, WAF/Gzip flags, ACMEWebroot, and active Node.js ProxyApps.
+func (m *Manager) ReconcileVhost(ctx context.Context, siteID string) error {
+	unlock := m.siteLocks.Lock(siteID)
+	defer unlock()
+
+	st, err := m.store.GetSite(ctx, siteID)
+	if err != nil {
+		return err
+	}
+	if st == nil {
+		return fmt.Errorf("site not found: %s", siteID)
+	}
+	v, err := ols.BuildDesiredVhostFromStore(ctx, m.store, st, ols.DesiredVhostOptions{
+		CertsRoot:        m.certsRoot,
+		ACMEWebroot:      m.acmeWebroot,
+		RequireCertFiles: true,
+	})
+	if err != nil {
+		return err
+	}
+	return m.vhost.Apply(ctx, v)
 }
 
 // ListSites, tüm site kayıtlarını döndürür. (userID == 0 ise tümü, aksi halde o kullanıcının)
@@ -139,6 +186,23 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (string, error)
 			return "", err
 		}
 	}
+	appType := req.AppType
+	if appType == "" {
+		appType = "php"
+	}
+	if appType == "nodejs" {
+		if req.PHPVersion == "" {
+			req.PHPVersion = ols.DefaultFallbackPHPVersion
+		}
+		if req.NodePort < 29000 || req.NodePort > 29999 {
+			return "", fmt.Errorf("node_port must be within dedicated range 29000..29999 (got %d)", req.NodePort)
+		}
+		if existing, err := m.store.GetNodeAppByPort(ctx, req.NodePort); err != nil {
+			return "", err
+		} else if existing != nil {
+			return "", fmt.Errorf("node_port %d is already assigned to another app", req.NodePort)
+		}
+	}
 	if !ols.SupportedPHP[req.PHPVersion] {
 		return "", fmt.Errorf("desteklenmeyen PHP sürümü: %q", req.PHPVersion)
 	}
@@ -154,10 +218,6 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (string, error)
 	limitsJSON, err := json.Marshal(limits)
 	if err != nil {
 		return "", err
-	}
-	appType := req.AppType
-	if appType == "" {
-		appType = "php"
 	}
 
 	st := store.Site{
@@ -266,12 +326,13 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (string, error)
 		}},
 		{"vhost.apply", "site.create.vhost_apply", func() error {
 			return m.vhost.Apply(ctx, ols.Vhost{
-				SiteID:     siteID,
-				Domain:     req.Domain,
-				Aliases:    req.Aliases,
-				PHPVersion: req.PHPVersion,
-				IndexFiles: []string{"index.php", "index.html"},
-				ProxyApps:  proxyApps,
+				SiteID:      siteID,
+				Domain:      req.Domain,
+				Aliases:     req.Aliases,
+				PHPVersion:  req.PHPVersion,
+				IndexFiles:  []string{"index.php", "index.html"},
+				ProxyApps:   proxyApps,
+				ACMEWebroot: m.acmeWebroot,
 			})
 		}},
 	}

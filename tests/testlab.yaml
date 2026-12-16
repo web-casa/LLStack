@@ -26,6 +26,15 @@ suites:
   lifecycle:
     runner: pytest
     path: tests/lifecycle
+  differential:
+    runner: pytest
+    path: tests/differential
+  performance:
+    runner: pytest
+    path: tests/performance
+  dr:
+    runner: pytest
+    path: tests/dr
   e2e:
     runner: playwright
     path: web/tests/e2e

@@ -55,8 +55,10 @@ BuildArch:      noarch
 Requires:       selinux-policy-targeted
 %{?_selinux_policy_version:Requires: selinux-policy >= %{_selinux_policy_version}}
 Requires(post): policycoreutils
+Requires(post): policycoreutils-python-utils
 Requires(post): selinux-policy-base
 Requires(postun): policycoreutils
+Requires(postun): policycoreutils-python-utils
 
 %description selinux
 SELinux targeted policy module providing strict domain confinement for the
@@ -166,6 +168,11 @@ if ! semodule -n -s %{selinuxtype} -X 200 -i %{_datadir}/selinux/packages/%{seli
 fi
 if selinuxenabled; then
     load_policy || echo "WARNING: load_policy failed" >&2
+    if command -v semanage >/dev/null 2>&1; then
+        semanage port -a -t llstack_node_port_t -p tcp 29000-29999 2>/dev/null \
+            || semanage port -m -t llstack_node_port_t -p tcp 29000-29999 2>/dev/null \
+            || echo "WARNING: failed to register llstack_node_port_t 29000-29999" >&2
+    fi
     for p in %{_bindir}/llstack %{_bindir}/llstack-priv %{_sysconfdir}/llstack \
              %{_sharedstatedir}/llstack %{_sharedstatedir}/llstack-priv \
              %{_localstatedir}/log/llstack %{_localstatedir}/log/llstack-priv \
@@ -184,6 +191,9 @@ fi
 
 %postun selinux
 if [ $1 -eq 0 ]; then
+    if command -v semanage >/dev/null 2>&1; then
+        semanage port -d -t llstack_node_port_t -p tcp 29000-29999 2>/dev/null || :
+    fi
     semodule -n -s %{selinuxtype} -X 200 -r %{modulename} || echo "WARNING: llstack SELinux policy removal failed" >&2
     if selinuxenabled; then
         load_policy || :

@@ -54,6 +54,10 @@ func (f *fakeSiteMgr) UpdateLimits(ctx context.Context, id string, l site.Limits
 func (f *fakeSiteMgr) SetFeatureFlags(ctx context.Context, id string, flags map[string]bool) error {
 	return nil
 }
+
+func (f *fakeSiteMgr) ReconcileVhost(ctx context.Context, id string) error {
+	return nil
+}
 func (f *fakeSiteMgr) ListSites(ctx context.Context, userID int64) ([]store.Site, error) {
 	return []store.Site{}, nil
 }

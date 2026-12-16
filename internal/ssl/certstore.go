@@ -4,6 +4,7 @@
 package ssl
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -68,7 +69,10 @@ func (c *CertStore) Save(domain string, certPEM, keyPEM []byte) error {
 	}
 	if err := atomicWrite(path.Join(dir, "privkey.pem"), keyPEM, 0o600); err != nil {
 		if hadOldCert == nil {
-			_ = atomicWrite(path.Join(dir, "fullchain.pem"), oldCert, 0o644)
+			_ = atomicWrite(path.Join(dir, "fullchain.pem"), oldCert, 0o600)
+			_ = os.Chmod(path.Join(dir, "fullchain.pem"), 0o644)
+		} else if errors.Is(hadOldCert, os.ErrNotExist) {
+			_ = os.Remove(path.Join(dir, "fullchain.pem"))
 		}
 		return err
 	}

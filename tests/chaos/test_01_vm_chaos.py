@@ -41,12 +41,19 @@ def test_real_vm_chaos_resilience(host, admin_api: PanelAPI, ssh_tunnels, run_st
         assert pid_before.isdigit() and int(pid_before) > 1, f"expected active llstack-priv PID, got {pid_before}"
         kill_res = host.run(f"kill -9 {pid_before}")
         assert kill_res.rc == 0, kill_res.stderr
-        time.sleep(0.6)
 
-        # Immediately invoke a priv-backed panel API (site root file listing via llstack-priv file.op).
+        # Immediately invoke a priv-backed panel API (site root file listing via llstack-priv file.op);
+        # systemd socket activation respawns llstack-priv transparently. Poll MainPID up to 10s so
+        # slow or loaded VMs never flake on a fixed sleep.
         r_recover = admin_api.request("GET", f"/api/v1/sites/{sib_id}/files", timeout=20)
         assert r_recover.status_code == 200, f"panel did not recover after llstack-priv SIGKILL: {r_recover.status_code} {r_recover.text}"
-        pid_after = host.check_output("systemctl show -p MainPID --value llstack-priv.service").strip()
+        pid_after = ""
+        pid_deadline = time.time() + 10.0
+        while time.time() < pid_deadline:
+            pid_after = host.check_output("systemctl show -p MainPID --value llstack-priv.service").strip()
+            if pid_after.isdigit() and int(pid_after) > 1 and pid_after != pid_before:
+                break
+            time.sleep(0.25)
         assert pid_after.isdigit() and int(pid_after) > 1 and pid_after != pid_before, (
             f"llstack-priv did not respawn cleanly (before={pid_before}, after={pid_after})"
         )

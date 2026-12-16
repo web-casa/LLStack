@@ -1,0 +1,102 @@
+---
+title: Compatibility & Verification Matrix
+description: Real-OS verified Enterprise Linux 9/10 compatibility, real-app payloads, LiteHTTPD vs Apache .htaccess differential testing, fault injection, cross-OS disaster recovery, and k6 performance baselines under SELinux Enforcing
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Every number on this page is measured directly on **LLStack v2 (`2.0.0-alpha.0`)** running inside isolated Proxmox VE virtual machines with **SELinux `Enforcing`** and a fail-closed `ausearch --input-logs` zero-AVC gate—never extrapolated from mocks.
+
+- **Web Engine**: LiteHTTPD (`LiteSpeed/1.9.5 Open`, `litehttpd_htaccess.so`, `litehttpd-audit 2.12.2`)
+- **Control Plane**: Go 1.27 unprivileged daemon (`llstack_t`) + Unix socket `SO_PEERCRED` privileged helper (`llstack_priv_t`) + Vue 3 / Vite 8 + SQLite WAL
+- **Packaging**: Native CI builds across `EL9 / EL10 × x86_64 / aarch64` RPMs and the companion `llstack-selinux` policy package with GPG repository signing
+
+---
+
+## 1. Verified Operating Systems & Resource Profiles
+
+Each target boots from a clean cloud image, installs the packaged RPMs, and passes `llstack-ctl doctor` plus the full 25-test real-OS & M5 security acceptance suite (RPM lifecycle, SELinux domain separation, standalone pure-Go SFTP jail, Web Terminal sandbox & kill-switch, live WAF sync, firewalld anti-lockout, encrypted backup/restore, and SHA-256 tamper-evident audit chain).
+
+| Distribution | Kernel | Spec (vCPU / RAM) | SELinux | Core Acceptance | SELinux AVCs | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Rocky Linux 9.9** (Blue Onyx) | `5.14.0-741.35.1.el9_9.x86_64` | 2C / 3 GiB | `Enforcing` | **25/25 PASS** | **0** | Full 6-app, differential, chaos, lifecycle & `k6` verified |
+| **AlmaLinux 10.3** (Mauve Lion) | `6.12.0-264.25.1.el10_3.x86_64` | 2C / 3 GiB | `Enforcing` | **25/25 PASS** | **0** | Full 6-app, differential, chaos, lifecycle & `k6` verified |
+| **Rocky Linux 10.3** (Red Quartz) | `6.12.0-211.16.1.el10_2.0.1.x86_64` | 2C / 2 GiB | `Enforcing` | **25/25 PASS** | **0** | 150.18s, `audit-verify` 32/32 valid |
+| **CentOS Stream 10** (Coughlan) | `6.12.0-295.el10.x86_64` | 2C / 2 GiB | `Enforcing` | **25/25 PASS** | **0** | 157.32s, `audit-verify` 60/60 valid |
+| **AlmaLinux 10.3 Low-Resource** | `6.12.0-211.64.1.el10_2.x86_64` | **1C / 1 GiB** (+1 GiB `swapfile_t`) | `Enforcing` | **25/25 PASS** | **0** | 140.15s, **0 OOM-kills** (605 MiB RAM used, 63.8 MiB swap used) |
+
+<Aside type="tip" title="Deploying on 1 vCPU / 1 GiB Instances">
+LLStack v2 passes the entire 25-test acceptance suite on **1 vCPU / 1024 MiB RAM** with zero OOM kills. Before running `dnf` package installation and MariaDB startup on 1 GiB servers, pre-provision at least a **1 GiB swapfile** labeled with SELinux `swapfile_t` (`semanage fcontext -a -t swapfile_t /swapfile && restorecon /swapfile`) to absorb package metadata memory spikes safely.
+</Aside>
+
+---
+
+## 2. Verified Real-World Applications
+
+Every payload runs inside its own isolated Linux user (`www-<site>`), `systemd` cgroup slice, and SELinux `Enforcing` environment through the complete lifecycle: **install → live HTTP read/write → security boundary assertions → encrypted backup → mutation/deletion → restore verification → clean uninstall**.
+
+| Application | Verified Version / Template | Runtime & Cache | Database | Verified Scope | EL9 | EL10 |
+| --- | --- | --- | --- | --- | --- | --- |
+| **WordPress** | Latest official (1-click install) | REMI PHP 8.5 (`lsphp`) + Per-User Valkey | MariaDB | Sandboxed extraction, pretty permalink post write, WP Toolkit scan & harden, backup/restore | PASS | PASS |
+| **WooCommerce** | Latest official | REMI PHP 8.5 (`lsphp`) + Per-User Valkey | MariaDB | Product & test order persistence, two-client private cart/session isolation, backup/restore | PASS | PASS |
+| **Laravel** | Official Composer scaffold | REMI PHP 8.5 (`lsphp`) | MariaDB (Unix Socket) | `public/` `.htaccess` rewrites, `artisan migrate`, live DB JSON API, backup/restore | PASS | PASS |
+| **Nextcloud** | **31.x** (`occ maintenance:install`) | REMI PHP **8.4** + Per-User Valkey (`requirepass`) | MariaDB | 8 MiB WebDAV PUT/GET SHA-256 integrity, `/data/` zero-leak denial, backup/restore | PASS | PASS |
+| **Drupal** | **11.x** (`drupal/legacy-project:^11`) | REMI PHP **8.4** | MariaDB **10.11+** | Clean URLs, `.htaccess` blocking `composer.json`/`settings.php`, `0444`/`0555` read-only file/dir restore | PASS* | PASS |
+| **Node.js** | Isolated backend service | Node.js + per-site systemd slice | Optional | Tenant port pool `29000–29999` (`llstack_node_port_t`), delayed bind readiness, `:80` reverse proxy, `400` out-of-range & `409` duplicate port guards | PASS | PASS |
+
+<Aside type="note" title="EL9 Database Requirement for Drupal 11 (*)">
+Drupal 11 requires **MariaDB ≥ 10.6**. EL10 AppStream ships **MariaDB 10.11.19** out of the box, whereas EL9 default AppStream ships MariaDB 10.5.29 and requires enabling the official EL9 AppStream module stream (`dnf module enable mariadb:10.11`, or using the official MariaDB 11.8 / 12.3 LTS repository) before installing Drupal 11. For multi-tenant control-panel hosting with a flat document root, `drupal/legacy-project:^11` with its shipped `.htaccess` is recommended.
+</Aside>
+
+---
+
+## 3. LiteHTTPD vs Apache 2.4 `.htaccess` Differential Matrix
+
+LLStack runs an isolated local Apache HTTPD 2.4 (`127.0.0.1:18080`) side-by-side against LiteHTTPD (`LiteSpeed/1.9.5 Open` + `litehttpd_htaccess.so`) across **30 differential assertions** on both EL9 and EL10 (**0 regressions**):
+
+| Category | Checks | Verdict | Notes |
+| --- | --- | --- | --- |
+| `RewriteRule` (internal rewrite, capture + `QSA`, `301`/`302` redirect) | 4 | **4/4 PASS** | Strict status, header, and body parity with Apache 2.4 |
+| `RewriteCond` (`!-f`/`!-d`, header + query `OR` chains) | 5 | **5/5 PASS** | Strict parity with Apache 2.4 |
+| `DirectoryIndex` (root & nested subdirectory entrypoints) | 2 | **2/2 PASS** | Strict parity with Apache 2.4 |
+| `Redirect` / `RedirectMatch` | 2 | **2/2 PASS** | Strict parity with Apache 2.4 |
+| `FilesMatch` (blocking `.env`, `wp-config.php`; allowing public assets) | 3 | **3/3 PASS** | Strict `403` / `200` parity |
+| `Require` access rules (`all denied` / `local`) | 2 | **2/2 PASS** | Strict parity with Apache 2.4 |
+| `Header` (set & append custom headers) | 1 | **1/1 PASS** | Strict parity with Apache 2.4 |
+| `AuthType Basic` (`.htpasswd` deny, `401` unauth, `401` wrong pass, `200` valid) | 4 | **4/4 PASS** | `.htpasswd` must remain inside vhost docroot boundary (see below) |
+| Subdirectory inheritance & override | 2 | **2/2 PASS** | Strict parity with Apache 2.4 |
+| `ErrorDocument` custom error responses (`404` / `403`) | 2 | **1 PASS / 1 KNOWN_DIFF** | `404` matches strictly; `<Files> Require all denied` returns empty `403` body (see below) |
+| Malformed `.htaccess` fault isolation | 1 | **1/1 ISOLATION_PASS** | Malformed rules never disrupt healthy sibling directories or vhosts |
+| LiteHTTPD extensions (`LSCache` logged-in cookie bypass) | 2 | **2/2 EXTENSION_PASS** | Authenticated sessions bypass public page cache |
+
+<Aside type="caution" title="Two Documented LiteHTTPD vs Apache 2.4 Behavioral Differences">
+1. **`AuthUserFile` Docroot Confinement**: To prevent multi-tenant local file inclusion, LiteHTTPD confines `AuthUserFile` inside the vhost document root by default (paths outside docroot fail closed with HTTP `500` unless `HTACCESS_VHROOT` is explicitly configured). Placing `.htpasswd` inside the site docroot protected by `<FilesMatch "^\.ht"> Require all denied </FilesMatch>` achieves full Apache 2.4 parity (`/.htpasswd` returns `403`).
+2. **`ErrorDocument 403` Body (`KNOWN_DIFF`)**: On `<Files>` / `Require all denied` rejections, LiteHTTPD correctly returns `HTTP 403` with zero data leakage, returning an empty body rather than invoking a custom `ErrorDocument 403` subrequest. Custom `ErrorDocument 404` matches Apache 2.4 identically.
+</Aside>
+
+---
+
+## 4. Lifecycle, Chaos Injection & Cross-OS Disaster Recovery (L3 DR)
+
+| Verification Area | Scenario | Verified Result (EL9 & EL10) |
+| --- | --- | --- |
+| **RPM Upgrade & Rollback** (`INS-008/009`) | Atomic RPM upgrade, synthetic crash `--recover`, degraded rollback `-2 → -1 → -2`, `llstack_acme_t` label preservation | **PASS** (0 AVCs) |
+| **LLStack v1 Migration** (`INS-012`) | WAL v1 SQLite + AES-256-GCM ciphertext → v2 XChaCha20-Poly1305 re-encryption + `db-restore` rollback | **PASS** (0 AVCs) |
+| **Kernel Disk Quotas** | Real `EDQUOT` enforcement on loopback XFS (`uquota` / `xfs_quota`) and ext4 (`usrquota` / `setquota`) | **PASS** (0 AVCs) |
+| **ACME HTTPS & Account Key Reuse** | Local Let's Encrypt Pebble (`PEBBLE_VA_ALWAYS_VALID=0`) HTTP-01, encrypted ACME account key reuse across restarts (`enc2:`), `:443` SNI, on-demand renewal serial rotation | **PASS** (0 AVCs) |
+| **Host Chaos Fault Injection** | `SIGKILL llstack-priv` socket reactivation, malformed config isolation, `firewalld` restart, noisy-neighbor cgroup CPU/PID stress | **PASS** (healthy sibling stays `200 OK`, 0 AVCs) |
+| **Toxiproxy S3 Backup Chaos** | Mid-stream reset (`limit_data` 64 KiB), upload blackhole (`timeout`) proving non-blocking local API `< 250 ms` (`/api/v1/status` & `/api/v1/system/stats`), clean recovery (`> 2 MiB` + S3 `RehearseRestore`), 0 orphan objects & 0 leaked staging files | **PASS** (0 AVCs) |
+| **Cross-OS L3 Disaster Recovery** (`EL9 → EL10`) | 4,707-file (137.47 MB) WordPress + MariaDB restored offline using only encrypted backup + Ed25519 public key (including 1-byte tamper fail-closed rejection) | **PASS**: L1 verify `416–761 ms`; `dr-restore` engine **`1,681 ms`**; end-to-end business-ready HTTP `200 OK` RTO **`7,822 ms`** |
+
+---
+
+## 5. In-VM `k6` Performance Baseline
+
+Executed with `k6 v0.57.0` directly on each guest's loopback interface (eliminating WAN/tunnel jitter) at **30 concurrent VUs for 20 seconds** (`litehttpd_php`: 20 VUs against LiteHTTPD + REMI PHP 8.5 LSAPI; `panel_api`: 10 VUs against authenticated `/api/v1/status`, `/api/v1/sites`, and `/api/v1/system/stats`):
+
+| Target VM (2 vCPU / 3 GiB RAM, SELinux `Enforcing`) | Total Requests / Throughput | Error Rate | `litehttpd_php` (20 VUs) | `panel_api` (10 VUs) | SELinux AVCs |
+| --- | --- | --- | --- | --- | --- |
+| **Rocky Linux 9.9** (`5.14.0-741.35.1`) | **159,386 reqs** (**7,966.5 RPS**) | **0.00%** | 125,525 reqs · p50 **2.72 ms** · p95 **6.77 ms** | 33,861 reqs · p50 **4.73 ms** · p95 **14.37 ms** | **0** |
+| **AlmaLinux 10.3** (`6.12.0-264.25.1`) | **132,775 reqs** (**6,637.0 RPS**) | **0.00%** | 85,711 reqs · p50 **3.62 ms** · p95 **10.66 ms** | 47,064 reqs · p50 **3.34 ms** · p95 **10.19 ms** | **0** |
+
+> Both targets comfortably clear the regression gates (`litehttpd_php` p95 < 200 ms, `panel_api` p95 < 250 ms, 0.00% errors). Figures depend on host virtualization CPU speed and serve as a reproducible same-spec regression baseline rather than peak bare-metal benchmarks.

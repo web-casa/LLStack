@@ -1,0 +1,353 @@
+name: LLStack v2 Release Gate (Dual-Mode GPG-Signed RPM Repo)
+
+on:
+  push:
+    tags:
+      - "v2.*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry-run mode (always enforced on workflow_dispatch; generates ephemeral GPG key and uploads verification artifact without touching production GPG secrets or creating a GitHub Release)"
+        type: boolean
+        default: true
+      repo_base_url:
+        description: "Base HTTPS URL embedded in generated llstack.repo"
+        type: string
+        default: "https://repo.llstack.dev"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-gate-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preflight-and-gates:
+    name: Preflight & Quality Gates (Web, Docs, Go, Race, Failpoints, Static Bins)
+    runs-on: ubuntu-latest
+    outputs:
+      release_mode: ${{ steps.mode.outputs.release_mode }}
+      release_version: ${{ steps.mode.outputs.release_version }}
+      repo_base_url: ${{ steps.mode.outputs.repo_base_url }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Determine release mode & validate tag/VERSION contract
+        id: mode
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_REPO_BASE_URL: ${{ inputs.repo_base_url }}
+        run: |
+          set -euo pipefail
+          FILE_VER="$(tr -d ' \t\r\n' < VERSION)"
+          if [[ -z "${FILE_VER}" ]]; then
+            echo "::error::VERSION file is empty"
+            exit 1
+          fi
+
+          BASE_URL="${INPUT_REPO_BASE_URL:-https://repo.llstack.dev}"
+          if [[ ! "${BASE_URL}" =~ ^https://[A-Za-z0-9._:/@-]+$ ]]; then
+            echo "::error::repo_base_url must be a valid https:// URL"
+            exit 1
+          fi
+
+          if [[ "${EVENT_NAME}" == "push" ]]; then
+            # Formal v2.* tag release: strictly verify tag matches v<VERSION>
+            EXPECTED_TAG="v${FILE_VER}"
+            if [[ "${REF_NAME}" != "${EXPECTED_TAG}" ]]; then
+              echo "::error::Tag '${REF_NAME}' does not match VERSION file ('${EXPECTED_TAG}')"
+              exit 1
+            fi
+            echo "release_mode=formal" >> "${GITHUB_OUTPUT}"
+            echo "release_version=${FILE_VER}" >> "${GITHUB_OUTPUT}"
+          else
+            # workflow_dispatch is ALWAYS isolated in dry-run mode (never touches production GPG secrets or creates a Release)
+            if [[ "${INPUT_DRY_RUN}" != "true" ]]; then
+              echo "::error::Formal releases may only be triggered by pushing a signed v2.* tag (workflow_dispatch is dry-run only)"
+              exit 1
+            fi
+            echo "release_mode=dry-run" >> "${GITHUB_OUTPUT}"
+            echo "release_version=${FILE_VER}" >> "${GITHUB_OUTPUT}"
+          fi
+          echo "repo_base_url=${BASE_URL%/}" >> "${GITHUB_OUTPUT}"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            docs/package-lock.json
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Web UI gates (i18n, Vitest, Vite 8 build)
+        working-directory: web
+        run: |
+          npm ci --no-fund
+          npm audit --omit=dev
+          npm run i18n:check
+          npm run test:unit
+          npm run build
+
+      - name: Docs site build gate (Astro Starlight bilingual)
+        working-directory: docs
+        run: |
+          npm ci --no-fund
+          npm run build
+          test -f dist/reference/compatibility/index.html
+          test -f dist/en/reference/compatibility/index.html
+
+      - name: Go gates (zero-CGO, vet, test, race, failpoints, govulncheck, static bins)
+        run: |
+          ! grep -q "mattn/go-sqlite3" go.mod go.sum
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+          CGO_ENABLED=0 go vet ./...
+          CGO_ENABLED=0 go test -count=1 ./...
+          go test -race -count=1 ./...
+          go test -tags failpoint -race -count=1 ./internal/failpoint ./internal/site ./internal/php ./internal/backup
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          govulncheck ./...
+          make build-amd64 build-arm64
+          for f in bin/llstack-linux-amd64 bin/llstack-priv-linux-amd64 bin/llstack-linux-arm64 bin/llstack-priv-linux-arm64; do
+            file "$f" | grep -q "statically linked" || { echo "NOT statically linked: $f" >&2; exit 1; }
+          done
+
+      - name: Upload static binaries for RPM build matrix
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-static-bins
+          path: bin/
+          retention-days: 3
+
+  rpm-build-matrix:
+    name: Unsigned Native RPM (${{ matrix.distro }} / ${{ matrix.arch }})
+    needs: preflight-and-gates
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: el9
+            el: "9"
+            image: rockylinux:9
+            runner: ubuntu-latest
+            arch: x86_64
+            goarch: amd64
+          - distro: el10
+            el: "10"
+            image: almalinux:10
+            runner: ubuntu-latest
+            arch: x86_64
+            goarch: amd64
+          - distro: el9
+            el: "9"
+            image: rockylinux:9
+            runner: ubuntu-24.04-arm
+            arch: aarch64
+            goarch: arm64
+          - distro: el10
+            el: "10"
+            image: almalinux:10
+            runner: ubuntu-24.04-arm
+            arch: aarch64
+            goarch: arm64
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-static-bins
+          path: bin/
+
+      - name: Verify native architecture & build unsigned RPMs
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          dnf -y install rpm-build selinux-policy-devel systemd-rpm-macros bzip2 make tar gzip findutils
+          mkdir -p /tmp/prebuilt
+          cp "bin/llstack-linux-${{ matrix.goarch }}" /tmp/prebuilt/llstack
+          cp "bin/llstack-priv-linux-${{ matrix.goarch }}" /tmp/prebuilt/llstack-priv
+          chmod 0755 /tmp/prebuilt/llstack /tmp/prebuilt/llstack-priv
+          ./packaging/build-rpm.sh \
+            --prebuilt-dir /tmp/prebuilt \
+            --topdir /tmp/rpmbuild \
+            --target "${{ matrix.arch }}"
+          MAIN_RPM="$(find /tmp/rpmbuild/RPMS/${{ matrix.arch }} -name 'llstack-*.rpm' | head -n1)"
+          test "$(rpm -qp --qf '%{ARCH}' "${MAIN_RPM}")" = "${{ matrix.arch }}"
+
+      - name: Upload unsigned RPMs (${{ matrix.distro }}-${{ matrix.arch }})
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unsigned-rpms-${{ matrix.distro }}-${{ matrix.arch }}
+          path: /tmp/rpmbuild/RPMS
+          retention-days: 3
+
+  sign-and-release-dry-run:
+    name: Sign DNF Repo & Verify (Isolated Dry-Run, Ephemeral GPG Key)
+    if: needs.preflight-and-gates.outputs.release_mode == 'dry-run'
+    needs: [preflight-and-gates, rpm-build-matrix]
+    runs-on: ubuntu-latest
+    container:
+      image: almalinux:10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: unsigned-rpms-*
+          path: /tmp/unsigned-rpms
+
+      - name: Generate ephemeral GPG key, sign all 4 DNF repos, verify signatures & manifest
+        env:
+          RELEASE_VERSION: ${{ needs.preflight-and-gates.outputs.release_version }}
+          REPO_BASE_URL: ${{ needs.preflight-and-gates.outputs.repo_base_url }}
+          GIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          dnf -y install rpm-sign gnupg2 createrepo_c findutils coreutils tar gzip
+          export GNUPGHOME="$(mktemp -d)"
+          chmod 0700 "${GNUPGHOME}"
+          trap 'rm -rf "${GNUPGHOME}"' EXIT
+
+          gpg --batch --passphrase '' --quick-generate-key "LLStack Dry-Run <dryrun@llstack.invalid>" rsa4096 sign 1d
+          KEY_FPR="$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')"
+
+          OUT_ROOT="/tmp/release-bundle"
+          REPO_ROOT="${OUT_ROOT}/repo"
+          mkdir -p "${REPO_ROOT}"
+
+          for combo in "9 x86_64" "10 x86_64" "9 aarch64" "10 aarch64"; do
+            el="$(echo "$combo" | awk '{print $1}')"
+            arch="$(echo "$combo" | awk '{print $2}')"
+            ./packaging/build-repo.sh \
+              --el "${el}" \
+              --arch "${arch}" \
+              --rpms-dir "/tmp/unsigned-rpms/unsigned-rpms-el${el}-${arch}" \
+              --repo-dir "${REPO_ROOT}" \
+              --base-url "${REPO_BASE_URL}" \
+              --gpg-key "${KEY_FPR}"
+          done
+
+          (cd "${REPO_ROOT}" && find . -type f ! -name SHA256SUMS | sort | xargs sha256sum > "${OUT_ROOT}/SHA256SUMS")
+          cat > "${OUT_ROOT}/release-manifest.json" <<EOF
+          {
+            "mode": "dry-run",
+            "version": "${RELEASE_VERSION}",
+            "commit": "${GIT_SHA}",
+            "gpg_fingerprint": "${KEY_FPR}",
+            "repo_base_url": "${REPO_BASE_URL}",
+            "targets": ["el9/x86_64", "el10/x86_64", "el9/aarch64", "el10/aarch64"]
+          }
+          EOF
+          tar -czf "${OUT_ROOT}/llstack-${RELEASE_VERSION}-dnf-repo-dryrun.tar.gz" -C "${REPO_ROOT}" .
+          ls -lh "${OUT_ROOT}"
+
+      - name: Upload dry-run signed repo verification bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-gate-dry-run-${{ needs.preflight-and-gates.outputs.release_version }}
+          path: |
+            /tmp/release-bundle/SHA256SUMS
+            /tmp/release-bundle/release-manifest.json
+            /tmp/release-bundle/llstack-*-dnf-repo-dryrun.tar.gz
+          retention-days: 7
+
+  sign-and-release-formal:
+    name: Sign DNF Repo & Publish GitHub Release (Formal v2.* Tag, Fail-Closed GPG)
+    if: needs.preflight-and-gates.outputs.release_mode == 'formal' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v2.')
+    needs: [preflight-and-gates, rpm-build-matrix]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    container:
+      image: almalinux:10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: unsigned-rpms-*
+          path: /tmp/unsigned-rpms
+
+      - name: Fail-closed GPG import, sign all 4 DNF repos & verify
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          RELEASE_VERSION: ${{ needs.preflight-and-gates.outputs.release_version }}
+          REPO_BASE_URL: ${{ needs.preflight-and-gates.outputs.repo_base_url }}
+          GIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${GPG_PRIVATE_KEY}" ]]; then
+            echo "::error::Formal v2.* tag release requires repository secret GPG_PRIVATE_KEY (fail-closed; refusing unsigned release)"
+            exit 1
+          fi
+          dnf -y install rpm-sign gnupg2 createrepo_c findutils coreutils tar gzip
+
+          export GNUPGHOME="$(mktemp -d)"
+          chmod 0700 "${GNUPGHOME}"
+          PASS_FILE="$(mktemp)"
+          chmod 0600 "${PASS_FILE}"
+          trap 'rm -rf "${GNUPGHOME}" "${PASS_FILE}"' EXIT
+
+          printf '%s' "${GPG_PRIVATE_KEY}" | gpg --batch --import
+          KEY_FPR="$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')"
+          if [[ -z "${KEY_FPR}" ]]; then
+            echo "::error::Imported GPG_PRIVATE_KEY contains no secret key fingerprint"
+            exit 1
+          fi
+
+          PASS_ARGS=()
+          if [[ -n "${GPG_PASSPHRASE}" ]]; then
+            printf '%s' "${GPG_PASSPHRASE}" > "${PASS_FILE}"
+            PASS_ARGS=(--passphrase-file "${PASS_FILE}")
+          fi
+
+          OUT_ROOT="/tmp/release-bundle"
+          REPO_ROOT="${OUT_ROOT}/repo"
+          mkdir -p "${REPO_ROOT}"
+
+          for combo in "9 x86_64" "10 x86_64" "9 aarch64" "10 aarch64"; do
+            el="$(echo "$combo" | awk '{print $1}')"
+            arch="$(echo "$combo" | awk '{print $2}')"
+            ./packaging/build-repo.sh \
+              --el "${el}" \
+              --arch "${arch}" \
+              --rpms-dir "/tmp/unsigned-rpms/unsigned-rpms-el${el}-${arch}" \
+              --repo-dir "${REPO_ROOT}" \
+              --base-url "${REPO_BASE_URL}" \
+              --gpg-key "${KEY_FPR}" \
+              "${PASS_ARGS[@]}"
+          done
+
+          (cd "${REPO_ROOT}" && find . -type f ! -name SHA256SUMS | sort | xargs sha256sum > "${OUT_ROOT}/SHA256SUMS")
+          cp "${REPO_ROOT}/RPM-GPG-KEY-llstack" "${OUT_ROOT}/RPM-GPG-KEY-llstack"
+          cat > "${OUT_ROOT}/release-manifest.json" <<EOF
+          {
+            "mode": "formal",
+            "version": "${RELEASE_VERSION}",
+            "commit": "${GIT_SHA}",
+            "gpg_fingerprint": "${KEY_FPR}",
+            "repo_base_url": "${REPO_BASE_URL}",
+            "targets": ["el9/x86_64", "el10/x86_64", "el9/aarch64", "el10/aarch64"]
+          }
+          EOF
+          tar -czf "${OUT_ROOT}/llstack-${RELEASE_VERSION}-dnf-repo.tar.gz" -C "${REPO_ROOT}" .
+
+      - name: Publish GitHub Release with signed DNF repo bundle, SHA256SUMS & GPG public key
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          files: |
+            /tmp/release-bundle/llstack-*-dnf-repo.tar.gz
+            /tmp/release-bundle/SHA256SUMS
+            /tmp/release-bundle/RPM-GPG-KEY-llstack
+            /tmp/release-bundle/release-manifest.json

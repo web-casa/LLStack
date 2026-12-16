@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -286,6 +287,42 @@ func (w *fileWorker) doTarExtract(siteID string, maxFiles int, maxBytes int64, i
 	tr := tar.NewReader(trInput)
 	files := 0
 	var total int64
+	restoreDirModes := map[string]os.FileMode{}
+
+	ensureAncestorsWritable := func(relDir string) error {
+		if relDir == "" || relDir == "." {
+			return nil
+		}
+		parts := strings.Split(relDir, "/")
+		cur := ""
+		for _, p := range parts {
+			if p == "" || p == "." {
+				continue
+			}
+			if cur == "" {
+				cur = p
+			} else {
+				cur += "/" + p
+			}
+			info, statErr := root.Lstat(cur)
+			if statErr != nil {
+				if os.IsNotExist(statErr) {
+					return nil
+				}
+				return fmt.Errorf("lstat parent %s: %w", cur, statErr)
+			}
+			if info.IsDir() && info.Mode().Perm()&0o700 != 0o700 {
+				if _, saved := restoreDirModes[cur]; !saved {
+					restoreDirModes[cur] = info.Mode().Perm() & 0o755
+				}
+				if err := root.Chmod(cur, (info.Mode().Perm()&0o755)|0o700); err != nil {
+					return fmt.Errorf("chmod parent %s writable: %w", cur, err)
+				}
+			}
+		}
+		return nil
+	}
+
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -317,13 +354,33 @@ func (w *fileWorker) doTarExtract(siteID string, maxFiles int, maxBytes int64, i
 		}
 		switch hdr.Typeflag {
 		case tar.TypeDir:
+			if err := ensureAncestorsWritable(rel); err != nil {
+				return nil, err
+			}
 			if err := root.MkdirAll(rel, 0o755); err != nil {
 				return nil, fmt.Errorf("mkdir %s: %w", rel, err)
 			}
+			// Preserve hardened read-only directory modes (e.g. Drupal 0555 sites/default)
+			// AFTER all child entries finish extracting.
+			dirMode := os.FileMode(hdr.Mode) & 0o755
+			if dirMode != 0 && dirMode&0o200 == 0 && dirMode&0o500 == 0o500 {
+				restoreDirModes[rel] = dirMode
+			}
 		case tar.TypeReg, tar.TypeRegA:
 			if dir := path.Dir(rel); dir != "." && dir != "" {
+				if err := ensureAncestorsWritable(dir); err != nil {
+					return nil, err
+				}
 				if err := root.MkdirAll(dir, 0o755); err != nil {
 					return nil, fmt.Errorf("mkdir parent %s: %w", dir, err)
+				}
+			}
+			// Real apps (Drupal vendor/.htaccess & settings.php, hardened WordPress wp-config.php,
+			// Git object packs) mark existing files 0444 read-only; temporarily make owner-writable
+			// strictly inside os.Root before truncating/overwriting, then re-apply tar header mode.
+			if existing, statErr := root.Lstat(rel); statErr == nil && existing.Mode().IsRegular() && existing.Mode().Perm()&0o200 == 0 {
+				if err := root.Chmod(rel, (existing.Mode().Perm()&0o755)|0o600); err != nil {
+					return nil, fmt.Errorf("chmod %s writable: %w", rel, err)
 				}
 			}
 			mode := os.FileMode(hdr.Mode) & 0o755
@@ -332,12 +389,14 @@ func (w *fileWorker) doTarExtract(siteID string, maxFiles int, maxBytes int64, i
 			}
 			// Never preserve world-writable bit.
 			mode &^= 0o002
-			f, err := root.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+			f, err := root.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode|0o200)
 			if err != nil {
 				return nil, fmt.Errorf("open %s: %w", rel, err)
 			}
-			_ = f.Chmod(mode)
 			n, copyErr := io.Copy(f, io.LimitReader(tr, maxBytes-total+1))
+			if copyErr == nil {
+				_ = f.Chmod(mode)
+			}
 			closeErr := f.Close()
 			if copyErr != nil {
 				return nil, fmt.Errorf("write %s: %w", rel, copyErr)
@@ -351,6 +410,24 @@ func (w *fileWorker) doTarExtract(siteID string, maxFiles int, maxBytes int64, i
 			}
 		default:
 			return nil, fmt.Errorf("unsupported tar entry type %d for %q", hdr.Typeflag, hdr.Name)
+		}
+	}
+	// Re-apply read-only directory modes deepest-first so child permissions are never blocked.
+	if len(restoreDirModes) > 0 {
+		dirs := make([]string, 0, len(restoreDirModes))
+		for d := range restoreDirModes {
+			dirs = append(dirs, d)
+		}
+		sort.Slice(dirs, func(i, j int) bool {
+			di := strings.Count(dirs[i], "/")
+			dj := strings.Count(dirs[j], "/")
+			if di != dj {
+				return di > dj
+			}
+			return len(dirs[i]) > len(dirs[j])
+		})
+		for _, d := range dirs {
+			_ = root.Chmod(d, restoreDirModes[d])
 		}
 	}
 	if gzr != nil {

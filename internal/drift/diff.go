@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 
 	"github.com/web-casa/llstack-panel/internal/ols"
@@ -17,67 +16,14 @@ const (
 	sevWarning  = "warning"
 )
 
-// buildDesiredVhost is the single source of truth shared by Scanner (desiredFor)
-// and Repairer (Repair) so drift detection and repair always converge cleanly.
+// buildDesiredVhost delegates to the single source-of-truth ols.BuildDesiredVhost
+// shared across site.Manager, ssl.Service, php.Service, and drift.
 func buildDesiredVhost(st *store.Site, domains []store.Domain, phpVersion string, nodeApps []store.NodeApp, certsRoot, acmeWebroot string) ols.Vhost {
-	aliases := []string{}
-	sslOn := false
-	mainDomain := st.Name
-	for _, d := range domains {
-		if d.Kind == "alias" {
-			aliases = append(aliases, d.Domain)
-		}
-		if d.Kind == "main" {
-			if d.Domain != "" {
-				mainDomain = d.Domain
-			}
-			sslOn = d.SSLenabled == 1
-		}
-	}
-	var flags struct {
-		WAFEnabled  bool  `json:"waf_enabled"`
-		EnableGzip  bool  `json:"enable_gzip"`
-		TLSRedirect *bool `json:"tls_redirect"`
-	}
-	if st.FeatureFlags != "" {
-		_ = json.Unmarshal([]byte(st.FeatureFlags), &flags)
-	}
-	v := ols.Vhost{
-		SiteID:      st.ID,
-		Domain:      mainDomain,
-		Aliases:     aliases,
-		PHPVersion:  phpVersion,
-		IndexFiles:  []string{"index.php", "index.html"},
-		WAF:         flags.WAFEnabled,
-		EnableGzip:  flags.EnableGzip,
-		ACMEWebroot: acmeWebroot,
-	}
-	for _, app := range nodeApps {
-		if app.Status == "active" && app.Port > 0 {
-			v.ProxyApps = append(v.ProxyApps, ols.ProxyApp{
-				Name: app.AppName,
-				Path: app.AppPath,
-				Port: app.Port,
-			})
-		}
-	}
-	if sslOn && mainDomain != "" && certsRoot != "" {
-		certPath := filepath.Join(certsRoot, mainDomain, "fullchain.pem")
-		keyPath := filepath.Join(certsRoot, mainDomain, "privkey.pem")
-		if _, err1 := os.Stat(certPath); err1 == nil {
-			if _, err2 := os.Stat(keyPath); err2 == nil {
-				v.SSL = &ols.SSLConfig{
-					CertPath: filepath.ToSlash(certPath),
-					KeyPath:  filepath.ToSlash(keyPath),
-				}
-				v.TLSRedirect = true
-				if flags.TLSRedirect != nil {
-					v.TLSRedirect = *flags.TLSRedirect
-				}
-			}
-		}
-	}
-	return v
+	return ols.BuildDesiredVhost(st, domains, phpVersion, nodeApps, ols.DesiredVhostOptions{
+		CertsRoot:        certsRoot,
+		ACMEWebroot:      acmeWebroot,
+		RequireCertFiles: true,
+	})
 }
 
 // normalizedCPUMax formats limits.CPUMax identically to systemd CPUQuota quantization

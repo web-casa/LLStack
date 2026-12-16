@@ -52,6 +52,7 @@ type SiteManager interface {
 	UpdateLimits(ctx context.Context, siteID string, l site.Limits) error
 	SetFeatureFlags(ctx context.Context, siteID string, flags map[string]bool) error
 	ListSites(ctx context.Context, userID int64) ([]store.Site, error)
+	ReconcileVhost(ctx context.Context, siteID string) error
 }
 
 // Deps, sunucunun bağımlılıkları (testlerde sahte uygulamalarla doldurulur).
@@ -261,6 +262,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/sites/{id}/ssl", s.handleSSLInfo)
 	m.HandleFunc("POST /api/v1/sites/{id}/ssl/letsencrypt", s.handleSSLEnableLE)
 	m.HandleFunc("POST /api/v1/sites/{id}/ssl/renew", s.handleSSLRenew)
+	m.HandleFunc("POST /api/v1/ssl/acme-account/rotate", s.handleSSLAccountRotate)
 	m.HandleFunc("POST /api/v1/sites/{id}/ssl/custom", s.handleSSLCustom)
 	m.HandleFunc("POST /api/v1/sites/{id}/ssl/disable", s.handleSSLDisable)
 

@@ -4,12 +4,23 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"path"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/web-casa/llstack-panel/internal/privclient"
 	"github.com/web-casa/llstack-panel/internal/store"
+)
+
+// Dedicated managed Node.js port range (29000–29999):
+// - Zero collisions with EL9/EL10 SELinux targeted portcon labels (below 32768 ephemeral range);
+// - Automatically excludes all privileged/system/panel/DB ports (22, 80, 443, 3306, 5432, 6379, 7080, 8080);
+// - Matches the dedicated SELinux llstack_node_port_t label for least-privilege LiteHTTPD proxy connect.
+const (
+	MinNodePort = 29000
+	MaxNodePort = 29999
 )
 
 type Dependencies struct {
@@ -26,7 +37,8 @@ func NewService(deps Dependencies) *Service {
 }
 
 var (
-	reAppName     = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._ -]{0,63}$`)
+	// Strictly matches ols.reProxyName so rendered LiteHTTPD extprocessor blocks never fail validation.
+	reAppName     = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}$`)
 	reAppPath     = regexp.MustCompile(`^/[a-zA-Z0-9/_.-]{0,127}$`)
 	reNodeVersion = regexp.MustCompile(`^[0-9]{1,2}(\.[0-9]{1,3}){0,2}$`)
 	reStartup     = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._/:=@+, -]{0,255}$`)
@@ -36,7 +48,7 @@ var (
 // ValidateApp validates user-supplied Node.js app parameters before persisting or deploying.
 func ValidateApp(app *store.NodeApp) (map[string]string, error) {
 	if !reAppName.MatchString(app.AppName) {
-		return nil, fmt.Errorf("invalid app_name: must match ^[a-zA-Z0-9][a-zA-Z0-9._ -]{0,63}$")
+		return nil, fmt.Errorf("invalid app_name: must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}$ (no spaces, max 32 chars)")
 	}
 	if strings.Contains(app.AppPath, "..") {
 		return nil, fmt.Errorf("invalid app_path: %q", app.AppPath)
@@ -49,8 +61,8 @@ func ValidateApp(app *store.NodeApp) (map[string]string, error) {
 	if !reNodeVersion.MatchString(app.NodeVersion) {
 		return nil, fmt.Errorf("invalid node_version: %q", app.NodeVersion)
 	}
-	if app.Port < 1024 || app.Port > 65535 {
-		return nil, fmt.Errorf("invalid port: must be 1024..65535")
+	if app.Port < MinNodePort || app.Port > MaxNodePort {
+		return nil, fmt.Errorf("invalid port: must be within dedicated Node.js range %d..%d", MinNodePort, MaxNodePort)
 	}
 	startup := strings.TrimSpace(app.StartupScript)
 	if !reStartup.MatchString(startup) {
@@ -106,4 +118,30 @@ func (s *Service) RemoveService(ctx context.Context, siteID, appID string) error
 	}
 	_, err := s.deps.Priv.Call(ctx, "node.remove", req)
 	return err
+}
+
+// WaitPortReady polls 127.0.0.1:<port> until the newly started Node.js process accepts TCP
+// connections or timeout elapses, preventing LiteHTTPD loopback health probes from racing startup.
+func (s *Service) WaitPortReady(ctx context.Context, port int, timeout time.Duration) error {
+	if timeout <= 0 {
+		timeout = 15 * time.Second
+	}
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	deadline := time.Now().Add(timeout)
+	d := net.Dialer{Timeout: 400 * time.Millisecond}
+	for {
+		conn, err := d.DialContext(ctx, "tcp", addr)
+		if err == nil {
+			_ = conn.Close()
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("node app on %s did not become ready within %s: %w", addr, timeout, err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
 }

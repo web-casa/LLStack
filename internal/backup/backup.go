@@ -39,19 +39,53 @@ type LocalStorage struct {
 func NewLocalStorage(dir string) *LocalStorage { return &LocalStorage{dir: dir} }
 
 func (l *LocalStorage) Save(ctx context.Context, name string, r io.Reader) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(l.dir, 0o700); err != nil {
 		return err
 	}
 	dst := path.Join(l.dir, path.Base(name))
-	f, err := os.Create(dst)
+	tmp, err := os.CreateTemp(l.dir, ".tmp-apbk-*")
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(f, r); err != nil {
-		f.Close()
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	_ = tmp.Chmod(0o600)
+	if _, err := io.Copy(tmp, &ctxReader{ctx: ctx, r: r}); err != nil {
+		_ = tmp.Close()
 		return err
 	}
-	return f.Close()
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, dst); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c *ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 func (l *LocalStorage) Open(ctx context.Context, name string) (io.ReadCloser, error) {
@@ -116,6 +150,7 @@ type Service struct {
 	dumps      DumpEngine
 	audit      *audit.Service
 	retention  int
+	stagingDir string
 	rehearse   RehearsalLimits
 	opMu       sync.Mutex
 	opRunning  map[string]bool
@@ -146,6 +181,30 @@ func (s *Service) writeAudit(ctx context.Context, ev audit.Event) {
 	if s.audit != nil {
 		_ = s.audit.Write(ctx, ev)
 	}
+}
+
+// SetStagingDir configures the disk-backed temporary staging directory (typically under DataDir)
+// so large encrypted backups and restores do not exhaust PrivateTmp tmpfs on low-RAM hosts.
+func (s *Service) SetStagingDir(dir string) {
+	s.stagingDir = dir
+}
+
+func (s *Service) createStagingFile(pattern string) (*os.File, error) {
+	if s.stagingDir != "" {
+		if err := os.MkdirAll(s.stagingDir, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	return os.CreateTemp(s.stagingDir, pattern)
+}
+
+func cleanupStorageObject(storage Storage, name string) {
+	if storage == nil || name == "" {
+		return
+	}
+	cleanCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_ = storage.Delete(cleanCtx, name)
 }
 
 // NewService, Service oluşturur (retention: site başına saklanan yedek sayısı).
@@ -317,8 +376,19 @@ func (s *Service) execute(ctx context.Context, st *store.Site, siteID, kind, sto
 		s.writeAudit(ctx, audit.Event{Action: "backup.run", Target: siteID, Result: "failed", Extra: extra})
 		return err
 	}
-	if err := s.store.MarkBackupDone(ctx, recID, size); err != nil {
-		return err
+	doneCtx, doneCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	doneErr := s.store.MarkBackupDone(doneCtx, recID, size)
+	doneCancel()
+	if doneErr != nil {
+		failCtx, failCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		markErr := s.store.MarkBackupFailed(failCtx, recID)
+		failCancel()
+		extra := map[string]any{"kind": kind, "storage": storageType, "error": doneErr.Error()}
+		if markErr != nil {
+			extra["mark_failed_error"] = markErr.Error()
+		}
+		s.writeAudit(context.Background(), audit.Event{Action: "backup.run", Target: siteID, Result: "failed", Extra: extra})
+		return doneErr
 	}
 	extra := map[string]any{"kind": kind, "storage": storageType, "name": name}
 	if keyVersion != "" {
@@ -334,7 +404,7 @@ func (s *Service) execute(ctx context.Context, st *store.Site, siteID, kind, sto
 // runPipelineWithStorage, yedek içeriğini şifreli akıtır, hedef depoya
 // kaydeder, Ed25519 imza manifesti üretir ve şifreli dosyanın gerçek boyutunu döndürür.
 func (s *Service) runPipelineWithStorage(ctx context.Context, st *store.Site, kind, storageType, name string, storage Storage) (int64, string, error) {
-	tmp, err := os.CreateTemp("", "apbackup-*")
+	tmp, err := s.createStagingFile("apbackup-*")
 	if err != nil {
 		return 0, "", err
 	}
@@ -398,7 +468,7 @@ func (s *Service) runPipelineWithStorage(ctx context.Context, st *store.Site, ki
 		return 0, "", err
 	}
 	if err := failpoint.Hit("backup.create.after_upload"); err != nil {
-		_ = storage.Delete(ctx, name)
+		cleanupStorageObject(storage, name)
 		return 0, "", err
 	}
 
@@ -415,16 +485,16 @@ func (s *Service) runPipelineWithStorage(ctx context.Context, st *store.Site, ki
 			CreatedAt:     time.Now().UTC().Format(time.RFC3339),
 		})
 		if err != nil {
-			_ = storage.Delete(ctx, name)
+			cleanupStorageObject(storage, name)
 			return 0, "", fmt.Errorf("sign backup manifest: %w", err)
 		}
 		rawManifest, err := json.MarshalIndent(manifest, "", "  ")
 		if err != nil {
-			_ = storage.Delete(ctx, name)
+			cleanupStorageObject(storage, name)
 			return 0, "", err
 		}
 		if err := storage.Save(ctx, ManifestFileName(name), bytes.NewReader(rawManifest)); err != nil {
-			_ = storage.Delete(ctx, name)
+			cleanupStorageObject(storage, name)
 			return 0, "", fmt.Errorf("save backup manifest: %w", err)
 		}
 		keyVersion = manifest.KeyVersion
@@ -585,7 +655,7 @@ func (s *Service) Restore(ctx context.Context, siteID, name string) (*RestoreRes
 	if err != nil {
 		return failAudit(err)
 	}
-	staging, err := os.CreateTemp("", "aprestore-*")
+	staging, err := s.createStagingFile("aprestore-*")
 	if err != nil {
 		return failAudit(err)
 	}
@@ -872,9 +942,12 @@ func (s *Service) prune(ctx context.Context, siteID string) {
 	for _, b := range backups[:len(backups)-s.retention] {
 		st := s.storage
 		if b.Storage == "s3" {
-			if s3 := s.S3Storage(); s3 != nil {
-				st = s3
+			s3 := s.S3Storage()
+			if s3 == nil {
+				// Never fall back to local storage when pruning an S3 backup while S3 is disabled.
+				continue
 			}
+			st = s3
 		}
 		if err := st.Delete(ctx, b.Location); err != nil {
 			s.writeAudit(ctx, audit.Event{Action: "backup.prune", Target: siteID, Result: "failed",
@@ -882,6 +955,9 @@ func (s *Service) prune(ctx context.Context, siteID string) {
 			continue
 		}
 		_ = st.Delete(ctx, ManifestFileName(b.Location))
-		s.store.DeleteBackup(ctx, b.ID)
+		if err := s.store.DeleteBackup(ctx, b.ID); err != nil {
+			s.writeAudit(ctx, audit.Event{Action: "backup.prune", Target: siteID, Result: "failed",
+				Extra: map[string]any{"name": b.Location, "error": "db delete: " + err.Error()}})
+		}
 	}
 }

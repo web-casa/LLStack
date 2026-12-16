@@ -17,7 +17,7 @@ import pytest
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from common import PanelAPI, assert_zero_selinux_avcs, create_php_site, wait_http_200  # noqa: E402
+from common import PanelAPI, assert_zero_selinux_avcs, create_php_site, stage_tool_binary, wait_http_200  # noqa: E402
 
 
 def _https_get_via_tunnel(https_port: int, sni_domain: str, path: str, ca_file: Path) -> tuple[int, str, str]:
@@ -94,11 +94,7 @@ def test_pebble_acme_http01_https_and_renewal(
         # Upload static Pebble binary to /usr/local/bin (SELinux bin_t so systemd-run executes cleanly under Enforcing)
         # & generate dedicated ephemeral API CA + 127.0.0.1 leaf cert for Pebble :14000/:15000.
         host.run(f"rm -rf {pebble_dir} && mkdir -p {pebble_dir} /etc/llstack/pki && chmod 0755 /etc/llstack/pki")
-        subprocess.run(
-            ["scp", "-F", ssh_config_path, str(pebble_local), f"{ssh_host_alias}:{pebble_bin_host}"],
-            check=True,
-            capture_output=True,
-        )
+        stage_tool_binary(host, ssh_config_path, ssh_host_alias, pebble_local, pebble_bin_host, "pebble")
         setup_pebble = f"""set -euo pipefail
 chown root:root {pebble_bin_host} && chmod 0755 {pebble_bin_host}
 restorecon -F {pebble_bin_host}
@@ -268,9 +264,31 @@ systemctl restart llstack.service
             finally:
                 host.run(f"rm -f /srv/llstack/acme/{ex_tok}")
 
-            # 3. Trigger on-demand ACME renewal via POST /api/v1/sites/{id}/ssl/renew and verify Serial Number rotates!
+            # 2b. Verify encrypted ACME account key persisted in SQLite (enc2:, zero plaintext) and reused across daemon restart!
+            acct_py = (
+                "import json, sqlite3; "
+                "c = sqlite3.connect('/var/lib/llstack/llstack.db'); "
+                "rows = c.execute(\"SELECT key, value FROM system_settings WHERE key LIKE 'acme.account_key.v1.%'\").fetchall(); "
+                "print(json.dumps(dict(rows)))"
+            )
+            acct_before = json.loads(host.check_output(f"python3 -c {json.dumps(acct_py)}"))
+            assert len(acct_before) == 1, f"expected 1 persisted ACME account key slot, got {acct_before}"
+            acct_key_name, acct_ct_before = next(iter(acct_before.items()))
+            assert acct_ct_before.startswith("enc2:") and "PRIVATE KEY" not in acct_ct_before, (
+                f"ACME account key not encrypted at rest: {acct_key_name}"
+            )
+            assert host.run("systemctl restart llstack.service").rc == 0
+            time.sleep(1.5)
+            assert host.service("llstack").is_running, "llstack failed to restart before ACME renewal"
+
+            # 3. Trigger on-demand ACME renewal via POST /api/v1/sites/{id}/ssl/renew and verify Serial Number rotates
+            # while reusing the exact persisted ACME account key!
             r_renew = admin_api.request("POST", f"/api/v1/sites/{site_id}/ssl/renew", json={}, timeout=60)
             assert r_renew.status_code == 200, f"ACME renewal failed: {r_renew.status_code} {r_renew.text}"
+            acct_after = json.loads(host.check_output(f"python3 -c {json.dumps(acct_py)}"))
+            assert acct_after.get(acct_key_name) == acct_ct_before, (
+                "ACME account key was unexpectedly regenerated across restart/renewal!"
+            )
 
             # Give LiteHTTPD graceful reload a moment and verify new leaf certificate Serial Number over :443!
             deadline = time.time() + 15

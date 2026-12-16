@@ -89,6 +89,10 @@ if [[ "${UNSIGNED}" -eq 0 && -z "${GPG_KEY}" ]]; then
   echo "Must pass --gpg-key KEYID for production signed repos (or --unsigned for local testing)" >&2
   exit 2
 fi
+if [[ "${UNSIGNED}" -eq 0 && "${BASE_URL}" != https://* ]]; then
+  echo "Signed production repos require an https:// --base-url (got: ${BASE_URL})" >&2
+  exit 2
+fi
 
 command -v createrepo_c >/dev/null 2>&1 || { echo "createrepo_c is required" >&2; exit 1; }
 if [[ "${UNSIGNED}" -eq 0 ]]; then
@@ -109,22 +113,29 @@ if [[ ${#RPM_FILES[@]} -eq 0 ]]; then
   exit 1
 fi
 
-# Clean previous RPMs in target dir so stale/re-signed artifacts never accumulate.
-rm -f "${TARGET_DIR}"/*.rpm
-
-COPIED=()
+# Filter matching RPMs FIRST before mutating target dir so arch mismatches never destroy an existing repo.
+MATCHED=()
 for rpm in "${RPM_FILES[@]}"; do
   base="$(basename "${rpm}")"
   if [[ "${base}" == *".${ARCH}.rpm" || "${base}" == *".noarch.rpm" ]]; then
-    cp -f "${rpm}" "${TARGET_DIR}/${base}"
-    COPIED+=("${TARGET_DIR}/${base}")
+    MATCHED+=("${rpm}")
   fi
 done
-
-if [[ ${#COPIED[@]} -eq 0 ]]; then
+if [[ ${#MATCHED[@]} -eq 0 ]]; then
   echo "No RPMs matching arch=${ARCH} or noarch found under ${RPMS_DIR}" >&2
   exit 1
 fi
+
+# Clean previous RPMs and stale repodata/signatures so old repomd.xml.asc never persists.
+rm -f "${TARGET_DIR}"/*.rpm
+rm -rf "${TARGET_DIR}/repodata"
+
+COPIED=()
+for rpm in "${MATCHED[@]}"; do
+  base="$(basename "${rpm}")"
+  cp -f "${rpm}" "${TARGET_DIR}/${base}"
+  COPIED+=("${TARGET_DIR}/${base}")
+done
 
 if [[ "${UNSIGNED}" -eq 0 ]]; then
   GPG_EXTRA_ARGS=()
@@ -153,10 +164,16 @@ if [[ "${UNSIGNED}" -eq 0 ]]; then
     "${TARGET_DIR}/repodata/repomd.xml"
   gpg --batch --yes --export --armor "${GPG_KEY}" > "${REPO_DIR}/RPM-GPG-KEY-llstack"
 
-  # Self-verify both repomd.xml detached signature and signed RPMs using an isolated rpm db.
-  gpg --batch --verify "${TARGET_DIR}/repodata/repomd.xml.asc" "${TARGET_DIR}/repodata/repomd.xml"
-  TMP_RPMDB="$(mktemp -d)"
-  trap 'rm -rf "${TMP_RPMDB}"' EXIT
+  # Self-verify both repomd.xml detached signature (in an isolated keyring holding ONLY the exported pubkey)
+  # and signed RPMs using an isolated rpm db.
+  TMP_VERIFY="$(mktemp -d)"
+  trap 'rm -rf "${TMP_VERIFY}"' EXIT
+  TMP_GPG="${TMP_VERIFY}/gnupg"
+  TMP_RPMDB="${TMP_VERIFY}/rpmdb"
+  mkdir -p "${TMP_GPG}" "${TMP_RPMDB}"
+  chmod 0700 "${TMP_GPG}"
+  GNUPGHOME="${TMP_GPG}" gpg --batch --import "${REPO_DIR}/RPM-GPG-KEY-llstack" >/dev/null 2>&1
+  GNUPGHOME="${TMP_GPG}" gpg --batch --verify "${TARGET_DIR}/repodata/repomd.xml.asc" "${TARGET_DIR}/repodata/repomd.xml"
   rpm --dbpath "${TMP_RPMDB}" --import "${REPO_DIR}/RPM-GPG-KEY-llstack"
   for signed_rpm in "${COPIED[@]}"; do
     VERIFY_OUT="$(rpm --dbpath "${TMP_RPMDB}" -K "${signed_rpm}" 2>&1)" || {
