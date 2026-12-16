@@ -16,6 +16,12 @@ sftp:
   address: "0.0.0.0:2222"
   host_key_path: /var/lib/llstack/sftp_host_ed25519_key
 
+backup:
+  # L1 integrity rehearsal upper bounds (tunable for large WordPress/WooCommerce sites).
+  rehearsal_max_plain_gb: 16
+  rehearsal_max_files: 500000
+  rehearsal_timeout_sec: 600
+
 database:
   path: /var/lib/llstack/llstack.db
 

@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path"
@@ -37,24 +38,68 @@ type S3Storage struct {
 	httpClient *http.Client
 }
 
-// NewS3Storage, S3Storage oluşturur.
+// isBlockedS3Addr blocks link-local, cloud metadata (169.254.0.0/16, fe80::/10),
+// multicast, and unspecified destinations after DNS resolution to mitigate S3 SSRF.
+func isBlockedS3Addr(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast()
+}
+
+func safeS3DialContext(base *net.Dialer) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, fmt.Errorf("invalid s3 endpoint address %q: %w", addr, err)
+		}
+		if ip, parseErr := netip.ParseAddr(host); parseErr == nil {
+			if isBlockedS3Addr(ip) {
+				return nil, fmt.Errorf("s3 endpoint blocked: disallowed target IP %s", ip)
+			}
+			return base.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		}
+		ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		if err != nil || len(ips) == 0 {
+			return nil, fmt.Errorf("resolve s3 endpoint host %q: %w", host, err)
+		}
+		var lastErr error
+		for _, ip := range ips {
+			if isBlockedS3Addr(ip) {
+				return nil, fmt.Errorf("s3 endpoint blocked: host %q resolved to disallowed IP %s", host, ip)
+			}
+		}
+		for _, ip := range ips {
+			conn, dErr := base.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
+			if dErr == nil {
+				return conn, nil
+			}
+			lastErr = dErr
+		}
+		return nil, lastErr
+	}
+}
+
+// NewS3Storage constructs an S3 / Cloudflare R2 storage backend with post-DNS metadata SSRF
+// protection and disabled HTTP redirect following (preventing SigV4 header leakage).
 func NewS3Storage(cfg S3Config) *S3Storage {
 	if cfg.Region == "" {
 		cfg.Region = "auto"
 	}
-	// Endpoint başında protokol yoksa https:// ekle
 	if !strings.HasPrefix(cfg.Endpoint, "http://") && !strings.HasPrefix(cfg.Endpoint, "https://") {
 		cfg.Endpoint = "https://" + cfg.Endpoint
 	}
 	cfg.Endpoint = strings.TrimRight(cfg.Endpoint, "/")
 
+	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
 	return &S3Storage{
 		cfg: cfg,
 		// No hard overall http.Client.Timeout so multi-GB backup PUTs respect caller ctx;
 		// transport timeouts still guard against stalled dials/TLS/response headers.
 		httpClient: &http.Client{
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 			Transport: &http.Transport{
-				DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+				DialContext:           safeS3DialContext(dialer),
 				TLSHandshakeTimeout:   15 * time.Second,
 				ResponseHeaderTimeout: 5 * time.Minute,
 				IdleConnTimeout:       90 * time.Second,

@@ -69,7 +69,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	ipKey := "ip|" + ip
 	userKey := "user|" + strings.ToLower(strings.TrimSpace(req.Username))
 	if !s.throttle.Check(ipKey) || !s.throttle.Check(userKey) {
-		writeErr(w, http.StatusTooManyRequests, "çok fazla başarısız deneme; bekleyin")
+		writeErr(w, http.StatusTooManyRequests, "too many failed attempts; please try again later")
 		return
 	}
 
@@ -88,7 +88,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.throttle.Record(ipKey)
 		s.throttle.Record(userKey)
 		s.deps.Audit.Write(r.Context(), audit.Event{Action: "auth.login", Target: req.Username, IP: ip, Result: "failed"})
-		writeErr(w, http.StatusUnauthorized, "kullanıcı adı veya şifre hatalı")
+		writeErr(w, http.StatusUnauthorized, "invalid username or password")
 		return
 	}
 
@@ -104,13 +104,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(provider) != "" && secret != "" {
 		ok, err := verifyCaptcha(r.Context(), provider, secret, req.Captcha, ip)
 		if err != nil {
-			writeErr(w, http.StatusBadGateway, "Güvenlik doğrulaması (Captcha) servisine erişilemedi")
+			writeErr(w, http.StatusBadGateway, "captcha verification service unavailable")
 			return
 		}
 		if !ok {
 			s.throttle.Record(ipKey)
 			s.throttle.Record(userKey)
-			writeErr(w, http.StatusUnauthorized, "Güvenlik doğrulaması (Captcha) başarısız")
+			writeErr(w, http.StatusUnauthorized, "captcha verification failed")
 			return
 		}
 	}
@@ -119,7 +119,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if u.TOTPEnabled {
 		secret, err := s.deps.Cipher.Decrypt(u.TOTPSecretEnc.String)
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, "TOTP sırrı çözümlenemedi")
+			writeErr(w, http.StatusInternalServerError, "failed to decrypt TOTP secret")
 			return
 		}
 		totpOK, err := auth.VerifyTOTP(string(secret), req.TOTP)
@@ -128,7 +128,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 			s.throttle.Record(userKey)
 			s.deps.Audit.Write(r.Context(), audit.Event{Action: "auth.login", User: u.Username, Target: u.Username, IP: ip, Result: "failed",
 				Extra: map[string]any{"reason": "totp"}})
-			writeErr(w, http.StatusUnauthorized, "TOTP kodu hatalı")
+			writeErr(w, http.StatusUnauthorized, "invalid TOTP code")
 			return
 		}
 	}
@@ -188,7 +188,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	u, ok := userFromCtx(r.Context())
 	if !ok {
-		writeErr(w, http.StatusUnauthorized, "kimlik doğrulaması yok")
+		writeErr(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
 	var req struct {
@@ -199,12 +199,12 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(req.NewPassword) < 12 || len(req.NewPassword) > 128 {
-		writeErr(w, http.StatusBadRequest, "yeni şifre 12..128 karakter olmalı")
+		writeErr(w, http.StatusBadRequest, "new password must be 12..128 characters")
 		return
 	}
 	okOld, _ := auth.VerifyPassword(req.OldPassword, u.PasswordHash)
 	if !okOld {
-		writeErr(w, http.StatusUnauthorized, "mevcut şifre hatalı")
+		writeErr(w, http.StatusUnauthorized, "current password is incorrect")
 		return
 	}
 	hash, err := auth.HashPassword(req.NewPassword)
@@ -242,7 +242,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleChangeUsername(w http.ResponseWriter, r *http.Request) {
 	u, ok := userFromCtx(r.Context())
 	if !ok {
-		writeErr(w, http.StatusUnauthorized, "kimlik doğrulaması yok")
+		writeErr(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
 	var req struct {
@@ -253,12 +253,12 @@ func (s *Server) handleChangeUsername(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.NewUsername == "" || len(req.NewUsername) > 32 {
-		writeErr(w, http.StatusBadRequest, "geçersiz yeni kullanıcı adı")
+		writeErr(w, http.StatusBadRequest, "invalid new username")
 		return
 	}
 	okOld, _ := auth.VerifyPassword(req.Password, u.PasswordHash)
 	if !okOld {
-		writeErr(w, http.StatusUnauthorized, "mevcut şifre hatalı")
+		writeErr(w, http.StatusUnauthorized, "current password is incorrect")
 		return
 	}
 	if err := s.deps.Store.UpdateUserUsername(r.Context(), u.ID, req.NewUsername); err != nil {
@@ -290,7 +290,7 @@ func (s *Server) handleChangeUsername(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleMFAStart(w http.ResponseWriter, r *http.Request) {
 	u, ok := userFromCtx(r.Context())
 	if !ok {
-		writeErr(w, http.StatusUnauthorized, "kimlik doğrulaması yok")
+		writeErr(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
 	secret, url, err := auth.GenerateTOTP("LLStack Panel", u.Username)
@@ -305,7 +305,7 @@ func (s *Server) handleMFAStart(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleMFAEnable(w http.ResponseWriter, r *http.Request) {
 	u, ok := userFromCtx(r.Context())
 	if !ok {
-		writeErr(w, http.StatusUnauthorized, "kimlik doğrulaması yok")
+		writeErr(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
 	var req struct {
@@ -317,7 +317,7 @@ func (s *Server) handleMFAEnable(w http.ResponseWriter, r *http.Request) {
 	}
 	totpOK, err := auth.VerifyTOTP(req.Secret, req.Code)
 	if err != nil || !totpOK {
-		writeErr(w, http.StatusBadRequest, "TOTP kodu hatalı")
+		writeErr(w, http.StatusBadRequest, "invalid TOTP code")
 		return
 	}
 	enc, err := s.deps.Cipher.Encrypt([]byte(req.Secret))
@@ -336,7 +336,7 @@ func (s *Server) handleMFAEnable(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleMFADisable(w http.ResponseWriter, r *http.Request) {
 	u, ok := userFromCtx(r.Context())
 	if !ok {
-		writeErr(w, http.StatusUnauthorized, "kimlik doğrulaması yok")
+		writeErr(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
 	var req struct {
@@ -380,7 +380,7 @@ func (s *Server) handleMFADisable(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePATCreate(w http.ResponseWriter, r *http.Request) {
 	u, ok := userFromCtx(r.Context())
 	if !ok {
-		writeErr(w, http.StatusUnauthorized, "kimlik doğrulaması yok")
+		writeErr(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
 	var req struct {
@@ -424,7 +424,7 @@ func (s *Server) handlePATCreate(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePATList(w http.ResponseWriter, r *http.Request) {
 	u, ok := userFromCtx(r.Context())
 	if !ok {
-		writeErr(w, http.StatusUnauthorized, "kimlik doğrulaması yok")
+		writeErr(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
 	tokens, err := s.deps.Store.ListPATTokensByUser(r.Context(), u.ID)
@@ -445,12 +445,12 @@ func (s *Server) handlePATList(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePATDelete(w http.ResponseWriter, r *http.Request) {
 	u, ok := userFromCtx(r.Context())
 	if !ok {
-		writeErr(w, http.StatusUnauthorized, "kimlik doğrulaması yok")
+		writeErr(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, "geçersiz id")
+		writeErr(w, http.StatusBadRequest, "invalid id")
 		return
 	}
 	tokens, _ := s.deps.Store.ListPATTokensByUser(r.Context(), u.ID)
@@ -462,7 +462,7 @@ func (s *Server) handlePATDelete(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !found {
-		writeErr(w, http.StatusNotFound, "token yok")
+		writeErr(w, http.StatusNotFound, "token not found")
 		return
 	}
 	if err := s.deps.Store.DeletePATToken(r.Context(), id); err != nil {
@@ -618,7 +618,7 @@ func (s *Server) handleFileWrite(w http.ResponseWriter, r *http.Request) {
 	}
 	content, err := base64.StdEncoding.DecodeString(req.ContentB64)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, "content_b64 geçersiz")
+		writeErr(w, http.StatusBadRequest, "invalid content_b64")
 		return
 	}
 	err = s.deps.Files.Write(r.Context(), r.PathValue("id"), r.URL.Query().Get("path"),
@@ -793,7 +793,7 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 	}
 	data, err := base64.StdEncoding.DecodeString(req.DataB64)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, "data_b64 geçersiz")
+		writeErr(w, http.StatusBadRequest, "invalid data_b64")
 		return
 	}
 	if maxChunk := s.deps.Uploads.MaxChunkSize(); maxChunk > 0 && int64(len(data)) > maxChunk {
@@ -876,12 +876,12 @@ func (s *Server) handleArchive(w http.ResponseWriter, r *http.Request) {
 	case "extract":
 		parts := strings.SplitN(req.Target, "|", 2) // "archive|dest"
 		if len(parts) != 2 {
-			writeErr(w, http.StatusBadRequest, "target 'arşiv|hedef' biçiminde olmalı")
+			writeErr(w, http.StatusBadRequest, "target must be in 'archive|destination' format")
 			return
 		}
 		err = s.deps.Archive.Extract(r.Context(), siteID, parts[0], parts[1], req.Format)
 	default:
-		writeErr(w, http.StatusBadRequest, "bilinmeyen işlem")
+		writeErr(w, http.StatusBadRequest, "unknown action")
 		return
 	}
 	if err != nil {
@@ -896,7 +896,7 @@ func (s *Server) handleTrashEmpty(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.deps.Trash == nil {
-		writeErr(w, http.StatusNotImplemented, "trash bağlı değil")
+		writeErr(w, http.StatusNotImplemented, "trash service not enabled")
 		return
 	}
 	if err := s.deps.Trash.Empty(r.Context(), r.PathValue("id")); err != nil {
@@ -962,7 +962,7 @@ func (s *Server) handleDBCreate(w http.ResponseWriter, r *http.Request) {
 	if role != "admin" {
 		st, err := s.deps.Store.GetSite(r.Context(), siteID)
 		if err != nil || st == nil || st.UserID.Int64 != u.ID {
-			writeErr(w, http.StatusForbidden, "bu siteye erişim yetkiniz yok")
+			writeErr(w, http.StatusForbidden, "access denied to this site")
 			return
 		}
 	}

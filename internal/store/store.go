@@ -21,7 +21,7 @@ import (
 	_ "modernc.org/sqlite" // pure-Go driver; CGO is forbidden
 )
 
-var ErrNotFound = errors.New("kayıt bulunamadı")
+var ErrNotFound = errors.New("record not found")
 
 //go:embed migrations/*.sql
 var migrationsFS embed.FS

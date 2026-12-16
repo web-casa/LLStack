@@ -69,7 +69,7 @@ func (s *Server) recoverMiddleware(next http.Handler) http.Handler {
 		defer func() {
 			if rec := recover(); rec != nil {
 				s.deps.Log.Error("panic", "error", fmt.Sprint(rec), "path", sanitizeLogPath(r.URL.Path))
-				writeErr(w, http.StatusInternalServerError, "iç hata")
+				writeErr(w, http.StatusInternalServerError, "internal server error")
 			}
 		}()
 		next.ServeHTTP(w, r)
@@ -123,14 +123,14 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			token, err := s.deps.Sessions.CSRFToken(ctx, sessionID)
 			provided := r.Header.Get("X-CSRF-Token")
 			if err != nil || token == "" || subtle.ConstantTimeCompare([]byte(provided), []byte(token)) != 1 {
-				writeErr(w, http.StatusForbidden, "CSRF doğrulaması başarısız")
+				writeErr(w, http.StatusForbidden, "CSRF verification failed")
 				return
 			}
 		}
 
 		// Zorunlu şifre değişimi (ilk kurulum): diğer her şey engellenir.
 		if user.MustChangePassword && !mustChangeExempt[key] {
-			writeErr(w, http.StatusForbidden, "varsayılan şifrenizi değiştirmelisiniz")
+			writeErr(w, http.StatusForbidden, "default password must be changed first")
 			return
 		}
 
@@ -145,23 +145,23 @@ func (s *Server) authenticate(r *http.Request) (user *store.User, sessionID stri
 		hash := auth.HashPAT(strings.TrimPrefix(ah, "Bearer "))
 		tok, err := s.deps.Store.GetPATTokenByHash(r.Context(), hash)
 		if err != nil {
-			return nil, "", false, fmt.Errorf("kimlik doğrulama hatası")
+			return nil, "", false, fmt.Errorf("authentication error")
 		}
 		if tok == nil {
-			return nil, "", false, fmt.Errorf("geçersiz token")
+			return nil, "", false, fmt.Errorf("invalid token")
 		}
 		if tok.ExpiresAt.Valid && strings.TrimSpace(tok.ExpiresAt.String) != "" {
 			exp, parseErr := time.Parse(time.RFC3339, tok.ExpiresAt.String)
 			if parseErr != nil || !exp.After(time.Now().UTC()) {
-				return nil, "", false, fmt.Errorf("token süresi doldu")
+				return nil, "", false, fmt.Errorf("token expired")
 			}
 		}
 		u, err := s.deps.Store.GetUserByID(r.Context(), tok.UserID)
 		if err != nil || u == nil {
-			return nil, "", false, fmt.Errorf("geçersiz token")
+			return nil, "", false, fmt.Errorf("invalid token")
 		}
 		if u.Status != "active" {
-			return nil, "", false, fmt.Errorf("kullanıcı etkin değil")
+			return nil, "", false, fmt.Errorf("user account disabled")
 		}
 		s.deps.Store.TouchPATToken(r.Context(), tok.ID)
 		return u, "", true, nil
@@ -170,11 +170,11 @@ func (s *Server) authenticate(r *http.Request) (user *store.User, sessionID stri
 	// Session cookie.
 	c, err := r.Cookie(sessionCookie)
 	if err != nil {
-		return nil, "", false, fmt.Errorf("oturum yok")
+		return nil, "", false, fmt.Errorf("no session")
 	}
 	u, err := s.deps.Sessions.Validate(r.Context(), c.Value)
 	if err != nil {
-		return nil, "", false, fmt.Errorf("oturum geçersiz")
+		return nil, "", false, fmt.Errorf("invalid session")
 	}
 	return u, c.Value, false, nil
 }
@@ -189,7 +189,7 @@ func userFromCtx(ctx context.Context) (*store.User, bool) {
 func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (*store.User, bool) {
 	u, ok := userFromCtx(r.Context())
 	if !ok {
-		writeErr(w, http.StatusUnauthorized, "kimlik doğrulaması yok")
+		writeErr(w, http.StatusUnauthorized, "authentication required")
 		return nil, false
 	}
 	role, err := s.deps.Store.GetRoleName(r.Context(), u.RoleID)
@@ -211,7 +211,7 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (*store.Us
 		}
 	}
 
-	writeErr(w, http.StatusForbidden, "erişim reddedildi (yetki yetersiz veya site size ait değil)")
+	writeErr(w, http.StatusForbidden, "access denied (insufficient privileges or site not owned)")
 	return nil, false
 }
 
@@ -232,7 +232,7 @@ func (s *Server) requireStrictAdmin(w http.ResponseWriter, r *http.Request) (*st
 func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request) (*store.User, string, bool) {
 	u, ok := userFromCtx(r.Context())
 	if !ok {
-		writeErr(w, http.StatusUnauthorized, "kimlik doğrulaması yok")
+		writeErr(w, http.StatusUnauthorized, "authentication required")
 		return nil, "", false
 	}
 	role, err := s.deps.Store.GetRoleName(r.Context(), u.RoleID)
@@ -406,6 +406,6 @@ func (s *Server) canAccessSite(w http.ResponseWriter, r *http.Request, siteID st
 	if err == nil && st != nil && st.UserID.Valid && st.UserID.Int64 == u.ID {
 		return u, true
 	}
-	writeErr(w, http.StatusForbidden, "erişim reddedildi (yetki yetersiz veya site size ait değil)")
+	writeErr(w, http.StatusForbidden, "access denied (insufficient privileges or site not owned)")
 	return nil, false
 }

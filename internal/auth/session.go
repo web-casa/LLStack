@@ -54,26 +54,26 @@ func (s *SessionStore) Create(ctx context.Context, userID int64, ip, userAgent s
 // Validate, oturumu doğrular ve kullanıcıyı döndürür.
 func (s *SessionStore) Validate(ctx context.Context, sessionID string) (*store.User, error) {
 	if sessionID == "" {
-		return nil, errors.New("oturum yok")
+		return nil, errors.New("missing session")
 	}
 	se, err := s.st.GetSession(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	if se == nil {
-		return nil, errors.New("oturum geçersiz")
+		return nil, errors.New("invalid session")
 	}
 	exp, parseErr := time.Parse(time.RFC3339, se.ExpiresAt)
 	if parseErr != nil || !exp.After(time.Now().UTC()) {
 		s.st.DeleteSession(ctx, sessionID)
-		return nil, errors.New("oturum süresi doldu")
+		return nil, errors.New("session expired")
 	}
 	u, err := s.st.GetUserByID(ctx, se.UserID)
 	if err != nil {
 		return nil, err
 	}
 	if u == nil || u.Status != "active" {
-		return nil, errors.New("kullanıcı etkin değil")
+		return nil, errors.New("user account disabled")
 	}
 	return u, nil
 }

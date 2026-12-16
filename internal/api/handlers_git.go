@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -13,14 +14,40 @@ import (
 
 	"github.com/web-casa/llstack-panel/internal/audit"
 	"github.com/web-casa/llstack-panel/internal/auth"
+	"github.com/web-casa/llstack-panel/internal/git"
 	"github.com/web-casa/llstack-panel/internal/store"
 )
 
 const (
-	gitWebhookMaxBodyBytes  = 1 << 20 // 1 MiB
-	gitWebhookCooldown      = 10 * time.Second
-	gitWebhookDeliveryTTL   = 15 * time.Minute
+	gitWebhookMaxBodyBytes = 1 << 20 // 1 MiB
+	gitWebhookCooldown     = 10 * time.Second
+	gitWebhookDeliveryTTL  = 15 * time.Minute
 )
+
+func (s *Server) decryptGitField(val string) string {
+	if val == "" || s.deps.Cipher == nil {
+		return val
+	}
+	dec, err := s.deps.Cipher.DecryptSetting(val)
+	if err != nil {
+		return val
+	}
+	return dec
+}
+
+func (s *Server) encryptGitField(val string) (string, error) {
+	if val == "" || s.deps.Cipher == nil {
+		return val, nil
+	}
+	return s.deps.Cipher.EncryptSetting(val)
+}
+
+func maskWebhookSecret(sec string) string {
+	if len(sec) <= 4 {
+		return "****"
+	}
+	return strings.Repeat("*", len(sec)-4) + sec[len(sec)-4:]
+}
 
 func (s *Server) handleGitGet(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireAdmin(w, r); !ok {
@@ -30,7 +57,7 @@ func (s *Server) handleGitGet(w http.ResponseWriter, r *http.Request) {
 
 	g, err := s.deps.Store.GetGitDeployment(r.Context(), siteID)
 	if err != nil {
-		if err == store.ErrNotFound {
+		if errors.Is(err, store.ErrNotFound) {
 			writeJSON(w, http.StatusOK, map[string]any{"configured": false})
 			return
 		}
@@ -38,15 +65,21 @@ func (s *Server) handleGitGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	plainRepo := s.decryptGitField(g.RepoURL)
+	redactedRepo, hasCreds := git.RedactRepoURL(plainRepo)
+	plainSecret := s.decryptGitField(g.WebhookSecret)
+
 	writeJSON(w, http.StatusOK, map[string]any{
-		"configured":       true,
-		"repo_url":         g.RepoURL,
-		"branch":           g.Branch,
-		"deploy_path":      g.DeployPath,
-		"deploy_script":    g.DeployScript,
-		"webhook_secret":   g.WebhookSecret,
-		"last_deployed_at": g.LastDeployedAt,
-		"status":           g.Status,
+		"configured":            true,
+		"repo_url":              redactedRepo,
+		"has_repo_credentials":  hasCreds,
+		"branch":                g.Branch,
+		"deploy_path":           g.DeployPath,
+		"deploy_script":         g.DeployScript,
+		"has_webhook_secret":    plainSecret != "",
+		"webhook_secret_masked": maskWebhookSecret(plainSecret),
+		"last_deployed_at":      g.LastDeployedAt,
+		"status":                g.Status,
 	})
 }
 
@@ -55,6 +88,16 @@ func (s *Server) handleGitSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	siteID := r.PathValue("id")
+
+	st, err := s.deps.Store.GetSite(r.Context(), siteID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if st == nil {
+		writeErr(w, http.StatusNotFound, "site not found")
+		return
+	}
 
 	var req struct {
 		RepoURL      string `json:"repo_url"`
@@ -67,33 +110,66 @@ func (s *Server) handleGitSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	existing, exErr := s.deps.Store.GetGitDeployment(r.Context(), siteID)
+	repoURL := strings.TrimSpace(req.RepoURL)
+	if exErr == nil && existing != nil {
+		prevPlainRepo := s.decryptGitField(existing.RepoURL)
+		prevRedacted, hasCreds := git.RedactRepoURL(prevPlainRepo)
+		if hasCreds && repoURL == prevRedacted {
+			// Preserve existing stored credentials when user updates branch/path/script only.
+			repoURL = prevPlainRepo
+		}
+	}
+
+	branch := strings.TrimSpace(req.Branch)
+	deployPath := strings.TrimSpace(req.DeployPath)
+	if deployPath == "" {
+		deployPath = "/"
+	}
+	if err := git.ValidateConfig(repoURL, branch, deployPath); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
 	id, err := auth.RandHex(16)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "entropy unavailable")
 		return
 	}
-	secret, err := auth.RandHex(24)
+	plainSecret, err := auth.RandHex(24)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "entropy unavailable")
 		return
 	}
+	secretRotated := true
+	if exErr == nil && existing != nil {
+		id = existing.ID
+		if !req.RotateSecret {
+			plainSecret = s.decryptGitField(existing.WebhookSecret)
+			secretRotated = false
+		}
+	}
+
+	encRepo, err := s.encryptGitField(repoURL)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to encrypt repository url")
+		return
+	}
+	encSecret, err := s.encryptGitField(plainSecret)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to encrypt webhook secret")
+		return
+	}
+
 	g := &store.GitDeployment{
 		ID:            id,
 		SiteID:        siteID,
-		RepoURL:       req.RepoURL,
-		Branch:        req.Branch,
-		DeployPath:    req.DeployPath,
+		RepoURL:       encRepo,
+		Branch:        branch,
+		DeployPath:    deployPath,
 		DeployScript:  req.DeployScript,
-		WebhookSecret: secret,
+		WebhookSecret: encSecret,
 		Status:        "pending",
-	}
-
-	existing, err := s.deps.Store.GetGitDeployment(r.Context(), siteID)
-	if err == nil {
-		g.ID = existing.ID
-		if !req.RotateSecret {
-			g.WebhookSecret = existing.WebhookSecret
-		}
 	}
 
 	if err := s.deps.Store.UpsertGitDeployment(r.Context(), g); err != nil {
@@ -101,7 +177,15 @@ func (s *Server) handleGitSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "webhook_secret": g.WebhookSecret})
+	resp := map[string]any{
+		"ok":                    true,
+		"has_webhook_secret":    plainSecret != "",
+		"webhook_secret_masked": maskWebhookSecret(plainSecret),
+	}
+	if secretRotated {
+		resp["webhook_secret"] = plainSecret
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleGitDeploy(w http.ResponseWriter, r *http.Request) {
@@ -188,11 +272,16 @@ func (s *Server) handleGitWebhookSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g, err := s.deps.Store.GetGitDeployment(r.Context(), siteID)
-	if err != nil || g == nil || len(g.WebhookSecret) < 16 {
+	if err != nil || g == nil {
 		writeErr(w, http.StatusForbidden, "forbidden")
 		return
 	}
-	s.dispatchGitWebhook(w, r, g, body)
+	plainSecret := s.decryptGitField(g.WebhookSecret)
+	if len(plainSecret) < 16 {
+		writeErr(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	s.dispatchGitWebhook(w, r, g, plainSecret, body)
 }
 
 // handleGitWebhook is the legacy path-secret webhook route (kept for backwards compatibility;
@@ -209,17 +298,30 @@ func (s *Server) handleGitWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	g, err := s.deps.Store.GetGitDeploymentBySecret(r.Context(), secret)
-	if err != nil || g == nil || subtle.ConstantTimeCompare([]byte(g.WebhookSecret), []byte(secret)) != 1 {
+	var matched *store.GitDeployment
+	var matchedSecret string
+	all, err := s.deps.Store.ListGitDeployments(r.Context())
+	if err == nil {
+		for i := range all {
+			cand := s.decryptGitField(all[i].WebhookSecret)
+			if len(cand) >= 16 && subtle.ConstantTimeCompare([]byte(cand), []byte(secret)) == 1 {
+				gCopy := all[i]
+				matched = &gCopy
+				matchedSecret = cand
+				break
+			}
+		}
+	}
+	if matched == nil {
 		writeErr(w, http.StatusForbidden, "forbidden")
 		return
 	}
-	s.dispatchGitWebhook(w, r, g, body)
+	s.dispatchGitWebhook(w, r, matched, matchedSecret, body)
 }
 
-func (s *Server) dispatchGitWebhook(w http.ResponseWriter, r *http.Request, g *store.GitDeployment, body []byte) {
+func (s *Server) dispatchGitWebhook(w http.ResponseWriter, r *http.Request, g *store.GitDeployment, plainSecret string, body []byte) {
 	// Enforce provider signature (X-Hub-Signature-256 HMAC or X-Gitlab-Token) to prevent URL-only replay.
-	if !verifyGitWebhookAuth(g.WebhookSecret, body, r) {
+	if !verifyGitWebhookAuth(plainSecret, body, r) {
 		if s.deps.Audit != nil {
 			_ = s.deps.Audit.Write(r.Context(), audit.Event{
 				User:   "webhook",

@@ -13,13 +13,22 @@ import (
 
 // Config holds the full LLStack Panel configuration.
 type Config struct {
-	Listen   Listen     `yaml:"listen"`
-	SFTP     SFTPConfig `yaml:"sftp"`
-	Database Database   `yaml:"database"`
-	MariaDB  MariaDB    `yaml:"mariadb"`
-	Postgres Postgres   `yaml:"postgres"`
-	Log      Log        `yaml:"log"`
-	Paths    Paths      `yaml:"paths"`
+	Listen   Listen       `yaml:"listen"`
+	SFTP     SFTPConfig   `yaml:"sftp"`
+	Backup   BackupConfig `yaml:"backup"`
+	Database Database     `yaml:"database"`
+	MariaDB  MariaDB      `yaml:"mariadb"`
+	Postgres Postgres     `yaml:"postgres"`
+	Log      Log          `yaml:"log"`
+	Paths    Paths        `yaml:"paths"`
+}
+
+// BackupConfig configures backup rehearsal safety limits so large WordPress/WooCommerce
+// sites can adjust L1 verification thresholds without recompiling.
+type BackupConfig struct {
+	RehearsalMaxPlainGB int `yaml:"rehearsal_max_plain_gb"`
+	RehearsalMaxFiles   int `yaml:"rehearsal_max_files"`
+	RehearsalTimeoutSec int `yaml:"rehearsal_timeout_sec"`
 }
 
 // SFTPConfig configures the standalone pure-Go SFTP daemon (never modifies host sshd).
@@ -89,6 +98,11 @@ func Default() *Config {
 			Address:     "0.0.0.0:2222",
 			HostKeyPath: "/var/lib/llstack/sftp_host_ed25519_key",
 		},
+		Backup: BackupConfig{
+			RehearsalMaxPlainGB: 16,
+			RehearsalMaxFiles:   500000,
+			RehearsalTimeoutSec: 600,
+		},
 		Database: Database{Path: "/var/lib/llstack/llstack.db"},
 		MariaDB:  MariaDB{Socket: "/var/lib/mysql/mysql.sock", User: "llstack"},
 		Postgres: Postgres{Host: "/run/postgresql", Port: 5432, User: "postgres"},
@@ -146,7 +160,16 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("log.format geçersiz: %q", c.Log.Format)
 	}
 	if c.Database.Path == "" {
-		return errors.New("database.path boş olamaz")
+		return errors.New("database.path must not be empty")
+	}
+	if c.Backup.RehearsalMaxPlainGB < 1 || c.Backup.RehearsalMaxPlainGB > 256 {
+		return fmt.Errorf("backup.rehearsal_max_plain_gb out of range (1..256): %d", c.Backup.RehearsalMaxPlainGB)
+	}
+	if c.Backup.RehearsalMaxFiles < 1000 || c.Backup.RehearsalMaxFiles > 5000000 {
+		return fmt.Errorf("backup.rehearsal_max_files out of range (1000..5000000): %d", c.Backup.RehearsalMaxFiles)
+	}
+	if c.Backup.RehearsalTimeoutSec < 30 || c.Backup.RehearsalTimeoutSec > 3600 {
+		return fmt.Errorf("backup.rehearsal_timeout_sec out of range (30..3600): %d", c.Backup.RehearsalTimeoutSec)
 	}
 	for _, tp := range c.Listen.TrustedProxies {
 		s := strings.TrimSpace(tp)

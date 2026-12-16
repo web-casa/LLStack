@@ -26,7 +26,7 @@ func ioReadAllLimit(r io.Reader, limit int64) ([]byte, error) {
 
 // atomicWrite, aynı dizinde tmp + rename ile atomik yazar.
 func atomicWrite(target string, content []byte, mode os.FileMode) error {
-	tmp, err := os.CreateTemp(path.Dir(target), ".aurapanel-tmp-*")
+	tmp, err := os.CreateTemp(path.Dir(target), ".llstack-tmp-*")
 	if err != nil {
 		return err
 	}

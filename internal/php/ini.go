@@ -101,7 +101,7 @@ func RenderIni(settings map[string]string) string {
 	sort.Strings(keys)
 
 	var b strings.Builder
-	b.WriteString("# AuraPanel yönetimli php.ini — elle düzenlemeyin.\n")
+	b.WriteString("# LLStack managed php.ini — do not edit manually.\n")
 	for _, k := range keys {
 		fmt.Fprintf(&b, "%s = %s\n", k, settings[k])
 	}

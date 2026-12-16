@@ -180,3 +180,39 @@ func TestRehearsalRejectsPathTraversalTar(t *testing.T) {
 		t.Fatalf("expected archive traversal failure, got rep=%+v err=%v", rep, err)
 	}
 }
+
+func TestRehearsalLimitsAndL1Semantics(t *testing.T) {
+	files := &realTarGzFiles{entries: map[string]string{
+		"a.txt": "hello",
+		"b.txt": "world",
+	}}
+	svc, st, _, _ := newTestService(t, files)
+	ctx := context.Background()
+
+	kr, err := LoadOrCreateSigningKeyring(filepath.Join(t.TempDir(), "keyring.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.SetSigner(kr)
+
+	if _, err := svc.Run(ctx, "site001", "files"); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := st.ListBackupsBySite(ctx, "site001")
+
+	// Verify L1 semantics (tier + verify_ms) on pass.
+	rep, err := svc.RehearseRestore(ctx, "site001", list[0].ID)
+	if err != nil || rep == nil || rep.Status != "passed" {
+		t.Fatalf("expected pass, got rep=%+v err=%v", rep, err)
+	}
+	if rep.Tier != "L1_integrity" || rep.VerifyMS < 1 {
+		t.Fatalf("expected Tier=L1_integrity and VerifyMS>=1, got tier=%q verify_ms=%d", rep.Tier, rep.VerifyMS)
+	}
+
+	// Verify configurable MaxFiles limit is enforced.
+	svc.SetRehearsalLimits(RehearsalLimits{MaxFiles: 1, MaxPlainBytes: 1 << 20, Timeout: 30_000_000_000})
+	rep2, err := svc.RehearseRestore(ctx, "site001", list[0].ID)
+	if err == nil || rep2 == nil || rep2.Status != "failed" {
+		t.Fatalf("expected MaxFiles=1 rejection, got rep=%+v err=%v", rep2, err)
+	}
+}

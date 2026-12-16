@@ -252,13 +252,15 @@ type BackupRehearsal struct {
 	SiteID         string `json:"site_id"`
 	BackupID       int64  `json:"backup_id"`
 	BackupLocation string `json:"backup_location"`
+	Tier           string `json:"tier"` // "L1_integrity" (streaming signature/decrypt/archive check; not L2/L3 full business restore)
 	SignatureValid bool   `json:"signature_valid"`
 	DecryptValid   bool   `json:"decrypt_valid"`
 	ArchiveValid   bool   `json:"archive_valid"`
 	FilesVerified  int    `json:"files_verified"`
 	BytesVerified  int64  `json:"bytes_verified"`
 	RPOSeconds     int64  `json:"rpo_seconds"`
-	RTOMS          int64  `json:"rto_ms"`
+	VerifyMS       int64  `json:"verify_ms"` // L1 integrity verification elapsed ms
+	RTOMS          int64  `json:"rto_ms"`    // Deprecated alias of verify_ms for legacy compatibility
 	KeyVersion     string `json:"key_version"`
 	Status         string `json:"status"`
 	ErrorMessage   string `json:"error_message,omitempty"`
@@ -306,6 +308,8 @@ func (s *Store) ListBackupRehearsals(ctx context.Context, siteID string, limit i
 		r.SignatureValid = sigV == 1
 		r.DecryptValid = decV == 1
 		r.ArchiveValid = arcV == 1
+		r.Tier = "L1_integrity"
+		r.VerifyMS = r.RTOMS
 		out = append(out, r)
 	}
 	return out, rows.Err()

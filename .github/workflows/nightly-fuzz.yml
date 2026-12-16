@@ -1,0 +1,43 @@
+name: LLStack v2 Nightly Fuzzing
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: "Per-target fuzz duration (e.g. 1m, 3m, 10m)"
+        required: false
+        default: "3m"
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: Go 1.27 Boundary Fuzzing (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pkg: ./internal/priv
+            target: FuzzDecodeRequest
+          - pkg: ./internal/priv
+            target: FuzzOpDispatch
+          - pkg: ./internal/priv
+            target: FuzzLogsReadChunk
+          - pkg: ./internal/backup
+            target: FuzzIsUnsafeRelPath
+          - pkg: ./internal/backup
+            target: FuzzValidateTarEntryPath
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+      - name: Run bounded fuzzer
+        run: |
+          FUZZTIME="${{ github.event.inputs.fuzztime || '3m' }}"
+          go test "${{ matrix.pkg }}" -run='^$' -fuzz="^${{ matrix.target }}$" -fuzztime="${FUZZTIME}"

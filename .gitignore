@@ -17,3 +17,10 @@ web/node_modules/
 /tmp/
 *.log
 .DS_Store
+
+# QA / Test Lab local environments & ephemeral evidence
+tests/.venv/
+tests/reports/
+**/__pycache__/
+*.pyc
+.pytest_cache/

@@ -1,9 +1,11 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"strconv"
 
 	"github.com/web-casa/llstack-panel/internal/backup"
@@ -56,7 +58,7 @@ func (s *Server) handleCronUpdate(w http.ResponseWriter, r *http.Request) {
 	siteID := r.PathValue("id")
 	jobID, err := strconv.ParseInt(r.PathValue("jobid"), 10, 64)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, "geçersiz job id")
+		writeErr(w, http.StatusBadRequest, "invalid job id")
 		return
 	}
 	var req cron.CreateRequest
@@ -81,7 +83,7 @@ func (s *Server) handleCronDelete(w http.ResponseWriter, r *http.Request) {
 	siteID := r.PathValue("id")
 	jobID, err := strconv.ParseInt(r.PathValue("jobid"), 10, 64)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, "geçersiz job id")
+		writeErr(w, http.StatusBadRequest, "invalid job id")
 		return
 	}
 	if err := s.deps.Cron.Delete(r.Context(), siteID, jobID); err != nil {
@@ -123,15 +125,23 @@ func (s *Server) handleSecurityGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	siteID := r.PathValue("id")
-	
+
 	wafEnabled, err := s.deps.Security.GetWAF(r.Context(), siteID)
 	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "site not found")
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	
+
 	profile, err := s.deps.Security.GetProfile(r.Context(), siteID)
 	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "site not found")
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -154,7 +164,14 @@ func (s *Server) handleSecuritySet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.deps.Security.SetProfile(r.Context(), siteID, req.Profile); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			writeErr(w, http.StatusNotFound, "site not found")
+		case errors.Is(err, security.ErrInvalidProfile):
+			writeErr(w, http.StatusBadRequest, err.Error())
+		default:
+			writeErr(w, http.StatusInternalServerError, err.Error())
+		}
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -172,10 +189,14 @@ func (s *Server) handleSecurityWAF(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.deps.Security.SetWAF(r.Context(), siteID, req.Enabled); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "site not found")
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	
+
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -205,34 +226,69 @@ func (s *Server) handleLogsTail(w http.ResponseWriter, r *http.Request) {
 		logFile = "access"
 	}
 
-	sitesRoot := s.deps.Cfg.Paths.SitesRoot
-	lines := make(chan logger.TailLine, 64)
+	opts := logger.TailOptions{
+		SiteID:   siteID,
+		LogFile:  logFile,
+		LogsRoot: s.deps.Cfg.Paths.SitesRoot,
+	}
+	if s.deps.Priv != nil {
+		opts.PrivRead = func(pctx context.Context, sid, lf string, offset int64, maxBytes, tailBytes int) (string, int64, error) {
+			res, err := s.deps.Priv.Call(pctx, "logs.read_chunk", map[string]any{
+				"site":       sid,
+				"file":       lf,
+				"offset":     offset,
+				"max_bytes":  maxBytes,
+				"tail_bytes": tailBytes,
+			})
+			if err != nil {
+				return "", offset, err
+			}
+			content, _ := res["content"].(string)
+			nextOff := offset
+			if f, ok := res["next_offset"].(float64); ok {
+				nextOff = int64(f)
+			} else if n, ok := res["next_offset"].(int64); ok {
+				nextOff = n
+			}
+			return content, nextOff, nil
+		}
+	}
 
-	// Context: istemci bağlantıyı keserse ctx iptal edilir.
+	// Preflight log accessibility BEFORE committing HTTP 200 SSE headers so permission
+	// or missing-site failures surface cleanly instead of closing an empty 200 stream.
+	initial, nextOff, err := logger.Preflight(r.Context(), opts)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeErr(w, http.StatusNotFound, "site logs directory not found")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	lines := make(chan logger.TailLine, 64)
 	ctx := r.Context()
 
 	s.goSafe("logs.tail."+siteID, func() {
 		defer close(lines)
-		_ = logger.Tail(ctx, logger.TailOptions{
-			SiteID:   siteID,
-			LogFile:  logFile,
-			LogsRoot: sitesRoot,
-		}, lines)
+		_ = logger.TailFrom(ctx, opts, initial, nextOff, lines)
 	})
 
-	// Basit SSE (Server-Sent Events) — gerçek WS öncesi MVP çözüm.
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
 	flusher, canFlush := w.(http.Flusher)
+	if canFlush {
+		flusher.Flush()
+	}
 	enc := json.NewEncoder(w)
 
 	for line := range lines {
-		w.Write([]byte("data: "))
-		enc.Encode(line)
-		w.Write([]byte("\n"))
+		_, _ = w.Write([]byte("data: "))
+		_ = enc.Encode(line)
+		_, _ = w.Write([]byte("\n"))
 		if canFlush {
 			flusher.Flush()
 		}
@@ -300,8 +356,12 @@ func (s *Server) handleS3SettingsSave(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.deps.Store.SetSetting(r.Context(), "s3_enabled", en)
 
-	// S3 motorunu canlı güncelle
-	if req.Enabled && req.Endpoint != "" && req.Bucket != "" && req.AccessKey != "" {
+	// Update live S3 storage engine (explicitly clearing in-memory client when disabled).
+	if !req.Enabled {
+		if s.deps.Backups != nil {
+			s.deps.Backups.SetS3Storage(nil)
+		}
+	} else if req.Endpoint != "" && req.Bucket != "" && req.AccessKey != "" {
 		sec := req.SecretKey
 		if sec == "" {
 			raw, _, _ := s.deps.Store.GetSetting(r.Context(), "s3_secret_key")
@@ -318,7 +378,9 @@ func (s *Server) handleS3SettingsSave(w http.ResponseWriter, r *http.Request) {
 			AccessKey: req.AccessKey,
 			SecretKey: sec,
 		})
-		s.deps.Backups.SetS3Storage(s3Storage)
+		if s.deps.Backups != nil {
+			s.deps.Backups.SetS3Storage(s3Storage)
+		}
 	}
 
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})

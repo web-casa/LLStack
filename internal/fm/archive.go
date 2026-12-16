@@ -62,7 +62,7 @@ func (a *ArchiveService) Create(ctx context.Context, siteID, targetRel, format s
 		absSources = append(absSources, abs)
 	}
 
-	staging, err := os.MkdirTemp("", "aurapanel-archive-*")
+	staging, err := os.MkdirTemp("", "llstack-archive-*")
 	if err != nil {
 		return err
 	}

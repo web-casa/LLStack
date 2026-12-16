@@ -73,6 +73,25 @@ func (s *Store) UpdateGitStatus(ctx context.Context, siteID, status string) erro
 	return err
 }
 
+func (s *Store) ListGitDeployments(ctx context.Context) ([]GitDeployment, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, site_id, repo_url, branch, deploy_path, webhook_secret, deploy_script, COALESCE(last_deployed_at, ''), status
+		 FROM git_deployments`)
+	if err != nil {
+		return nil, fmt.Errorf("list git deployments: %w", err)
+	}
+	defer rows.Close()
+	var out []GitDeployment
+	for rows.Next() {
+		var g GitDeployment
+		if err := rows.Scan(&g.ID, &g.SiteID, &g.RepoURL, &g.Branch, &g.DeployPath, &g.WebhookSecret, &g.DeployScript, &g.LastDeployedAt, &g.Status); err != nil {
+			return nil, fmt.Errorf("scan git deployment: %w", err)
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) DeleteGitDeployment(ctx context.Context, siteID string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM git_deployments WHERE site_id = ?`, siteID)
 	return err

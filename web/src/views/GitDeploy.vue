@@ -44,8 +44,8 @@
             <div style="margin-top: 12px;">
               <label style="font-size: 12px; font-weight: 600;">Webhook Secret (GitHub X-Hub-Signature-256 / GitLab X-Gitlab-Token)</label>
               <div style="display: flex; gap: 8px; margin-top: 4px;">
-                <input type="text" readonly :value="gitInfo.webhook_secret || ''" class="mono" style="flex: 1" />
-                <button @click="copyWebhookSecret" class="btn">{{ $t('gitdeploy.copy') }}</button>
+                <input type="text" readonly :value="latestWebhookSecret || gitInfo.webhook_secret_masked || ''" class="mono" style="flex: 1" />
+                <button v-if="latestWebhookSecret" @click="copyWebhookSecret" class="btn">{{ $t('gitdeploy.copy') }}</button>
               </div>
             </div>
           </div>
@@ -94,6 +94,7 @@ const submitting = ref(false)
 const error = ref('')
 const gitConfigured = ref(false)
 const gitInfo = ref({})
+const latestWebhookSecret = ref('')
 const deploying = ref(false)
 let pollInterval = null
 
@@ -153,7 +154,10 @@ const saveConfig = async () => {
   submitting.value = true
   error.value = ''
   try {
-    await api.post(`/sites/${siteId.value}/git`, form.value)
+    const saved = await api.post(`/sites/${siteId.value}/git`, form.value)
+    if (saved?.webhook_secret) {
+      latestWebhookSecret.value = saved.webhook_secret
+    }
     alert(t('gitdeploy.config_saved'))
     await fetchGitStatus()
   } catch (err) {
@@ -183,6 +187,7 @@ const removeGit = async () => {
     await api.delete(`/sites/${siteId.value}/git`)
     gitConfigured.value = false
     gitInfo.value = {}
+    latestWebhookSecret.value = ''
     stopPolling()
   } catch (err) {
     error.value = err.message
@@ -200,8 +205,9 @@ const copyWebhook = async () => {
 }
 
 const copyWebhookSecret = async () => {
+  if (!latestWebhookSecret.value) return
   try {
-    await navigator.clipboard.writeText(gitInfo.value.webhook_secret || '')
+    await navigator.clipboard.writeText(latestWebhookSecret.value)
     alert(t('gitdeploy.webhook_copied'))
   } catch (e) {
     alert(t('gitdeploy.copy_failed'))
@@ -225,6 +231,7 @@ watch(siteId, () => {
   loading.value = true
   gitConfigured.value = false
   gitInfo.value = {}
+  latestWebhookSecret.value = ''
   deploying.value = false
   form.value = defaultGitForm()
   fetchGitStatus()

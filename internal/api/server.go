@@ -490,7 +490,7 @@ func decodeBodyLimit(w http.ResponseWriter, r *http.Request, v any, maxBytes int
 			writeErr(w, http.StatusRequestEntityTooLarge, "request body too large")
 			return false
 		}
-		writeErr(w, http.StatusBadRequest, fmt.Sprintf("istek gövdesi: %v", err))
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("invalid request body: %v", err))
 		return false
 	}
 	return true

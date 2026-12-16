@@ -332,7 +332,7 @@ func handleConn(cfg *runtimeCfg, reg map[string]opFunc, pl *privLog, conn net.Co
 	// litehttpd-explain, audited atomic .htaccess updates via os.OpenRoot, real lsphp
 	// php.ini verification, sandboxed WordPress scan/action/harden, and M5 LiteHTTPD
 	// security/AI policy/Ed25519 signing/firewalld ops).
-	if req.Op == "litehttpd.audit" || req.Op == "litehttpd.explain" || req.Op == "litehttpd.htaccess_update" ||
+	if req.Op == "logs.read_chunk" || req.Op == "litehttpd.audit" || req.Op == "litehttpd.explain" || req.Op == "litehttpd.htaccess_update" ||
 		req.Op == "litehttpd.confconv" || req.Op == "php.verify_ini" || req.Op == "wp.scan" || req.Op == "wp.action" || req.Op == "wp.harden" ||
 		req.Op == "litehttpd.verified_bots_check" || req.Op == "litehttpd.verified_bots_update" || req.Op == "litehttpd.modsec_native_status" ||
 		req.Op == "litehttpd.policy_status" || req.Op == "litehttpd.policy_keygen" || req.Op == "litehttpd.policy_revoke_key" ||
@@ -342,6 +342,8 @@ func handleConn(cfg *runtimeCfg, reg map[string]opFunc, pl *privLog, conn net.Co
 		opCtx, cancel := context.WithTimeout(context.Background(), cfg.opTimeout)
 		var data map[string]any
 		switch req.Op {
+		case "logs.read_chunk":
+			data, err = runLogsReadChunk(opCtx, cfg, req.Args)
 		case "litehttpd.audit":
 			data, err = runLitehttpdAudit(opCtx, cfg, req.Args)
 		case "litehttpd.explain":

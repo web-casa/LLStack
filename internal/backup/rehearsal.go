@@ -21,12 +21,42 @@ import (
 )
 
 const (
-	// Hard upper bounds during sandbox rehearsal to prevent zip/tar bombs.
-	rehearsalMaxFiles      = 200000
-	rehearsalMaxPlainBytes = 4 << 30 // 4 GiB
-	rehearsalMaxManifest   = 64 << 10
-	rehearsalTimeout       = 3 * time.Minute
+	// Default L1 rehearsal upper bounds (configurable via llstack.yaml backup.rehearsal_*).
+	defaultRehearsalMaxFiles      = 500000
+	defaultRehearsalMaxPlainBytes = 16 << 30 // 16 GiB
+	rehearsalMaxManifest          = 64 << 10
+	defaultRehearsalTimeout       = 10 * time.Minute
 )
+
+// RehearsalLimits bounds L1 integrity rehearsal resource usage while remaining tunable for large sites.
+type RehearsalLimits struct {
+	MaxFiles      int
+	MaxPlainBytes int64
+	Timeout       time.Duration
+}
+
+// SetRehearsalLimits overrides L1 integrity rehearsal bounds from configuration.
+func (s *Service) SetRehearsalLimits(lim RehearsalLimits) {
+	s.rehearseMu.Lock()
+	s.rehearse = lim
+	s.rehearseMu.Unlock()
+}
+
+func (s *Service) effectiveRehearsalLimits() RehearsalLimits {
+	s.rehearseMu.Lock()
+	lim := s.rehearse
+	s.rehearseMu.Unlock()
+	if lim.MaxFiles <= 0 {
+		lim.MaxFiles = defaultRehearsalMaxFiles
+	}
+	if lim.MaxPlainBytes <= 0 {
+		lim.MaxPlainBytes = defaultRehearsalMaxPlainBytes
+	}
+	if lim.Timeout <= 0 {
+		lim.Timeout = defaultRehearsalTimeout
+	}
+	return lim
+}
 
 // ErrRehearsalRunning is returned when a restore rehearsal is already running for the site.
 var ErrRehearsalRunning = errors.New("a restore rehearsal is already in progress for this site")
@@ -60,21 +90,24 @@ func (s *Service) RehearseRestore(ctx context.Context, siteID string, backupID i
 	}
 	defer s.endRehearsal(siteID)
 
-	runCtx, cancel := context.WithTimeout(ctx, rehearsalTimeout)
+	limits := s.effectiveRehearsalLimits()
+	runCtx, cancel := context.WithTimeout(ctx, limits.Timeout)
 	defer cancel()
 
 	targetStorage := s.storage
 	if b.Storage == "s3" {
-		if s.s3Storage == nil {
+		s3 := s.S3Storage()
+		if s3 == nil {
 			return nil, errors.New("s3 storage is not configured")
 		}
-		targetStorage = s.s3Storage
+		targetStorage = s3
 	}
 
 	res := store.BackupRehearsal{
 		SiteID:         siteID,
 		BackupID:       b.ID,
 		BackupLocation: b.Location,
+		Tier:           "L1_integrity",
 		RPOSeconds:     computeRPOSeconds(b.CreatedAt, b.FinishedAt, started),
 		Status:         "failed",
 	}
@@ -111,7 +144,7 @@ func (s *Service) RehearseRestore(ctx context.Context, siteID string, backupID i
 		return s.finalizeRehearsal(ctx, res, started, fmt.Errorf("decrypt header failed: %w", decInitErr))
 	}
 
-	filesVerified, bytesVerified, decErr, arcErr := verifyDecryptedStream(runCtx, b.Kind, dr)
+	filesVerified, bytesVerified, decErr, arcErr := verifyDecryptedStream(runCtx, b.Kind, dr, limits)
 
 	// Drain any remaining unread ciphertext bytes so SHA-256 covers the entire stored object
 	// (e.g. if archive validation returned early on a bad tar entry).
@@ -179,10 +212,15 @@ func (c *countingCtxReader) Read(p []byte) (int, error) {
 }
 
 func (s *Service) finalizeRehearsal(ctx context.Context, res store.BackupRehearsal, started time.Time, runErr error) (*store.BackupRehearsal, error) {
-	res.RTOMS = time.Since(started).Milliseconds()
-	if res.RTOMS < 1 {
-		res.RTOMS = 1
+	elapsed := time.Since(started).Milliseconds()
+	if elapsed < 1 {
+		elapsed = 1
 	}
+	if res.Tier == "" {
+		res.Tier = "L1_integrity"
+	}
+	res.VerifyMS = elapsed
+	res.RTOMS = elapsed
 	if runErr != nil {
 		res.Status = "failed"
 		res.ErrorMessage = runErr.Error()
@@ -215,6 +253,8 @@ func (s *Service) finalizeRehearsal(ctx context.Context, res store.BackupRehears
 			"files_verified":  res.FilesVerified,
 			"bytes_verified":  res.BytesVerified,
 			"rpo_seconds":     res.RPOSeconds,
+			"tier":            res.Tier,
+			"verify_ms":       res.VerifyMS,
 			"rto_ms":          res.RTOMS,
 			"key_version":     res.KeyVersion,
 			"error":           res.ErrorMessage,
@@ -262,12 +302,12 @@ func (d *decryptTrackingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func verifyDecryptedStream(ctx context.Context, kind string, dr io.Reader) (files int, totalBytes int64, decryptErr error, archiveErr error) {
+func verifyDecryptedStream(ctx context.Context, kind string, dr io.Reader, limits RehearsalLimits) (files int, totalBytes int64, decryptErr error, archiveErr error) {
 	tracker := &decryptTrackingReader{ctx: ctx, r: dr}
 	br := bufio.NewReaderSize(tracker, 64<<10)
 
 	if kind == "db" {
-		n, err := verifySQLDumpStream(ctx, br)
+		n, err := verifySQLDumpStream(ctx, br, limits.MaxPlainBytes)
 		if tracker.failedErr != nil {
 			return 0, n, tracker.failedErr, nil
 		}
@@ -310,16 +350,16 @@ func verifyDecryptedStream(ctx context.Context, kind string, dr io.Reader) (file
 			return files, totalBytes, nil, err
 		}
 		files++
-		if files > rehearsalMaxFiles {
+		if files > limits.MaxFiles {
 			_ = gz.Close()
-			return files, totalBytes, nil, fmt.Errorf("archive exceeds max entry limit (%d)", rehearsalMaxFiles)
+			return files, totalBytes, nil, fmt.Errorf("archive exceeds max entry limit (%d)", limits.MaxFiles)
 		}
 		if hdr.Typeflag == tar.TypeReg {
-			if hdr.Size < 0 || totalBytes+hdr.Size > rehearsalMaxPlainBytes {
+			if hdr.Size < 0 || totalBytes+hdr.Size > limits.MaxPlainBytes {
 				_ = gz.Close()
 				return files, totalBytes, nil, errors.New("archive exceeds maximum allowed uncompressed size")
 			}
-			copied, cErr := io.Copy(io.Discard, io.LimitReader(tr, rehearsalMaxPlainBytes-totalBytes+1))
+			copied, cErr := io.Copy(io.Discard, io.LimitReader(tr, limits.MaxPlainBytes-totalBytes+1))
 			totalBytes += copied
 			if cErr != nil {
 				_ = gz.Close()
@@ -328,7 +368,7 @@ func verifyDecryptedStream(ctx context.Context, kind string, dr io.Reader) (file
 				}
 				return files, totalBytes, nil, fmt.Errorf("read tar entry %q: %w", hdr.Name, cErr)
 			}
-			if totalBytes > rehearsalMaxPlainBytes {
+			if totalBytes > limits.MaxPlainBytes {
 				_ = gz.Close()
 				return files, totalBytes, nil, errors.New("archive exceeds maximum allowed uncompressed size")
 			}
@@ -353,7 +393,7 @@ func verifyDecryptedStream(ctx context.Context, kind string, dr io.Reader) (file
 
 	if kind == "full" {
 		// Drain appended SQL dumps in "full" backups so every AEAD chunk is verified.
-		remBytes, remErr := verifySQLDumpStream(ctx, br)
+		remBytes, remErr := verifySQLDumpStream(ctx, br, limits.MaxPlainBytes)
 		if tracker.failedErr != nil {
 			return files, totalBytes + remBytes, tracker.failedErr, nil
 		}
@@ -388,6 +428,11 @@ func isUnsafeRelPath(p string) bool {
 	if len(p) >= 2 && p[1] == ':' {
 		return true
 	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
 	clean := filepath.ToSlash(filepath.Clean(p))
 	return clean == ".." || strings.HasPrefix(clean, "../")
 }
@@ -410,7 +455,7 @@ func validateTarEntryPath(hdr *tar.Header) error {
 	return nil
 }
 
-func verifySQLDumpStream(ctx context.Context, r io.Reader) (int64, error) {
+func verifySQLDumpStream(ctx context.Context, r io.Reader, maxPlainBytes int64) (int64, error) {
 	buf := make([]byte, 32<<10)
 	var total int64
 	for {
@@ -420,7 +465,7 @@ func verifySQLDumpStream(ctx context.Context, r io.Reader) (int64, error) {
 		n, err := r.Read(buf)
 		if n > 0 {
 			total += int64(n)
-			if total > rehearsalMaxPlainBytes {
+			if total > maxPlainBytes {
 				return total, errors.New("decrypted stream exceeds maximum allowed rehearsal size")
 			}
 			if bytes.IndexByte(buf[:n], 0) >= 0 {

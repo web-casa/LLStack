@@ -212,7 +212,7 @@ func (s *Service) SetIni(ctx context.Context, siteID string, settings map[string
 	}
 	content := RenderIni(norm)
 	if err := s.priv.InstallIni(ctx, siteID, content); err != nil {
-		return fmt.Errorf("php.ini kurulumu: %w", err)
+		return fmt.Errorf("install php.ini: %w", err)
 	}
 	settingsJSON, err := json.Marshal(norm)
 	if err != nil {
@@ -222,6 +222,36 @@ func (s *Service) SetIni(ctx context.Context, siteID string, settings map[string
 		return err
 	}
 	s.audit.Write(ctx, audit.Event{Action: "php.ini.update", Target: siteID, Result: "success"})
+	return nil
+}
+
+// SyncSiteVhost rebuilds and applies the site's LiteHTTPD vhost from current SQLite metadata
+// (preserving domains, SSL, WAF, gzip, and Node.js proxy apps) and triggers a reload.
+func (s *Service) SyncSiteVhost(ctx context.Context, siteID string) error {
+	st, err := s.store.GetSite(ctx, siteID)
+	if err != nil {
+		return err
+	}
+	if st == nil {
+		return store.ErrNotFound
+	}
+	ver := DefaultRecommendedVersion
+	if st.PHPVersionID.Valid {
+		v, err := s.store.GetPHPVersion(ctx, st.PHPVersionID.Int64)
+		if err != nil {
+			return fmt.Errorf("resolve site php version: %w", err)
+		}
+		if v != "" {
+			ver = v
+		}
+	}
+	vhost, err := s.buildVhost(ctx, st, ver)
+	if err != nil {
+		return fmt.Errorf("build vhost: %w", err)
+	}
+	if err := s.vhost.Apply(ctx, vhost); err != nil {
+		return fmt.Errorf("apply vhost: %w", err)
+	}
 	return nil
 }
 

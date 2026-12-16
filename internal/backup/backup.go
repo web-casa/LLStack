@@ -103,17 +103,19 @@ const (
 	dbDumpEndPrefix   = "-- LLSTACK_DB_DUMP_END "
 )
 
-// Service, yedek yaşam döngüsü: encrypt-then-upload, retention, restore.
+// Service manages encrypted backups, retention, L1 rehearsal, and live restore.
 type Service struct {
 	store      *store.Store
-	storage    Storage // Varsayılan yerel depo
-	s3Storage  Storage // S3 / Cloudflare R2 uzak depo
-	key        []byte  // 32 bayt backup encryption key (yedek dosyasının YANINDA ASLA)
+	storage    Storage // Default local storage
+	s3Mu       sync.RWMutex
+	s3Storage  Storage // Optional S3 / Cloudflare R2 remote storage
+	key        []byte  // 32-byte backup encryption key (never stored alongside backups)
 	signer     *SigningKeyring
 	files      FilesSource
 	dumps      DumpEngine
 	audit      *audit.Service
 	retention  int
+	rehearse   RehearsalLimits
 	opMu       sync.Mutex
 	opRunning  map[string]bool
 	rehearseMu sync.Mutex
@@ -156,13 +158,17 @@ func NewService(st *store.Store, storage Storage, key []byte, files FilesSource,
 	return &Service{store: st, storage: storage, key: key, files: files, dumps: dumps, audit: au, retention: retention}, nil
 }
 
-// SetS3Storage, S3 / R2 uzak depolama motorunu tanımlar veya günceller.
+// SetS3Storage sets or clears (when nil) the S3 / R2 remote storage backend safely.
 func (s *Service) SetS3Storage(s3 Storage) {
+	s.s3Mu.Lock()
 	s.s3Storage = s3
+	s.s3Mu.Unlock()
 }
 
 // S3Storage returns the configured S3/R2 storage backend (nil if unconfigured).
 func (s *Service) S3Storage() Storage {
+	s.s3Mu.RLock()
+	defer s.s3Mu.RUnlock()
 	return s.s3Storage
 }
 
@@ -279,10 +285,11 @@ func (s *Service) prepare(ctx context.Context, siteID, kind, storageType string)
 	}
 	targetStorage := s.storage
 	if storageType == "s3" {
-		if s.s3Storage == nil {
-			return nil, nil, "", fmt.Errorf("S3 / R2 uzak depolama yapılandırılmamış")
+		s3 := s.S3Storage()
+		if s3 == nil {
+			return nil, nil, "", fmt.Errorf("S3 / R2 remote storage is not configured")
 		}
-		targetStorage = s.s3Storage
+		targetStorage = s3
 	} else {
 		storageType = "local"
 	}
@@ -535,10 +542,11 @@ func (s *Service) Restore(ctx context.Context, siteID, name string) (*RestoreRes
 
 	targetStorage := s.storage
 	if rec.Storage == "s3" {
-		if s.s3Storage == nil {
+		s3 := s.S3Storage()
+		if s3 == nil {
 			return failAudit(errors.New("s3 storage is not configured"))
 		}
-		targetStorage = s.s3Storage
+		targetStorage = s3
 	}
 
 	opCtx, opCancel := context.WithTimeout(ctx, restoreOverallTimeout)
@@ -601,7 +609,7 @@ func (s *Service) Restore(ctx context.Context, siteID, name string) (*RestoreRes
 	if _, err := staging.Seek(0, io.SeekStart); err != nil {
 		return failAudit(err)
 	}
-	if _, _, decErr, arcErr := verifyDecryptedStream(opCtx, rec.Kind, staging); decErr != nil || arcErr != nil {
+	if _, _, decErr, arcErr := verifyDecryptedStream(opCtx, rec.Kind, staging, s.effectiveRehearsalLimits()); decErr != nil || arcErr != nil {
 		if decErr != nil {
 			return failAudit(fmt.Errorf("restore blocked: stream check failed: %w", decErr))
 		}
@@ -769,7 +777,7 @@ func scanSQLDumpSections(r io.Reader, baseOffset int64, siteDBs []store.Database
 		pos += lineLen
 
 		if lineLen > 0 {
-			if pos-baseOffset > rehearsalMaxPlainBytes {
+			if pos-baseOffset > defaultRehearsalMaxPlainBytes {
 				return nil, errors.New("sql restore stream exceeds size limit")
 			}
 			if !hasNonSpace && len(bytes.TrimSpace(lineBytes)) > 0 {
@@ -850,8 +858,10 @@ func (s *Service) prune(ctx context.Context, siteID string) {
 	// En yeni s.retention korunur; kalanlar (ID sırasıyla en eski) silinir.
 	for _, b := range backups[:len(backups)-s.retention] {
 		st := s.storage
-		if b.Storage == "s3" && s.s3Storage != nil {
-			st = s.s3Storage
+		if b.Storage == "s3" {
+			if s3 := s.S3Storage(); s3 != nil {
+				st = s3
+			}
 		}
 		if err := st.Delete(ctx, b.Location); err != nil {
 			s.writeAudit(ctx, audit.Event{Action: "backup.prune", Target: siteID, Result: "failed",

@@ -332,6 +332,11 @@ func main() {
 		os.Exit(1)
 	}
 	bkSvc.SetSigner(signingKeyring)
+	bkSvc.SetRehearsalLimits(backup.RehearsalLimits{
+		MaxFiles:      cfg.Backup.RehearsalMaxFiles,
+		MaxPlainBytes: int64(cfg.Backup.RehearsalMaxPlainGB) << 30,
+		Timeout:       time.Duration(cfg.Backup.RehearsalTimeoutSec) * time.Second,
+	})
 	checkpointMgr := audit.NewCheckpointManager(st, au, signingKeyring, func() audit.CheckpointStorage {
 		if s3 := bkSvc.S3Storage(); s3 != nil {
 			return s3
@@ -371,8 +376,10 @@ func main() {
 	// Cron servisi
 	cronSvc := cron.NewService(st, privC)
 
-	// Güvenlik profili servisi
+	// Security profile & WAF service (wired to live vhost sync so WAF toggles apply immediately).
 	securitySvc := security.NewService(st, privC, sitesRoot)
+	securitySvc.SetVhostSync(phpSvc.SyncSiteVhost)
+	securitySvc.SetAudit(au)
 
 	// Sağlık kontrolcüsü
 	healthChecker := health.NewChecker(st, mysqlDB, "http://127.0.0.1:7080")
@@ -388,8 +395,9 @@ func main() {
 	}
 	go metricsCollector.Run(ctx)
 
-	// Git Deploy servisi
+	// Git deploy service (encrypted repo_url & webhook_secret at rest).
 	gitSvc := git.NewService(st, privC, au)
+	gitSvc.SetCipher(cipher)
 
 	// Nodejs servisi
 	nodejsSvc := nodejs.NewService(nodejs.Dependencies{
