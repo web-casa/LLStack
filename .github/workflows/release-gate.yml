@@ -206,13 +206,14 @@ jobs:
           path: /tmp/unsigned-rpms
 
       - name: Generate ephemeral GPG key, sign all 4 DNF repos, verify signatures & manifest
+        shell: bash
         env:
           RELEASE_VERSION: ${{ needs.preflight-and-gates.outputs.release_version }}
           REPO_BASE_URL: ${{ needs.preflight-and-gates.outputs.repo_base_url }}
           GIT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          dnf -y install rpm-sign gnupg2 createrepo_c findutils coreutils tar gzip
+          dnf -y install --allowerasing rpm-sign gnupg2 createrepo_c findutils tar gzip
           export GNUPGHOME="$(mktemp -d)"
           chmod 0700 "${GNUPGHOME}"
           trap 'rm -rf "${GNUPGHOME}"' EXIT
@@ -277,6 +278,7 @@ jobs:
           path: /tmp/unsigned-rpms
 
       - name: Fail-closed GPG import, sign all 4 DNF repos & verify
+        shell: bash
         env:
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
@@ -289,7 +291,7 @@ jobs:
             echo "::error::Formal v2.* tag release requires repository secret GPG_PRIVATE_KEY (fail-closed; refusing unsigned release)"
             exit 1
           fi
-          dnf -y install rpm-sign gnupg2 createrepo_c findutils coreutils tar gzip
+          dnf -y install --allowerasing rpm-sign gnupg2 createrepo_c findutils tar gzip
 
           export GNUPGHOME="$(mktemp -d)"
           chmod 0700 "${GNUPGHOME}"
