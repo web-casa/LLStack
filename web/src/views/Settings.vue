@@ -554,7 +554,7 @@ async function patCreate() {
 async function loadPanelDomain() {
   if (!isAdmin.value) return
   try {
-    const res = await api('/panel/domain')
+    const res = await api('/panel-domain')
     if (res?.config) {
       panelDomain.value = {
         domain: res.config.domain || '',
@@ -577,7 +577,7 @@ async function precheckPanelDomain() {
   notice.value = ''
   panelDomainBusy.value = true
   try {
-    panelDnsResult.value = await api('/panel/domain/precheck', {
+    panelDnsResult.value = await api('/panel-domain/precheck', {
       method: 'POST',
       body: { domain: panelDomain.value.domain },
     })
@@ -593,7 +593,7 @@ async function savePanelDomain() {
   notice.value = ''
   panelDomainBusy.value = true
   try {
-    const res = await api('/panel/domain', {
+    const res = await api('/panel-domain', {
       method: 'PUT',
       body: {
         domain: panelDomain.value.domain,
@@ -616,7 +616,7 @@ async function unbindPanelDomain() {
   notice.value = ''
   panelDomainBusy.value = true
   try {
-    await api('/panel/domain', { method: 'DELETE' })
+    await api('/panel-domain', { method: 'DELETE' })
     panelDomain.value = { domain: '', https_enabled: false, hsts_enabled: false, acme_email: '', status: 'unbound' }
     panelDnsResult.value = null
     notice.value = t('settings.panel_domain_unbound')

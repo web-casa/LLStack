@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"regexp"
 	"strings"
 	"text/template"
 )
@@ -22,6 +23,15 @@ var vhconfTmpl string
 
 //go:embed templates/main.conf.tmpl
 var mainTmpl string
+
+type renderedDirAuth struct {
+	Name        string
+	PathPrefix  string
+	ContextExpr string
+	Location    string
+	Realm       string
+	UserDBPath  string
+}
 
 type vhostTemplateData struct {
 	SiteID          string
@@ -45,7 +55,7 @@ type vhostTemplateData struct {
 	MaintenanceMode bool
 	Suspended       bool
 	Redirects       []RedirectRule
-	DirAuth         []DirAuthRule
+	DirAuth         []renderedDirAuth
 	AllowIPs        string
 	DenyIPs         string
 	HasIPRules      bool
@@ -86,6 +96,24 @@ func RenderVhost(sitesRoot, certsRoot string, v Vhost) ([]Artifact, error) {
 	if hasIP && len(allowList) == 0 {
 		allowList = []string{"ALL"}
 	}
+	dirAuthList := make([]renderedDirAuth, 0, len(v.DirAuth))
+	for _, da := range v.DirAuth {
+		ctxExpr := "/"
+		loc := docroot + "/"
+		if da.PathPrefix != "/" {
+			trimmed := strings.TrimRight(da.PathPrefix, "/")
+			ctxExpr = "exp:^" + regexp.QuoteMeta(trimmed) + "(/.*)?$"
+			loc = "$DOC_ROOT$0"
+		}
+		dirAuthList = append(dirAuthList, renderedDirAuth{
+			Name:        da.Name,
+			PathPrefix:  da.PathPrefix,
+			ContextExpr: ctxExpr,
+			Location:    loc,
+			Realm:       da.Realm,
+			UserDBPath:  da.UserDBPath,
+		})
+	}
 	data := vhostTemplateData{
 		SiteID:          v.SiteID,
 		Docroot:         docroot,
@@ -108,7 +136,7 @@ func RenderVhost(sitesRoot, certsRoot string, v Vhost) ([]Artifact, error) {
 		MaintenanceMode: v.MaintenanceMode,
 		Suspended:       v.Suspended,
 		Redirects:       v.Redirects,
-		DirAuth:         v.DirAuth,
+		DirAuth:         dirAuthList,
 		AllowIPs:        strings.Join(allowList, ", "),
 		DenyIPs:         strings.Join(denyList, ", "),
 		HasIPRules:      hasIP,

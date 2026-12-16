@@ -227,6 +227,7 @@ func (s *Server) handleSiteHostingPut(w http.ResponseWriter, r *http.Request) {
 	}
 	prevRel := st.DocRootRel
 	prevMaint := st.MaintenanceMode
+	prevFlags := st.FeatureFlags
 
 	if err := s.deps.Store.UpdateSiteGovernance(r.Context(), siteID, rel, req.MaintenanceMode); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -243,6 +244,9 @@ func (s *Server) handleSiteHostingPut(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.reconcileSiteVhost(r.Context(), siteID); err != nil {
 		_ = s.deps.Store.UpdateSiteGovernance(r.Context(), siteID, prevRel, prevMaint)
+		if req.ForceHTTPS != nil {
+			_ = s.deps.Store.UpdateSiteFeatureFlags(r.Context(), siteID, prevFlags)
+		}
 		writeErr(w, http.StatusBadGateway, "vhost reconcile failed: "+err.Error())
 		return
 	}
@@ -277,11 +281,16 @@ func (s *Server) setSiteSuspension(w http.ResponseWriter, r *http.Request, suspe
 		targetStatus = "suspended"
 		action = "site.suspend"
 	}
+	prevStatus := "active"
+	if curSite, gErr := s.deps.Store.GetSite(r.Context(), siteID); gErr == nil && curSite != nil && curSite.Status != "" {
+		prevStatus = curSite.Status
+	}
 	if err := s.deps.Store.SetSiteStatus(r.Context(), siteID, targetStatus); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if err := s.reconcileSiteVhost(r.Context(), siteID); err != nil {
+		_ = s.deps.Store.SetSiteStatus(r.Context(), siteID, prevStatus)
 		writeErr(w, http.StatusBadGateway, "vhost reconcile failed: "+err.Error())
 		return
 	}
@@ -466,6 +475,8 @@ func (s *Server) handleDirPrivacyCreate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err := s.reconcileSiteVhost(r.Context(), siteID); err != nil {
+		_, _ = s.deps.Store.DeleteSiteDirAuth(r.Context(), siteID, id)
+		_ = s.syncSiteHtpasswd(r.Context(), siteID)
 		writeErr(w, http.StatusBadGateway, "vhost reconcile failed: "+err.Error())
 		return
 	}
@@ -628,11 +639,13 @@ func (s *Server) handleErrorPagesPut(w http.ResponseWriter, r *http.Request) {
 		}
 		pages = append(pages, store.SiteErrorPage{SiteID: siteID, StatusCode: p.StatusCode, TargetPath: tp})
 	}
+	prevPages, _ := s.deps.Store.ListSiteErrorPages(r.Context(), siteID)
 	if err := s.deps.Store.ReplaceSiteErrorPages(r.Context(), siteID, pages); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if err := s.reconcileSiteVhost(r.Context(), siteID); err != nil {
+		_ = s.deps.Store.ReplaceSiteErrorPages(r.Context(), siteID, prevPages)
 		writeErr(w, http.StatusBadGateway, "vhost reconcile failed: "+err.Error())
 		return
 	}
@@ -1357,11 +1370,13 @@ func (s *Server) handleSSLForceHTTPS(w http.ResponseWriter, r *http.Request) {
 	}
 	flags["tls_redirect"] = req.Enabled
 	raw, _ := json.Marshal(flags)
+	prevFlags := st.FeatureFlags
 	if err := s.deps.Store.UpdateSiteFeatureFlags(r.Context(), siteID, string(raw)); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if err := s.reconcileSiteVhost(r.Context(), siteID); err != nil {
+		_ = s.deps.Store.UpdateSiteFeatureFlags(r.Context(), siteID, prevFlags)
 		writeErr(w, http.StatusBadGateway, "vhost reconcile failed: "+err.Error())
 		return
 	}

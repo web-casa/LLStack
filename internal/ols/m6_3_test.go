@@ -52,6 +52,8 @@ func TestM63VhostRenderGovernanceProxyAndTemplateInjectionGuards(t *testing.T) {
 		"RewriteRule ^ - [R=503,L]",
 		"RewriteRule ^/old$ https://demo.example.com/new [R=301,L,QSA]",
 		"location              /srv/llstack/sites/demo/auth/.htpasswd",
+		"context exp:^/admin(/.*)?$",
+		"location                $DOC_ROOT$0",
 		"deny                    203.0.113.0/24",
 		"errorpage 404",
 		"address                 127.0.0.1:4000",

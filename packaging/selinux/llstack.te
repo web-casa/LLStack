@@ -1,4 +1,4 @@
-policy_module(llstack, 2.3.3)
+policy_module(llstack, 2.3.4)
 
 ########################################
 #
@@ -148,14 +148,22 @@ fs_search_cgroup_dirs(llstack_t)
 fs_read_cgroup_files(llstack_t)
 allow llstack_t cgroup_t:dir list_dir_perms;
 
-# Optional MariaDB/MySQL and PostgreSQL unix socket + client config access
+# Optional MariaDB/MySQL and PostgreSQL unix socket + client config + stat-only engine detection
 optional_policy(`
+	gen_require(`
+		type mysqld_exec_t;
+	')
 	mysql_stream_connect(llstack_t)
 	mysql_read_config(llstack_t)
+	allow llstack_t mysqld_exec_t:file getattr;
 ')
 
 optional_policy(`
+	gen_require(`
+		type postgresql_exec_t;
+	')
 	postgresql_stream_connect(llstack_t)
+	allow llstack_t postgresql_exec_t:file getattr;
 ')
 
 ########################################

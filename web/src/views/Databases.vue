@@ -516,11 +516,11 @@ async function onImportFileSelected(e) {
   error.value = ''
   notice.value = ''
   try {
-    const csrf = document.cookie.match(/(?:^|;\s*)llstack_csrf=([^;]+)/)?.[1] || ''
+    const csrf = localStorage.getItem('ap_csrf') || ''
     const resp = await fetch(`/api/v1/sites/${siteId.value}/databases/${encodeURIComponent(importTargetDb.value)}/import`, {
       method: 'POST',
       credentials: 'same-origin',
-      headers: { 'X-CSRF-Token': decodeURIComponent(csrf) },
+      headers: csrf ? { 'X-CSRF-Token': csrf } : {},
       body: file,
     })
     const out = await resp.json().catch(() => ({}))

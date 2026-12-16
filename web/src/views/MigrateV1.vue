@@ -104,11 +104,11 @@ async function uploadV1DB(e) {
   dryRun.value = null
   applyReport.value = null
   try {
-    const csrf = document.cookie.match(/(?:^|;\s*)llstack_csrf=([^;]+)/)?.[1] || ''
+    const csrf = localStorage.getItem('ap_csrf') || ''
     const resp = await fetch('/api/v1/migrate-v1/upload', {
       method: 'POST',
       credentials: 'same-origin',
-      headers: { 'X-CSRF-Token': decodeURIComponent(csrf) },
+      headers: csrf ? { 'X-CSRF-Token': csrf } : {},
       body: file,
     })
     const out = await resp.json().catch(() => ({}))

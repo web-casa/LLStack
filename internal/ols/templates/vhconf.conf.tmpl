@@ -95,7 +95,8 @@ realm {{ .Name }} {
   }
 }
 
-context {{ .PathPrefix }} {
+context {{ .ContextExpr }} {
+  location                {{ .Location }}
   allowBrowse             1
   realm                   {{ .Name }}
   accessControl  {

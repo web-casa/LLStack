@@ -82,8 +82,15 @@ func ctlMCP(args []string, stdout, stderr io.Writer) int {
 		}
 		en, _, _ := st.GetSetting(ctx, mcp.SettingEnabledKey)
 		wr, _, _ := st.GetSetting(ctx, mcp.SettingAllowWriteKey)
-		fmt.Fprintf(stdout, "mcp.enabled=%s mcp.allow_write=%s protocol=%s\n",
-			strings.TrimSpace(en), strings.TrimSpace(wr), mcp.ProtocolVersion)
+		en = strings.TrimSpace(en)
+		wr = strings.TrimSpace(wr)
+		if en == "" {
+			en = "0"
+		}
+		if wr == "" {
+			wr = "0"
+		}
+		fmt.Fprintf(stdout, "mcp.enabled=%s mcp.allow_write=%s protocol=%s\n", en, wr, mcp.ProtocolVersion)
 		return 0
 
 	default:

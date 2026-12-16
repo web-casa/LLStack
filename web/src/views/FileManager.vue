@@ -120,6 +120,7 @@
 
 <script setup>
 import { nextTick, onBeforeUnmount, onMounted, ref, computed, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import Layout from '../components/Layout.vue'
 import { api, b64decode, b64encode } from '../api'
 import { useI18n } from 'vue-i18n'
