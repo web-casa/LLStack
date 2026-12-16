@@ -1,0 +1,51 @@
+---
+title: SSL Certificates
+description: Let's Encrypt auto-certificates, manual upload, force HTTPS
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components';
+
+## Let's Encrypt
+
+LLStack uses acme.sh for automatic Let's Encrypt certificate issuance and renewal.
+
+<Steps>
+
+1. Ensure domain DNS resolves to your server IP
+2. Go to site details → SSL tab
+3. Click **Issue Let's Encrypt Certificate**
+4. Domain validation and certificate issuance happen automatically
+
+</Steps>
+
+### Auto-Renewal
+
+Certificates (90-day validity) are renewed automatically via cron.
+
+### Certificate Storage
+
+```
+/usr/local/lsws/conf/ssl/{domain}/
+├── privkey.pem      # Private key
+└── fullchain.pem    # Certificate chain
+```
+
+## Manual Upload
+
+Upload PEM-format private key and certificate files for commercial certificates.
+
+<Aside type="caution">
+Uploaded certificate files are automatically set to 0600 permissions to protect the private key.
+</Aside>
+
+## Force HTTPS
+
+When enabled, all HTTP requests are 301 redirected to HTTPS.
+
+## SNI Support
+
+Each site can use its own SSL certificate via SNI — multiple domains can share a single IP address.
+
+## Panel SSL
+
+The panel itself (port 30333) supports SSL with self-signed (default) or Let's Encrypt certificates. Configure in **Settings → Panel SSL**.

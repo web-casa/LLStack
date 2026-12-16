@@ -1,0 +1,30 @@
+[Unit]
+Description=LLStack Per-Site LSAPI PHP Worker (%i)
+Documentation=https://github.com/web-casa/LLStack/tree/v2
+After=network.target
+
+[Service]
+Type=simple
+User=nobody
+Group=nobody
+Slice=llstack-site.slice
+Restart=on-failure
+RestartSec=2s
+TimeoutStartSec=15s
+TimeoutStopSec=15s
+KillMode=mixed
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes
+LimitNOFILE=16384
+# ExecStart, User, Group, Slice, RuntimeDirectory, ReadWritePaths, and ExecStartPost
+# are populated per-site via /etc/systemd/system/llstack-lsphp@%i.service.d/10-llstack.conf.
+ExecStart=/usr/bin/false
+
+[Install]
+WantedBy=multi-user.target

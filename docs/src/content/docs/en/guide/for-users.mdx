@@ -1,0 +1,32 @@
+---
+title: Site User Guide
+description: Using LLStack panel to manage websites, WordPress, databases, and backups
+---
+
+import { LinkCard, CardGrid } from '@astrojs/starlight/components';
+
+This guide is for **site users** who manage websites through the LLStack panel. If your server is already set up by an admin, start here.
+
+## Quick Start
+
+<CardGrid>
+  <LinkCard title="Getting Started" description="First login, create a site, basic operations" href="/en/guide/getting-started/" />
+  <LinkCard title="Site Management" description="Create sites, PHP config, Staging, CDN" href="/en/guide/sites/" />
+</CardGrid>
+
+## Website Management
+
+<CardGrid>
+  <LinkCard title="WordPress Toolkit" description="One-click install, plugin management, security scan" href="/en/guide/wordpress/" />
+  <LinkCard title="Database Management" description="Create databases, import/export, Adminer SSO" href="/en/guide/databases/" />
+  <LinkCard title="SSL Certificates" description="Enable HTTPS, Let's Encrypt certificates" href="/en/guide/ssl/" />
+  <LinkCard title="Backup & Restore" description="Create snapshots, restore data, selective restore" href="/en/guide/backup/" />
+</CardGrid>
+
+## Advanced
+
+<CardGrid>
+  <LinkCard title="Staging" description="Create staging copy, Push/Pull sync" href="/en/guide/sites/#staging-environment" />
+  <LinkCard title="CDN" description="Cloudflare CDN setup, cache purge" href="/en/guide/sites/#cdn-integration-cloudflare" />
+  <LinkCard title="FAQ" description="Common questions and answers" href="/en/reference/faq/" />
+</CardGrid>

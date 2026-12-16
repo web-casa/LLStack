@@ -1,0 +1,497 @@
+// Package api, panelin REST API sunucusudur (ROADMAP W11).
+// Varsayılan bağlama: 127.0.0.1 (config); public mod kurulumda bilinçli
+// seçilir (ARCHITECTURE §9.4).
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/netip"
+	"runtime/debug"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/web-casa/llstack-panel/internal/audit"
+	"github.com/web-casa/llstack-panel/internal/auth"
+	"github.com/web-casa/llstack-panel/internal/backup"
+	"github.com/web-casa/llstack-panel/internal/cloudflare"
+	"github.com/web-casa/llstack-panel/internal/config"
+	"github.com/web-casa/llstack-panel/internal/cron"
+	"github.com/web-casa/llstack-panel/internal/crypto"
+	"github.com/web-casa/llstack-panel/internal/db"
+	"github.com/web-casa/llstack-panel/internal/drift"
+	"github.com/web-casa/llstack-panel/internal/fm"
+	"github.com/web-casa/llstack-panel/internal/git"
+	"github.com/web-casa/llstack-panel/internal/health"
+	"github.com/web-casa/llstack-panel/internal/jobs"
+	"github.com/web-casa/llstack-panel/internal/litehttpd"
+	"github.com/web-casa/llstack-panel/internal/nodejs"
+	"github.com/web-casa/llstack-panel/internal/optimizer"
+	"github.com/web-casa/llstack-panel/internal/php"
+	"github.com/web-casa/llstack-panel/internal/privclient"
+	"github.com/web-casa/llstack-panel/internal/redis"
+	"github.com/web-casa/llstack-panel/internal/security"
+	"github.com/web-casa/llstack-panel/internal/sftp"
+	"github.com/web-casa/llstack-panel/internal/site"
+	"github.com/web-casa/llstack-panel/internal/ssl"
+	"github.com/web-casa/llstack-panel/internal/staging"
+	"github.com/web-casa/llstack-panel/internal/store"
+	"github.com/web-casa/llstack-panel/internal/terminal"
+	"github.com/web-casa/llstack-panel/internal/wordpress"
+)
+
+// SiteManager, site yaşam döngüsü arayüzü (site.Manager bunu sağlar).
+type SiteManager interface {
+	Create(ctx context.Context, req site.CreateRequest) (string, error)
+	Delete(ctx context.Context, siteID string) error
+	UpdateLimits(ctx context.Context, siteID string, l site.Limits) error
+	SetFeatureFlags(ctx context.Context, siteID string, flags map[string]bool) error
+	ListSites(ctx context.Context, userID int64) ([]store.Site, error)
+}
+
+// Deps, sunucunun bağımlılıkları (testlerde sahte uygulamalarla doldurulur).
+type Deps struct {
+	Store    *store.Store
+	Audit    *audit.Service
+	Sessions *auth.SessionStore
+	Priv     *privclient.Client // priv helper (OLS WebAdmin senkronu vb.)
+	Cipher   *crypto.Cipher
+	Cfg      *config.Config
+	Log      *slog.Logger
+	Web      http.Handler // gömülü SPA (webui.Handler)
+
+	Sites     SiteManager
+	Files     *fm.FileService
+	Uploads   *fm.UploadService
+	Archive   *fm.ArchiveService
+	Trash     *fm.TrashService
+	PHP       *php.Service
+	Git       *git.Service
+	Nodejs    *nodejs.Service
+	Staging   *staging.Service
+	Cloudflare *cloudflare.Service
+	SFTP       *sftp.Service
+	DB         *db.Service
+	SSL        *ssl.Service
+	Backups    *backup.Service
+	DriftScan  *drift.Scanner
+	DriftFix   *drift.Repairer
+	Cron       *cron.Service
+	Security   *security.Service
+	Health     *health.Checker
+	Wordpress  *wordpress.Service
+	LiteHTTPD   *litehttpd.Service
+	Jobs        *jobs.Queue
+	Redis       *redis.Service
+	Optimizer   *optimizer.Service
+	Checkpoints *audit.CheckpointManager
+	Terminal    *terminal.Service
+
+	Version   string
+	Commit    string
+	SourceURL string
+}
+
+// Server, HTTP sunucusu.
+type Server struct {
+	deps           Deps
+	mux            *http.ServeMux
+	throttle       *loginThrottle
+	trustedProxies []netip.Prefix
+
+	webhookMu        sync.Mutex
+	webhookLastRun   map[string]time.Time
+	webhookSeenDeliv map[string]time.Time
+}
+
+// New, Server oluşturur ve rotaları kaydeder.
+func New(deps Deps) *Server {
+	s := &Server{
+		deps:             deps,
+		mux:              http.NewServeMux(),
+		throttle:         newLoginThrottle(5, 15*time.Minute),
+		trustedProxies:   parseTrustedProxies(deps.Cfg),
+		webhookLastRun:   make(map[string]time.Time),
+		webhookSeenDeliv: make(map[string]time.Time),
+	}
+	s.routes()
+	return s
+}
+
+func parseTrustedProxies(cfg *config.Config) []netip.Prefix {
+	var raw []string
+	if cfg != nil && len(cfg.Listen.TrustedProxies) > 0 {
+		raw = cfg.Listen.TrustedProxies
+	} else {
+		raw = []string{"127.0.0.1/32", "::1/128"}
+	}
+	out := make([]netip.Prefix, 0, len(raw))
+	for _, entry := range raw {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if strings.Contains(entry, "/") {
+			if p, err := netip.ParsePrefix(entry); err == nil {
+				out = append(out, p)
+			}
+		} else if a, err := netip.ParseAddr(entry); err == nil {
+			out = append(out, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
+		}
+	}
+	return out
+}
+
+// goSafe runs a background goroutine with panic recovery and structured stack logging
+// so a single background task panic can never crash the entire panel daemon.
+func (s *Server) goSafe(name string, fn func()) {
+	go func() {
+		defer func() {
+			if rec := recover(); rec != nil && s.deps.Log != nil {
+				s.deps.Log.Error("background goroutine panic recovered",
+					"task", name, "panic", fmt.Sprint(rec), "stack", string(debug.Stack()))
+			}
+		}()
+		fn()
+	}()
+}
+
+// Handler, middleware zinciriyle sarılmış handler döndürür.
+func (s *Server) Handler() http.Handler {
+	var h http.Handler = s.mux
+	h = s.authMiddleware(h)      // session/PAT + CSRF + zorunlu şifre değişimi
+	h = s.recoverMiddleware(h)   // panic → 500 JSON
+	h = s.requestIDMiddleware(h) // request_id → audit bağlamı
+	return h
+}
+
+// routes, uç noktaları kaydeder.
+func (s *Server) routes() {
+	m := s.mux
+	m.HandleFunc("GET /healthz", s.handleHealthz)
+
+	// Gömülü SPA: "/" catch-all (API rotaları daha spesifik — kazanır).
+	if s.deps.Web != nil {
+		m.Handle("GET /", s.deps.Web)
+	}
+
+	// Auth (login public; diğerleri oturumlu).
+	m.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
+	m.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
+	m.HandleFunc("GET /api/v1/auth/me", s.handleMe)
+	m.HandleFunc("POST /api/v1/auth/change-password", s.handleChangePassword)
+	m.HandleFunc("POST /api/v1/auth/change-username", s.handleChangeUsername)
+	m.HandleFunc("GET /api/v1/auth/mfa/start", s.handleMFAStart)
+	m.HandleFunc("POST /api/v1/auth/mfa/enable", s.handleMFAEnable)
+	m.HandleFunc("POST /api/v1/auth/mfa/disable", s.handleMFADisable)
+	m.HandleFunc("POST /api/v1/auth/pat", s.handlePATCreate)
+	m.HandleFunc("GET /api/v1/auth/pat", s.handlePATList)
+	m.HandleFunc("DELETE /api/v1/auth/pat/{id}", s.handlePATDelete)
+
+	// Durum ve Ayarlar.
+	m.HandleFunc("GET /api/v1/status", s.handleStatus)
+	m.HandleFunc("GET /api/v1/settings", s.handleGetSettings)
+	m.HandleFunc("POST /api/v1/settings", s.handleSaveSettings)
+	m.HandleFunc("GET /api/v1/settings/public", s.handlePublicSettings)
+
+	// Siteler.
+	m.HandleFunc("GET /api/v1/sites", s.handleSitesList)
+	m.HandleFunc("POST /api/v1/sites", s.handleSiteCreate)
+	m.HandleFunc("DELETE /api/v1/sites/{id}", s.handleSiteDelete)
+	m.HandleFunc("PUT /api/v1/sites/{id}/limits", s.handleSiteLimits)
+	m.HandleFunc("PUT /api/v1/sites/{id}/features", s.handleSiteFeatures)
+
+	// Dosya yöneticisi.
+	m.HandleFunc("GET /api/v1/sites/{id}/files", s.handleFilesList)
+	m.HandleFunc("GET /api/v1/sites/{id}/files/content", s.handleFileRead)
+	m.HandleFunc("PUT /api/v1/sites/{id}/files/content", s.handleFileWrite)
+	m.HandleFunc("POST /api/v1/sites/{id}/files/mkdir", s.handleFileMkdir)
+	m.HandleFunc("POST /api/v1/sites/{id}/files/rename", s.handleFileRename)
+	m.HandleFunc("POST /api/v1/sites/{id}/files/copy", s.handleFileCopy)
+	m.HandleFunc("POST /api/v1/sites/{id}/files/delete", s.handleFileDelete)
+	m.HandleFunc("POST /api/v1/sites/{id}/files/symlink", s.handleFileSymlink)
+
+	// Upload.
+	m.HandleFunc("POST /api/v1/upload/init", s.handleUploadInit)
+	m.HandleFunc("POST /api/v1/upload/chunk", s.handleUploadChunk)
+	m.HandleFunc("POST /api/v1/upload/finalize", s.handleUploadFinalize)
+	m.HandleFunc("POST /api/v1/upload/abort", s.handleUploadAbort)
+
+	// Arşiv + trash.
+	m.HandleFunc("POST /api/v1/sites/{id}/archive", s.handleArchive)
+	m.HandleFunc("POST /api/v1/sites/{id}/trash/empty", s.handleTrashEmpty)
+
+	// Kullanıcı yönetimi.
+	m.HandleFunc("GET /api/v1/users", s.handleUsersList)
+	m.HandleFunc("POST /api/v1/users", s.handleUserCreate)
+	m.HandleFunc("DELETE /api/v1/users/{id}", s.handleUserDelete)
+
+	// PHP.
+	m.HandleFunc("GET /api/v1/php/versions", s.handlePHPVersions)
+	m.HandleFunc("POST /api/v1/sites/{id}/php/switch", s.handlePHPSwitch)
+	m.HandleFunc("POST /api/v1/sites/{id}/php/verify-ini", s.handlePHPVerifyIni)
+
+	// SFTP.
+	m.HandleFunc("GET /api/v1/sites/{id}/sftp", s.handleSFTPList)
+	m.HandleFunc("POST /api/v1/sites/{id}/sftp", s.handleSFTPCreate)
+	m.HandleFunc("DELETE /api/v1/sites/{id}/sftp/{username}", s.handleSFTPDelete)
+
+	// Veritabanları + M3 multi-engine & read-only SQL + Per-User Valkey/Redis.
+	m.HandleFunc("GET /api/v1/databases/engines", s.handleDBEngines)
+	m.HandleFunc("GET /api/v1/sites/{id}/databases", s.handleDBList)
+	m.HandleFunc("GET /api/v1/sites/{id}/db-users", s.handleDBUserList)
+	m.HandleFunc("POST /api/v1/sites/{id}/databases", s.handleDBCreate)
+	m.HandleFunc("DELETE /api/v1/sites/{id}/databases/{name}", s.handleDBDrop)
+	m.HandleFunc("POST /api/v1/sites/{id}/databases/{name}/query", s.handleDBReadOnlyQuery)
+	m.HandleFunc("POST /api/v1/sites/{id}/db-users", s.handleDBUserCreate)
+	m.HandleFunc("DELETE /api/v1/sites/{id}/db-users/{name}", s.handleDBUserDrop)
+	m.HandleFunc("POST /api/v1/sites/{id}/db-users/{name}/password", s.handleDBUserPassword)
+	m.HandleFunc("POST /api/v1/sites/{id}/db-grant", s.handleDBGrant)
+	m.HandleFunc("POST /api/v1/adminer/open", s.handleAdminerOpen)
+	m.HandleFunc("GET /api/v1/sites/{id}/redis", s.handleRedisGet)
+	m.HandleFunc("POST /api/v1/sites/{id}/redis", s.handleRedisEnable)
+	m.HandleFunc("DELETE /api/v1/sites/{id}/redis", s.handleRedisDisable)
+
+	// SSL.
+	m.HandleFunc("GET /api/v1/sites/{id}/ssl", s.handleSSLInfo)
+	m.HandleFunc("POST /api/v1/sites/{id}/ssl/letsencrypt", s.handleSSLEnableLE)
+	m.HandleFunc("POST /api/v1/sites/{id}/ssl/custom", s.handleSSLCustom)
+	m.HandleFunc("POST /api/v1/sites/{id}/ssl/disable", s.handleSSLDisable)
+
+	// Yedekler + M4 Signed Backups & Restore Rehearsal.
+	m.HandleFunc("GET /api/v1/backups/signing-key", s.handleBackupSigningKeyGet)
+	m.HandleFunc("POST /api/v1/backups/signing-key/rotate", s.handleBackupSigningKeyRotate)
+	m.HandleFunc("POST /api/v1/sites/{id}/backups/run", s.handleBackupRun)
+	m.HandleFunc("GET /api/v1/sites/{id}/backups", s.handleBackupList)
+	m.HandleFunc("POST /api/v1/sites/{id}/backups/{backupId}/rehearse", s.handleBackupRehearse)
+	m.HandleFunc("POST /api/v1/sites/{id}/backups/{backupId}/restore", s.handleBackupRestore)
+	m.HandleFunc("GET /api/v1/sites/{id}/backups/rehearsals", s.handleBackupRehearsalsList)
+	m.HandleFunc("GET /api/v1/sites/{id}/backup-schedule", s.handleSiteBackupScheduleGet)
+	m.HandleFunc("POST /api/v1/sites/{id}/backup-schedule", s.handleSiteBackupScheduleSave)
+
+	// Drift.
+	m.HandleFunc("GET /api/v1/drift", s.handleDriftList)
+	m.HandleFunc("POST /api/v1/drift/scan", s.handleDriftScan)
+	m.HandleFunc("POST /api/v1/drift/repair", s.handleDriftRepair)
+	m.HandleFunc("PUT /api/v1/drift/auto-repair", s.handleDriftAutoRepair)
+
+	// Güncelleme merkezi (W14).
+	// Legacy unsigned binary self-update (/api/v1/update/*) was retired in v2.0;
+	// EL9/EL10 upgrades use GPG-signed RPM packages via /api/v1/upgrade/* and llstack-upgrade.service.
+
+	// Cron yönetimi (systemd slice-isolated timers).
+	m.HandleFunc("GET /api/v1/sites/{id}/crons", s.handleCronList)
+	m.HandleFunc("POST /api/v1/sites/{id}/crons", s.handleCronCreate)
+	m.HandleFunc("PUT /api/v1/sites/{id}/crons/{jobid}", s.handleCronUpdate)
+	m.HandleFunc("DELETE /api/v1/sites/{id}/crons/{jobid}", s.handleCronDelete)
+	m.HandleFunc("POST /api/v1/sites/{id}/crons/{jobid}/run", s.handleCronRun)
+
+	// Metrikler.
+	m.HandleFunc("GET /api/v1/sites/{id}/metrics", s.handleMetrics)
+
+
+
+	// Sağlık kontrolleri.
+	m.HandleFunc("GET /api/v1/health", s.handleHealthCheck)
+
+	// Sistem kaynakları & quota durumu.
+	m.HandleFunc("GET /api/v1/system/stats", s.handleSystemStats)
+	m.HandleFunc("GET /api/v1/system/quota", s.handleQuotaStatus)
+
+	// Canlı log (SSE).
+	m.HandleFunc("GET /api/v1/sites/{id}/logs/tail", s.handleLogsTail)
+
+	// S3 & Cloudflare R2 Remote Storage.
+	m.HandleFunc("GET /api/v1/settings/s3", s.handleS3SettingsGet)
+	m.HandleFunc("POST /api/v1/settings/s3", s.handleS3SettingsSave)
+	m.HandleFunc("POST /api/v1/backups/s3/test", s.handleS3Test)
+
+	// WordPress 1-Click Installer + M4 WordPress Toolkit & Wordfence CVE Scanner.
+	m.HandleFunc("GET /api/v1/wordpress/instances", s.handleWPInstancesList)
+	m.HandleFunc("GET /api/v1/wordpress/vulnerabilities/status", s.handleWPVulnStatus)
+	m.HandleFunc("POST /api/v1/wordpress/vulnerabilities/sync", s.handleWPVulnSync)
+	m.HandleFunc("POST /api/v1/sites/{id}/wordpress/install", s.handleWordpressInstall)
+	m.HandleFunc("GET /api/v1/sites/{id}/wordpress", s.handleWPSiteGet)
+	m.HandleFunc("POST /api/v1/sites/{id}/wordpress/scan", s.handleWPSiteScan)
+	m.HandleFunc("GET /api/v1/sites/{id}/wordpress/options", s.handleWPOptionsGet)
+	m.HandleFunc("PATCH /api/v1/sites/{id}/wordpress/options", s.handleWPOptionsPatch)
+	m.HandleFunc("GET /api/v1/sites/{id}/wordpress/users", s.handleWPUsersList)
+	m.HandleFunc("POST /api/v1/sites/{id}/wordpress/users/{uid}/password", s.handleWPUserPassword)
+	m.HandleFunc("GET /api/v1/sites/{id}/wordpress/plugins", s.handleWPPluginsList)
+	m.HandleFunc("POST /api/v1/sites/{id}/wordpress/plugins", s.handleWPPluginInstall)
+	m.HandleFunc("PATCH /api/v1/sites/{id}/wordpress/plugins/{slug}", s.handleWPPluginPatch)
+	m.HandleFunc("DELETE /api/v1/sites/{id}/wordpress/plugins/{slug}", s.handleWPPluginDelete)
+	m.HandleFunc("GET /api/v1/sites/{id}/wordpress/themes", s.handleWPThemesList)
+	m.HandleFunc("POST /api/v1/sites/{id}/wordpress/themes", s.handleWPThemeInstall)
+	m.HandleFunc("PATCH /api/v1/sites/{id}/wordpress/themes/{slug}", s.handleWPThemePatch)
+	m.HandleFunc("DELETE /api/v1/sites/{id}/wordpress/themes/{slug}", s.handleWPThemeDelete)
+	m.HandleFunc("GET /api/v1/sites/{id}/wordpress/auto-update", s.handleWPAutoUpdateGet)
+	m.HandleFunc("PUT /api/v1/sites/{id}/wordpress/auto-update", s.handleWPAutoUpdatePut)
+	m.HandleFunc("POST /api/v1/sites/{id}/wordpress/redis-cache", s.handleWPRedisCache)
+	m.HandleFunc("POST /api/v1/sites/{id}/wordpress/security-scan", s.handleWPSecurityScan)
+	m.HandleFunc("POST /api/v1/sites/{id}/wordpress/harden", s.handleWPHarden)
+
+	// M4: 5-Service Configuration Optimizer & 6 Server-Tier Presets.
+	m.HandleFunc("GET /api/v1/optimizer/profile", s.handleOptimizerProfile)
+	m.HandleFunc("GET /api/v1/optimizer/recommend", s.handleOptimizerRecommend)
+	m.HandleFunc("POST /api/v1/optimizer/apply", s.handleOptimizerApply)
+	m.HandleFunc("GET /api/v1/optimizer/snapshots", s.handleOptimizerSnapshots)
+	m.HandleFunc("POST /api/v1/optimizer/rollback/{snapId}", s.handleOptimizerRollback)
+
+	// Git Deploy.
+	m.HandleFunc("GET /api/v1/sites/{id}/git", s.handleGitGet)
+	m.HandleFunc("POST /api/v1/sites/{id}/git", s.handleGitSetup)
+	m.HandleFunc("POST /api/v1/sites/{id}/git/deploy", s.handleGitDeploy)
+	m.HandleFunc("DELETE /api/v1/sites/{id}/git", s.handleGitDelete)
+
+	// Node.js
+	m.HandleFunc("GET /api/v1/sites/{id}/nodejs", s.handleNodeAppsList)
+	m.HandleFunc("POST /api/v1/sites/{id}/nodejs", s.handleNodeAppCreate)
+	m.HandleFunc("DELETE /api/v1/sites/{id}/nodejs/{appId}", s.handleNodeAppDelete)
+	m.HandleFunc("POST /api/v1/sites/{id}/nodejs/{appId}/restart", s.handleNodeAppRestart)
+
+	// Staging
+	m.HandleFunc("GET /api/v1/sites/{id}/staging", s.handleStagingList)
+	m.HandleFunc("POST /api/v1/sites/{id}/staging", s.handleStagingCreate)
+	m.HandleFunc("POST /api/v1/sites/{id}/staging/push", s.handleStagingPush)
+	m.HandleFunc("DELETE /api/v1/sites/{id}/staging/{envId}", s.handleStagingDelete)
+
+	// Cloudflare — Global hesap yönetimi
+	m.HandleFunc("GET /api/v1/cloudflare/account", s.handleCFAccountGet)
+	m.HandleFunc("POST /api/v1/cloudflare/account", s.handleCFAccountSave)
+	m.HandleFunc("POST /api/v1/cloudflare/verify", s.handleCFVerifyToken)
+	m.HandleFunc("GET /api/v1/cloudflare/zones", s.handleCFListZones)
+
+	// Cloudflare — Site bazlı zone bağlaması
+	m.HandleFunc("GET /api/v1/sites/{id}/cloudflare", s.handleCloudflareGet)
+	m.HandleFunc("POST /api/v1/sites/{id}/cloudflare", s.handleCloudflareSave)
+
+	// Cloudflare — DNS kayıtları
+	m.HandleFunc("GET /api/v1/sites/{id}/cloudflare/dns", s.handleCFDNSList)
+	m.HandleFunc("POST /api/v1/sites/{id}/cloudflare/dns", s.handleCFDNSCreate)
+	m.HandleFunc("PATCH /api/v1/sites/{id}/cloudflare/dns/{recid}", s.handleCFDNSUpdate)
+	m.HandleFunc("DELETE /api/v1/sites/{id}/cloudflare/dns/{recid}", s.handleCFDNSDelete)
+
+	// Cloudflare — Zone ayarları
+	m.HandleFunc("GET /api/v1/sites/{id}/cloudflare/settings", s.handleCFSettingsGet)
+	m.HandleFunc("PATCH /api/v1/sites/{id}/cloudflare/settings/{key}", s.handleCFSettingUpdate)
+
+	// Cloudflare — Cache
+	m.HandleFunc("POST /api/v1/sites/{id}/cloudflare/purge", s.handleCloudflarePurge)
+	m.HandleFunc("POST /api/v1/sites/{id}/cloudflare/purge-urls", s.handleCFPurgeURLs)
+
+	// Cloudflare — Firewall kuralları
+	m.HandleFunc("GET /api/v1/sites/{id}/cloudflare/firewall", s.handleCFFirewallList)
+	m.HandleFunc("POST /api/v1/sites/{id}/cloudflare/firewall", s.handleCFFirewallCreate)
+	m.HandleFunc("DELETE /api/v1/sites/{id}/cloudflare/firewall/{ruleid}", s.handleCFFirewallDelete)
+
+	// Cloudflare — Analytics
+	m.HandleFunc("GET /api/v1/sites/{id}/cloudflare/analytics", s.handleCFAnalytics)
+
+
+	// Security (LiteHTTPD native security profile)
+	m.HandleFunc("GET /api/v1/sites/{id}/security", s.handleSecurityGet)
+	m.HandleFunc("POST /api/v1/sites/{id}/security", s.handleSecuritySet)
+	m.HandleFunc("POST /api/v1/sites/{id}/security/waf", s.handleSecurityWAF)
+
+	// LiteHTTPD native .htaccess audit, policy explain, 5D BotChallenge / ALTCHA v1, and Apache confconv wizard
+	m.HandleFunc("POST /api/v1/litehttpd/confconv/preview", s.handleLitehttpdConfConvPreview)
+	m.HandleFunc("POST /api/v1/sites/{id}/litehttpd/audit", s.handleLitehttpdAudit)
+	m.HandleFunc("POST /api/v1/sites/{id}/litehttpd/explain", s.handleLitehttpdExplain)
+	m.HandleFunc("GET /api/v1/sites/{id}/litehttpd/bot-challenge", s.handleBotChallengeGet)
+	m.HandleFunc("PUT /api/v1/sites/{id}/litehttpd/bot-challenge", s.handleBotChallengePut)
+
+	// M5: High-Sensitivity Opt-In Feature Flags, LiteHTTPD Advanced Security & AI Policy Center, and Sandboxed Web Terminal
+	m.HandleFunc("GET /api/v1/features/m5", s.handleM5FeaturesGet)
+	m.HandleFunc("PUT /api/v1/features/m5", s.handleM5FeaturesPut)
+	m.HandleFunc("GET /api/v1/sites/{id}/litehttpd/modsec-bridge", s.handleModSecBridgeGet)
+	m.HandleFunc("PUT /api/v1/sites/{id}/litehttpd/modsec-bridge", s.handleModSecBridgePut)
+	m.HandleFunc("GET /api/v1/litehttpd/modsec/native", s.handleModSecNativeGet)
+	m.HandleFunc("GET /api/v1/litehttpd/verified-bots", s.handleVerifiedBotsGet)
+	m.HandleFunc("POST /api/v1/litehttpd/verified-bots/update", s.handleVerifiedBotsUpdate)
+	m.HandleFunc("GET /api/v1/sites/{id}/litehttpd/ai-policy", s.handleAIPolicyGet)
+	m.HandleFunc("PUT /api/v1/sites/{id}/litehttpd/ai-policy", s.handleAIPolicyPut)
+	m.HandleFunc("GET /api/v1/litehttpd/policy/status", s.handlePolicyStatusGet)
+	m.HandleFunc("POST /api/v1/litehttpd/policy/keygen", s.handlePolicyKeygen)
+	m.HandleFunc("POST /api/v1/litehttpd/policy/revoke", s.handlePolicyRevokeKey)
+	m.HandleFunc("POST /api/v1/sites/{id}/litehttpd/policy/sign", s.handlePolicySign)
+	m.HandleFunc("POST /api/v1/sites/{id}/litehttpd/policy/verify", s.handlePolicyVerify)
+	m.HandleFunc("POST /api/v1/sites/{id}/litehttpd/policy/unlock", s.handlePolicyUnlock)
+	m.HandleFunc("GET /api/v1/litehttpd/firewalld/status", s.handleLitehttpdFirewalldStatus)
+	m.HandleFunc("GET /api/v1/litehttpd/firewalld/metrics", s.handleLitehttpdFirewalldMetrics)
+	m.HandleFunc("POST /api/v1/litehttpd/firewalld/ban", s.handleLitehttpdFirewalldBan)
+	m.HandleFunc("POST /api/v1/litehttpd/firewalld/unban", s.handleLitehttpdFirewalldUnban)
+	m.HandleFunc("POST /api/v1/litehttpd/firewalld/flush", s.handleLitehttpdFirewalldFlush)
+	m.HandleFunc("GET /api/v1/terminal/sessions", s.handleTerminalSessionsList)
+	m.HandleFunc("POST /api/v1/sites/{id}/terminal/ticket", s.handleTerminalTicketIssue)
+	m.HandleFunc("GET /api/v1/sites/{id}/terminal/ws", s.handleTerminalWS)
+
+	// Tamper-evident audit chain, external signed checkpoints & durable jobs ledger (global admin only)
+	m.HandleFunc("GET /api/v1/audit/verify", s.handleAuditVerify)
+	m.HandleFunc("GET /api/v1/audit/logs", s.handleAuditLogs)
+	m.HandleFunc("GET /api/v1/audit/checkpoints", s.handleAuditCheckpointsList)
+	m.HandleFunc("POST /api/v1/audit/checkpoint", s.handleAuditCheckpointCreate)
+	m.HandleFunc("GET /api/v1/jobs", s.handleJobsList)
+	m.HandleFunc("GET /api/v1/jobs/{jobId}", s.handleJobGet)
+
+	// Webhook (NO AUTH REQUIRED — authenticated via X-Hub-Signature-256 HMAC or X-Gitlab-Token)
+	m.HandleFunc("POST /api/v1/sites/{id}/webhooks/git", s.handleGitWebhookSite)
+	m.HandleFunc("POST /api/v1/webhooks/git/{secret}", s.handleGitWebhook)
+	// Server management
+	m.HandleFunc("GET /api/v1/server/metrics", s.handleServerMetrics)
+	m.HandleFunc("GET /api/v1/server/services", s.handleServerServices)
+	m.HandleFunc("POST /api/v1/server/action", s.handleServerAction)
+	m.HandleFunc("GET /api/v1/server/firewall", s.handleFirewallList)
+	m.HandleFunc("POST /api/v1/server/firewall", s.handleFirewallRuleAdd)
+	m.HandleFunc("DELETE /api/v1/server/firewall", s.handleFirewallRuleDelete)
+	m.HandleFunc("PUT /api/v1/server/ssh-port", s.handleSSHPortChange)
+	m.HandleFunc("PUT /api/v1/server/panel-port", s.handlePanelPortChange)
+
+	// CDN / Cache management
+	m.HandleFunc("POST /api/v1/sites/{id}/cdn/purge", s.handleCDNPurge)
+	m.HandleFunc("POST /api/v1/sites/{id}/cdn/cf-purge", s.handleCDNCFPurge)
+	m.HandleFunc("GET /api/v1/sites/{id}/cdn/rules", s.handleCDNRulesList)
+	m.HandleFunc("POST /api/v1/sites/{id}/cdn/rules", s.handleCDNRuleCreate)
+	m.HandleFunc("PUT /api/v1/sites/{id}/cdn/rules/{ruleid}", s.handleCDNRuleUpdate)
+	m.HandleFunc("DELETE /api/v1/sites/{id}/cdn/rules/{ruleid}", s.handleCDNRuleDelete)
+	m.HandleFunc("GET /api/v1/sites/{id}/cdn/stats", s.handleCDNStats)
+}
+
+// --- JSON yardımcıları ---
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, code int, msg string) {
+	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+// decodeBody, istek gövdesini sıkı kurallarla çözer (1 MiB sınır).
+func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decodeBodyLimit(w, r, v, 1<<20)
+}
+
+// decodeBodyLimit decodes a JSON request body with an explicit byte limit and disallows unknown fields.
+func decodeBodyLimit(w http.ResponseWriter, r *http.Request, v any, maxBytes int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeErr(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return false
+		}
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("istek gövdesi: %v", err))
+		return false
+	}
+	return true
+}

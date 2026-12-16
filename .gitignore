@@ -1,0 +1,19 @@
+# Build artifacts
+/bin/
+/dist/
+internal/webui/dist/*
+!internal/webui/dist/.gitkeep
+
+# Node / Frontend
+node_modules/
+web/node_modules/
+.wrangler/
+
+# Runtime / Local state
+*.db
+*.db-shm
+*.db-wal
+.env
+/tmp/
+*.log
+.DS_Store

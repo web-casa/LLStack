@@ -1,0 +1,20 @@
+[Unit]
+Description=LLStack Panel Atomic RPM Upgrade & Rollback Runner
+Documentation=https://github.com/web-casa/LLStack/tree/v2
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/var/lib/llstack-priv/upgrades/pending.env
+# Intentionally NOT PartOf=llstack.service and placed in system.slice so
+# restarting llstack.service / llstack-priv.service never terminates the upgrade runner.
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+Slice=system.slice
+# Invokes /usr/bin/llstack-priv (llstack_priv_exec_t -> native llstack_priv_t domain
+# transition when SELinux is enabled, and works cleanly on SELinux-disabled hosts too).
+ExecStart=/usr/bin/llstack-priv upgrade --env-file /var/lib/llstack-priv/upgrades/pending.env
+TimeoutStartSec=900s
+StandardOutput=journal
+StandardError=journal

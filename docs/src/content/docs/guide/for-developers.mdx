@@ -1,0 +1,43 @@
+---
+title: 独立开发者指南
+description: 面向独立开发者的全栈指南 — 从安装服务器到部署应用、使用 API
+---
+
+import { LinkCard, CardGrid, Aside } from '@astrojs/starlight/components';
+
+<Aside>
+独立开发者通常同时承担 IT 管理员和站点用户的角色。本指南按照从零到上线的完整流程组织。
+</Aside>
+
+## 第一步：准备服务器
+
+<CardGrid>
+  <LinkCard title="安装部署" description="一键安装 LLStack 到 EL9/EL10 服务器" href="/guide/installation/" />
+  <LinkCard title="LiteHttpd 引擎" description="了解 LiteHttpd 的 .htaccess 兼容和性能优势" href="/guide/litehttpd/" />
+</CardGrid>
+
+## 第二步：部署应用
+
+<CardGrid>
+  <LinkCard title="创建站点" description="创建站点、配置 PHP、绑定域名" href="/guide/sites/" />
+  <LinkCard title="WordPress 部署" description="一键安装 WP、Redis Cache、安全加固" href="/guide/wordpress/" />
+  <LinkCard title="数据库" description="创建 MariaDB/PG 数据库、用户管理" href="/guide/databases/" />
+  <LinkCard title="SSL + HTTPS" description="Let's Encrypt 一键签发" href="/guide/ssl/" />
+</CardGrid>
+
+## 第三步：开发工作流
+
+<CardGrid>
+  <LinkCard title="Staging 环境" description="预发布测试 → Push 到生产环境" href="/guide/sites/#staging-环境" />
+  <LinkCard title="API 参考" description="REST API (/api/v1) 端点、Session/CSRF/PAT 认证与响应格式" href="/reference/api/" />
+  <LinkCard title="CLI 工具" description="llstack-ctl 命令行、shell 脚本" href="/reference/cli/" />
+</CardGrid>
+
+## 第四步：运维保障
+
+<CardGrid>
+  <LinkCard title="增量备份" description="restic 自动备份、选择性恢复" href="/guide/backup/" />
+  <LinkCard title="安全配置" description="RBAC、2FA、漏洞扫描" href="/guide/security/" />
+  <LinkCard title="监控" description="系统资源、Redis、cgroup 监控" href="/guide/monitoring/" />
+  <LinkCard title="CDN 加速" description="Cloudflare CDN 一键集成" href="/guide/sites/#cdn-集成-cloudflare" />
+</CardGrid>

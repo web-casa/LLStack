@@ -1,0 +1,105 @@
+# Managed by LLStack Panel — do not edit manually.
+# LiteHTTPD / OpenLiteSpeed vhost bound to systemd-isolated LSAPI worker.
+
+docRoot                   {{ .Docroot }}/
+vhDomain                  {{ .Domain }}
+{{- if .AliasesLine }}
+vhAliases                 {{ .AliasesLine }}
+{{- end }}
+enableGzip                {{ .EnableGzip }}
+
+index  {
+  useServer               0
+  indexFiles              {{ .IndexFiles }}
+}
+
+htAccess  {
+  allowOverride           31
+  accessFileName          .htaccess
+}
+
+errorlog {{ .LogDir }}/error.log {
+  useServer               0
+  logLevel                ERROR
+  rollingSize             10M
+}
+
+accesslog {{ .LogDir }}/access.log {
+  useServer               0
+  rollingSize             10M
+}
+
+scripthandler  {
+  add                     lsapi:{{ .LSAPIName }} php
+}
+
+extprocessor {{ .LSAPIName }} {
+  type                    lsapi
+  address                 {{ .LSAPISock }}
+  maxConns                35
+  initTimeout             60
+  retryTimeout            0
+  persistConn             1
+  respBuffer              0
+  autoStart               0
+  backlog                 100
+  instances               1
+}
+
+rewrite  {
+  enable                  1
+  autoLoadHtaccess        1
+{{- if .TLSRedirect }}
+  rules                   <<<END_rules
+RewriteCond %{HTTPS} !=on
+RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
+RewriteRule ^(.*)$ https://%{HTTP_HOST}$1 [R=301,L]
+END_rules
+{{- end }}
+}
+
+{{- range .ProxyApps }}
+extprocessor {{ .Name }} {
+  type                    proxy
+  address                 127.0.0.1:{{ .Port }}
+  maxConns                100
+  initTimeout             60
+  retryTimeout            0
+  respBuffer              0
+}
+
+context {{ .Path }} {
+  type                    proxy
+  handler                 {{ .Name }}
+  addDefaultCharset       off
+}
+{{- end }}
+
+context /.well-known/acme-challenge/ {
+  type                    NULL
+  location                /var/lib/llstack/acme/
+  allowBrowse             1
+}
+
+{{- if .WAF }}
+module mod_security {
+  modsecurity  on
+  modsecurity_rules <<<END_rules
+Include /usr/local/lsws/conf/modsec/owasp-crs.conf
+END_rules
+}
+{{- end }}
+
+{{- if .SSL }}
+vhssl  {
+  keyFile                 {{ .SSL.KeyPath }}
+  certFile                {{ .SSL.CertPath }}
+  certChain               1
+  sslProtocol             24
+  enableECDHE             1
+  renegProtection         1
+  sslSessionCache         1
+  enableSpdy              15
+  enableStapling          1
+}
+{{- end }}

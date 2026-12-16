@@ -1,0 +1,59 @@
+---
+title: Backup & Restore (v2.0)
+description: XChaCha20-Poly1305 AEAD encrypted backups, separated Ed25519 signing, restore rehearsals, and live restore
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+## Overview
+
+LLStack Panel v2.0 includes a built-in pure-Go encrypted backup engine (no `restic` dependency) using **Encrypt-then-Upload** and **Separated Ed25519 Signing**:
+
+- **Chunked AEAD Encryption**: XChaCha20-Poly1305 (64 KiB chunks with per-chunk nonces and AAD) ensures `.apbk` artifacts on local disk or S3 / Cloudflare R2 never contain plaintext.
+- **Separated Ed25519 Signing**: Each backup writes a signed `.apbk.sig.json` manifest backed by `/var/lib/llstack/keys/backup-signing-keyring.json` (`0600`), supporting versioned key rotation while still verifying historical backups.
+- **Backup Scopes**: `full` (site files + site databases), `files`, or `db`.
+- **Storage Targets**: Local disk (`/var/lib/llstack/backups`) and S3-compatible object storage (AWS S3, Cloudflare R2, MinIO) with automated retention pruning.
+
+<Aside type="caution">
+Keep offline backups of `/var/lib/llstack/keys/master.key` (AEAD decryption key) and `/var/lib/llstack/keys/backup-signing-keyring.json` (Ed25519 signing keyring). Without `master.key`, encrypted `.apbk` archives cannot be decrypted.
+</Aside>
+
+## Creating & Scheduling Backups
+
+### On-Demand Backups
+
+From the **Backups** page, choose a site, backup kind (`full`, `files`, or `db`), and destination (`local` or `s3`). Only one backup or restore operation may run per site at a time.
+
+### Scheduled Backups
+
+- **Global Schedule**: Administrators can configure a global daily/weekly backup window under **Settings → Automatic Backup (Global)**.
+- **Per-Site Schedule**: Individual sites can define custom schedules from the Backup modal.
+- Stale `running` records from abrupt restarts are automatically recovered on startup.
+
+## Non-Destructive Restore Rehearsal
+
+Before restoring live production state, run a **Rehearsal** (`POST /api/v1/sites/{id}/backups/{backupId}/rehearse`):
+
+1. Verifies the Ed25519 manifest signature and SHA-256 digest of the `.apbk` archive;
+2. Streams through XChaCha20-Poly1305 AEAD decryption to validate every chunk tag;
+3. Validates tar archive entries (rejecting path traversal, symlinks, and hardlinks) and SQL headers in isolation;
+4. Persists **RPO / RTO** verification evidence to SQLite and the hash-chained audit log **without mutating live site files or databases**.
+
+## Live Restore
+
+Live restore (`POST /api/v1/sites/{id}/backups/{backupId}/restore`) requires an explicit confirmation token (`{"confirm":"RESTORE-BACKUP-<id>"}`) and operates strictly **fail-closed**:
+
+1. **Verification Phase**: Validates tenant ownership, Ed25519 signature, AEAD ciphertext integrity, tar path/link safety, and site-owned database targets BEFORE touching live files or databases.
+2. **Replay Phase**: Extracts files via `llstack-priv` inside the site's `os.Root` as `www-<site>`, replays SQL sections strictly into site-owned databases, and reports `files_restored`, `files_count`, `bytes_restored`, `dbs_restored`, and `duration_ms`.
+
+## Panel SQLite Database Backup
+
+Back up and verify the panel's own SQLite database (`/var/lib/llstack/llstack.db`) safely under WAL mode via CLI:
+
+```bash
+# WAL-safe online snapshot via VACUUM INTO
+sudo -u llstack llstack-ctl db-backup --out /var/lib/llstack/backups/panel-$(date +%F).db
+
+# Integrity and foreign-key verification
+sudo -u llstack llstack-ctl db-check
+```

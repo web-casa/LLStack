@@ -1,0 +1,15 @@
+[Unit]
+Description=LLStack Privileged Helper Socket
+Documentation=https://github.com/web-casa/LLStack/tree/v2
+
+[Socket]
+ListenStream=/run/llstack/priv.sock
+SocketUser=root
+SocketGroup=llstack
+SocketMode=0660
+DirectoryMode=0755
+Accept=no
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

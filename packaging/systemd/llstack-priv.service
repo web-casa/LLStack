@@ -1,0 +1,27 @@
+[Unit]
+Description=LLStack Privileged System Helper
+Documentation=https://github.com/web-casa/LLStack/tree/v2
+Requires=llstack-priv.socket
+After=llstack-priv.socket
+
+[Service]
+Type=simple
+User=root
+Group=root
+Slice=llstack.slice
+ExecStart=/usr/bin/llstack-priv --socket /run/llstack/priv.sock --panel-user llstack --priv-log /var/log/llstack-priv/priv.log --registry /var/lib/llstack-priv/registry.json
+Restart=on-failure
+RestartSec=2s
+LimitNOFILE=65536
+UMask=0077
+
+# Baseline hardening compatible with host orchestration (useradd/systemctl/firewall-cmd/lswsctrl)
+ProtectHome=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes
+
+[Install]
+WantedBy=multi-user.target

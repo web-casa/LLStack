@@ -1,0 +1,10 @@
+[Unit]
+Description=LLStack Panel Tenant Sites Slice
+Documentation=https://github.com/web-casa/LLStack/tree/v2
+Before=slices.target
+
+[Slice]
+CPUAccounting=yes
+MemoryAccounting=yes
+TasksAccounting=yes
+IOAccounting=yes

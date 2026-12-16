@@ -1,0 +1,217 @@
+---
+title: Changelog
+description: LLStack panel version history
+---
+
+## v2.0.0 (Pure-Go Rewrite · EL9/EL10 · LiteHTTPD)
+
+### Major Architecture Upgrade
+
+- **Pure-Go Single Binary + Privilege-Separated Helper**: Replaces the legacy v1 Python/Flask stack with Go 1.27 (`CGO_ENABLED=0`) `/usr/bin/llstack` (embedded Vue 3 SPA) and `/usr/bin/llstack-priv` (Unix socket `SO_PEERCRED`, per-site `www-<site>` UID, systemd slice cgroups, and `os.Root` confinement).
+- **Native LiteHTTPD Integration**: Built-in `.htaccess` strict auditing (`litehttpd-audit --strict`), policy explain, 5D BotChallenge / ALTCHA v1, Ed25519 policy signing, ModSec Bridge, and AI Policy center.
+- **EL9 / EL10 RPMs & SELinux Enforcing Zero-AVC**: Distributed via GPG-signed `llstack` + `llstack-selinux` RPMs validated at zero AVCs on Rocky/Alma/RHEL 9 & 10.
+- **Standalone Pure-Go SFTP Server (`:2222`)**: Virtual Argon2id + SSH public key SFTP accounts routed directly through `llstack-priv` without touching host `/etc/ssh/sshd_config.d`.
+- **Signed Encrypted Backups & Real Restore**: XChaCha20-Poly1305 AEAD encryption, separated Ed25519 signing keyring, non-destructive restore rehearsal (RPO/RTO evidence), and fail-closed live files + database restore.
+- **Security Hardening**: Hash-chained tamper-evident audit trail with external signed checkpoints, opt-in sandboxed Web Terminal (OFF by default), strict CSRF + encrypted secrets at rest, and secret-free Git webhook endpoint (`POST /api/v1/sites/{id}/webhooks/git` with HMAC/Token verification).
+- **v1 → v2 Migration Pipeline**: Built-in `llstack-ctl migrate-v1` (`inspect` / `dry-run` / `apply`).
+
+---
+
+> Entries below document the historical **Legacy v1 (Python/Flask)** releases for archival reference.
+
+## v0.8.4 (Legacy v1)
+
+### Security (HIGH-severity fixes)
+
+- **Monitoring endpoints admin-only** — `/api/monitoring/*` restricted (was accessible to any authenticated user)
+- **System stats filtered for non-admin** — only returns own resource counts
+- **Terminal blocks viewer role** — prevents viewers from getting a shell
+- **DB lookup correctness** — backup/restore/restic/clone/staging now constrain by site owner + oldest (site_id was not unique, `LIMIT 1` could target wrong DB)
+- **delete_database hardened** — 3-layer fail-safe (wp-config.php → FK linkage → naming convention)
+- **WP install_quick permission** — `db_id` requires `_can_access_db(write=True)`
+- **Backup restore uses stored db_name** — new `backups.db_name` column
+- **Auto-backup fixed** — moved to root crontab (user crontab couldn't write `/var/log`)
+- **Staging fixed** — `_find_staging_dbs` uses FK + wp-config.php (domain derivation was silently skipping DB sync)
+- **Site delete staging DB** — uses `site_id` FK
+
+### Data Safety
+
+- **Remote DB password encryption** — AES-256-GCM with `enc:` prefix
+- **Robust wp-config.php parsing** — catches OSError
+- **Independent auto-backup script** — iterates active sites, resolves DB via FK + wp-config.php
+
+### Frontend UX
+
+- **20+ silent error handlers** — service restart, install, backup, clone, restore etc. show alerts on failure
+- **Service restart loading state** — spinner + success/failure feedback
+- **Version check field name fix** — frontend was reading `latest` but API returns `stable`
+- **Version check error display** — shows reason for network failures
+
+### PHP Extension UI Redesign
+
+- Three-layer selector: installed (read-only) + recommended (grouped) + search (REMI cache)
+- PHP `/versions` stays `@require_auth` (non-admin site ops need it)
+- Extension search endpoint admin-only
+- Extension cache fully invalidated after install
+
+### llstack-ctl Unified CLI
+
+- 9 modules, 32 subcommands
+- Colored output + secure password handling + destructive op confirmations
+- `--yes` flag for automation
+- Symlink resolution via `readlink -f`
+- Redis password via temp file (not sudo env)
+
+### Engine & Script Fixes
+
+- MySQL RPM auto-version adaptation
+- PostgreSQL versioned unit detection (`postgresql-{18..14}-server`)
+- MariaDB GPG key updated to `supplychain.mariadb.com`
+- Full MySQL/MariaDB/Percona triple engine support
+- Redis/Valkey dual support end-to-end
+- db-create.sh SQL injection fix (backslash escape)
+- wp-auto-update-check.sh runs as site user + input validation
+
+### Install UX
+
+- install.sh uses public IP (3-service fallback: ipify / ifconfig.me / icanhazip)
+
+### Cache Coherency
+
+- 30s TTL + thread lock on detection functions
+- Auto-invalidate on Setup Wizard install + service install complete
+
+---
+
+## v0.8.3
+
+### New Features
+
+- **llstack-ctl Unified CLI** — 9 modules, 32 subcommands (site/php/db/redis/wordpress/backup/ssl/user/system), colored output, secure password handling, destructive operation confirmations
+- **Post-Setup Service Install** — Install additional database engines and Redis after initial setup wizard
+- **PHP Extension Management** — Install REMI PHP extensions from the panel UI with loading state and error feedback
+- **WP Auto-Update Execution** — System cron executes updates with pre-backup + auto-rollback on failure + HTTP health check
+- **Site Delete Database Option** — Optional database deletion when removing a site (confirmation dialog)
+- **Redis Delete Dependency Check** — Scans wp-content for Redis plugins before deletion, requires confirmation
+- **Remote DB Password Encryption** — AES-256-GCM encrypted storage (PyCryptodome)
+
+### Database Engine Compatibility
+
+- **Full MySQL/MariaDB/Percona support** — unified detection, script engine mapping, three-level CREATE USER fallback
+- **Redis/Valkey dual support** — CLI, systemd, monitoring, notifications all compatible
+- **Optimizer engine-aware** — query_cache only for MariaDB, correct service unit for restart
+
+### Version Updates
+
+- MySQL 9.4→9.6, PHP 8.1 EOL, Node.js 20→22 LTS, MariaDB GPG key, PostgreSQL aarch64
+
+### RBAC Hardening (7-round Codex Review)
+
+- Terminal blocks viewer role, monitoring admin-only, system stats filtered for non-admin
+- Unified `can_access_site()` across 7 modules, DB permission cascade via site_id FK
+- Backup schedule admin-only, cron writes ownership-only
+
+### Security Fixes
+
+- SQL injection fix in db-create.sh, firewall port protection with range detection
+- Protected system databases, Adminer SSO fail-closed decryption
+- wp-auto-update runs as site user (not root)
+
+---
+
+## v0.8.1
+
+### Improvements
+
+- **File Manager Security** — file manager restricted to site document root directories only, with symlink escape protection
+
+### Database
+
+- **MySQL 9.4 Innovation** support added
+- MariaDB, MySQL, and Percona Server are now mutually exclusive (one at a time)
+- PostgreSQL coexists with any MySQL-compatible engine
+- One version per engine enforced
+
+---
+
+## v0.8.0
+
+### New Features
+
+- **Enhanced Setup Wizard** — now includes timezone configuration, Swap setup for low-memory servers, ACME email, Panel SSL, and PHP extensions advanced option
+- **Mandatory Security Baseline** — WP-CLI and automatic security updates (dnf-automatic) are now installed by default during setup
+
+---
+
+## v0.7.0
+
+### New Features
+
+- **Staging Environment** — one-click staging site creation with Push/Pull (all/files/database modes), automatic `wp search-replace` for WordPress domain replacement
+- **CDN Integration (Cloudflare)** — API Token + Zone ID setup, cache purge, CDN removal
+- **Wordfence CVE Database** — vulnerability scanning powered by Wordfence Intelligence with CVSS scores, CVE IDs, and severity levels (Critical/High/Medium/Low)
+- **Auto-Update Schedule** — daily/weekly/monthly auto-updates for WordPress core, plugins, and themes with auto-rollback on failure
+- **RBAC Multi-User** — 4 roles (Owner/Admin/Developer/Viewer), site-level permissions, plan quotas (max_sites/max_databases/disk_quota)
+- **Automated Backup Schedule** — configurable frequency (1h/3h/6h/12h/24h) via cron
+- **Selective Restore** — restore mode: all / files only / database only
+- **Redis ACL Management** — create and manage Redis ACL users
+
+### Fixes
+
+- Fixed staging push not replacing serialized URLs in WordPress database
+- Fixed CDN purge timeout on large zones
+- Fixed auto-update rollback not restoring database
+- Fixed RBAC viewer role able to access terminal endpoint
+
+---
+
+## v0.6.0
+
+### New Features
+
+- **Incremental Backup** — restic-based with dedup + AES-256 encryption + multi-backend
+- **LSCache Configuration** — per-site cache enable/disable, TTL, private cache, purge
+- **WordPress Security Scan** — check plugins/themes for known vulnerabilities
+- **disable_functions UI** — per-site PHP dangerous function blocking
+- **In-app Upgrade** — one-click panel upgrade with double confirmation
+- **Service Upgrade** — MariaDB/PostgreSQL/Redis minor version upgrades
+- **Redis Monitoring** — memory/connections/hit rate history
+- **cgroup Pressure Monitoring** — CPU/memory/IO pressure metrics
+- **CI/CD** — GitHub Actions automated testing
+
+### Fixes
+
+- Fixed 7 scripts using non-existent `lswsctrl configtest`
+- Fixed acme.sh path discovery
+- Fixed remote Redis password exposure
+- Fixed PHP install missing php-cli package
+- Fixed WordPress scan only searching /home
+
+---
+
+## v0.5.0
+
+### New Features
+
+- **WordPress Toolkit** — 24 endpoints for complete WP management
+- **Database Enhancements** — import/export/clone/maintenance/Adminer SSO
+- **Remote Database Support** — connect to cloud MySQL/PostgreSQL/Redis
+- **Site Security** — per-site phpIniOverride, custom config insertion points
+- **SSL Enhancements** — per-vhost SNI, force-HTTPS, cert upload
+- **Version Check** — panel update detection
+- **Structured Logging** — JSON format + X-Request-ID
+
+### Security
+
+- 12 security review rounds, ~63 fixes
+
+---
+
+## v0.4.0
+
+- Core backend functionality (Phase 1-5)
+- Multi-PHP management (REMI + php-litespeed)
+- Site management + LiteHttpd vhost configuration
+- User management + RBAC
+- File manager, cron jobs, system monitoring
+- React 19 + Radix UI frontend

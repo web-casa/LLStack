@@ -1,0 +1,33 @@
+---
+title: IT Admin Guide
+description: Server installation, configuration, and operations guide for IT administrators
+---
+
+import { LinkCard, CardGrid } from '@astrojs/starlight/components';
+
+This guide is for **IT administrators** responsible for server setup, configuration, and daily operations.
+
+## Get Started
+
+<CardGrid>
+  <LinkCard title="Installation" description="Requirements, one-click install, Setup Wizard" href="/en/guide/installation/" />
+  <LinkCard title="LiteHttpd Engine" description="80+ .htaccess directives, benchmarks, LSAPI" href="/en/guide/litehttpd/" />
+</CardGrid>
+
+## Service Configuration
+
+<CardGrid>
+  <LinkCard title="PHP Management" description="Multi-version install, php.ini, extensions" href="/en/guide/php/" />
+  <LinkCard title="SSL Certificates" description="Let's Encrypt auto-issue, manual upload, force HTTPS" href="/en/guide/ssl/" />
+  <LinkCard title="Security" description="RBAC roles, ALTCHA, 2FA, audit logging" href="/en/guide/security/" />
+  <LinkCard title="Monitoring" description="CPU/memory/disk, Redis trends, cgroup pressure" href="/en/guide/monitoring/" />
+</CardGrid>
+
+## Operations
+
+<CardGrid>
+  <LinkCard title="Backup Configuration" description="restic incremental backup, scheduling, retention" href="/en/guide/backup/" />
+  <LinkCard title="Migration" description="From BT Panel / CyberPanel / cPanel / Apache" href="/en/guide/migration/" />
+  <LinkCard title="CLI Reference" description="llstack-ctl, shell scripts, file paths" href="/en/reference/cli/" />
+  <LinkCard title="Troubleshooting" description="Common issues, log locations, service restart" href="/en/reference/troubleshooting/" />
+</CardGrid>

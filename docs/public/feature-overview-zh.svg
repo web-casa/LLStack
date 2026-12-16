@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 760 560" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif">
+  <style>
+    .t  { font-size: 14px; font-weight: 400; fill: #2C2C2A; }
+    .ts { font-size: 12px; font-weight: 400; fill: #5F5E5A; }
+    .th { font-size: 14px; font-weight: 500; fill: #2C2C2A; }
+    .title   { font-size: 20px; font-weight: 600; fill: #2C2C2A; }
+    .eyebrow { font-size: 10px; font-weight: 500; fill: #888780; letter-spacing: 1.2px; }
+    .c-gray   > rect { fill: #F1EFE8; stroke: #5F5E5A; stroke-width: 0.5; }
+    .c-gray   .th { fill: #444441; } .c-gray   .ts { fill: #5F5E5A; }
+    .c-amber  > rect { fill: #FAEEDA; stroke: #854F0B; stroke-width: 0.5; }
+    .c-amber  .th { fill: #633806; } .c-amber  .ts { fill: #854F0B; }
+    .c-teal   > rect { fill: #E1F5EE; stroke: #0F6E56; stroke-width: 0.5; }
+    .c-teal   .th { fill: #085041; } .c-teal   .ts { fill: #0F6E56; }
+    .c-coral  > rect { fill: #FAECE7; stroke: #993C1D; stroke-width: 0.5; }
+    .c-coral  .th { fill: #712B13; } .c-coral  .ts { fill: #993C1D; }
+    @media (prefers-color-scheme: dark) {
+      .t, .th { fill: #F1EFE8; } .ts { fill: #B4B2A9; } .title { fill: #F1EFE8; } .eyebrow { fill: #888780; }
+      .c-gray   > rect { fill: #444441; stroke: #B4B2A9; } .c-gray .th { fill: #F1EFE8; } .c-gray .ts { fill: #D3D1C7; }
+      .c-amber  > rect { fill: #633806; stroke: #EF9F27; } .c-amber .th { fill: #FAC775; } .c-amber .ts { fill: #EF9F27; }
+      .c-teal   > rect { fill: #085041; stroke: #5DCAA5; } .c-teal .th { fill: #9FE1CB; } .c-teal .ts { fill: #5DCAA5; }
+      .c-coral  > rect { fill: #712B13; stroke: #F0997B; } .c-coral .th { fill: #F5C4B3; } .c-coral .ts { fill: #F0997B; }
+    }
+  </style>
+
+  <text x="380" y="28" text-anchor="middle" class="title">LLStack 功能全景</text>
+
+  <!-- 核心服务 -->
+  <text x="20" y="60" class="eyebrow">核心服务</text>
+  <g class="c-amber" transform="translate(20,72)">
+    <rect width="136" height="64" rx="6"/>
+    <text x="68" y="24" text-anchor="middle" class="th">LiteHttpd 引擎</text>
+    <text x="68" y="42" text-anchor="middle" class="ts">80+ .htaccess 指令</text>
+    <text x="68" y="56" text-anchor="middle" class="ts">2.5 倍 Apache 性能</text>
+  </g>
+  <g class="c-gray" transform="translate(164,72)">
+    <rect width="136" height="64" rx="6"/>
+    <text x="68" y="24" text-anchor="middle" class="th">PHP 多版本</text>
+    <text x="68" y="42" text-anchor="middle" class="ts">7.4 ~ 8.4 REMI</text>
+    <text x="68" y="56" text-anchor="middle" class="ts">LSAPI 协议</text>
+  </g>
+  <g class="c-gray" transform="translate(308,72)">
+    <rect width="136" height="64" rx="6"/>
+    <text x="68" y="24" text-anchor="middle" class="th">数据库管理</text>
+    <text x="68" y="42" text-anchor="middle" class="ts">MariaDB / PG</text>
+    <text x="68" y="56" text-anchor="middle" class="ts">导入 / 导出 / 克隆</text>
+  </g>
+  <g class="c-gray" transform="translate(452,72)">
+    <rect width="136" height="64" rx="6"/>
+    <text x="68" y="24" text-anchor="middle" class="th">Redis 管理</text>
+    <text x="68" y="42" text-anchor="middle" class="ts">对象缓存</text>
+    <text x="68" y="56" text-anchor="middle" class="ts">ACL 权限管理</text>
+  </g>
+  <g class="c-gray" transform="translate(596,72)">
+    <rect width="144" height="64" rx="6"/>
+    <text x="72" y="24" text-anchor="middle" class="th">SSL 证书</text>
+    <text x="72" y="42" text-anchor="middle" class="ts">Let's Encrypt</text>
+    <text x="72" y="56" text-anchor="middle" class="ts">自动签发和续期</text>
+  </g>
+
+  <!-- WordPress 工具箱 -->
+  <text x="20" y="164" class="eyebrow">WordPress 工具箱</text>
+  <g class="c-amber" transform="translate(20,176)">
+    <rect width="720" height="76" rx="6"/>
+    <text x="20" y="22" class="th">WordPress 工具箱 — 24 个 API 端点</text>
+    <text x="20" y="40" class="ts">一键安装 · 插件/主题管理 · SSO 免密登录 · Redis 对象缓存</text>
+    <text x="20" y="56" class="ts">Wordfence CVE 漏洞扫描 (33,000+ CVE, CVSS 评分) · Smart Update</text>
+    <text x="20" y="70" class="ts">自动更新调度 · 失败自动回滚 · 预发布环境安全更新</text>
+  </g>
+
+  <!-- 运维功能 -->
+  <text x="20" y="280" class="eyebrow">运维功能</text>
+  <g class="c-teal" transform="translate(20,292)">
+    <rect width="172" height="64" rx="6"/>
+    <text x="86" y="24" text-anchor="middle" class="th">Staging 环境</text>
+    <text x="86" y="42" text-anchor="middle" class="ts">一键克隆</text>
+    <text x="86" y="56" text-anchor="middle" class="ts">Push / Pull 同步</text>
+  </g>
+  <g class="c-teal" transform="translate(200,292)">
+    <rect width="172" height="64" rx="6"/>
+    <text x="86" y="24" text-anchor="middle" class="th">增量备份</text>
+    <text x="86" y="42" text-anchor="middle" class="ts">restic 去重 + AES-256</text>
+    <text x="86" y="56" text-anchor="middle" class="ts">定时调度 · 选择性恢复</text>
+  </g>
+  <g class="c-teal" transform="translate(380,292)">
+    <rect width="172" height="64" rx="6"/>
+    <text x="86" y="24" text-anchor="middle" class="th">CDN (Cloudflare)</text>
+    <text x="86" y="42" text-anchor="middle" class="ts">一键配置</text>
+    <text x="86" y="56" text-anchor="middle" class="ts">缓存清除</text>
+  </g>
+  <g class="c-teal" transform="translate(560,292)">
+    <rect width="180" height="64" rx="6"/>
+    <text x="90" y="24" text-anchor="middle" class="th">系统监控</text>
+    <text x="90" y="42" text-anchor="middle" class="ts">CPU / 内存 / 磁盘</text>
+    <text x="90" y="56" text-anchor="middle" class="ts">Redis 趋势 · cgroup</text>
+  </g>
+
+  <!-- 安全防护 -->
+  <text x="20" y="384" class="eyebrow">安全防护</text>
+  <g class="c-coral" transform="translate(20,396)">
+    <rect width="720" height="56" rx="6"/>
+    <text x="20" y="22" class="th">RBAC 4 角色权限 · 站点级权限分配 · Plan 资源配额</text>
+    <text x="20" y="42" class="ts">ALTCHA PoW 防暴力破解 · 2FA 双因素 · JWT · 审计日志 · disable_functions</text>
+  </g>
+
+  <!-- 基础设施 -->
+  <text x="20" y="480" class="eyebrow">基础设施</text>
+  <g class="c-gray" transform="translate(20,492)">
+    <rect width="232" height="52" rx="6"/>
+    <text x="116" y="22" text-anchor="middle" class="th">文件管理 · 在线终端</text>
+    <text x="116" y="40" text-anchor="middle" class="ts">编辑 · 上传 · WebSocket PTY</text>
+  </g>
+  <g class="c-gray" transform="translate(260,492)">
+    <rect width="232" height="52" rx="6"/>
+    <text x="116" y="22" text-anchor="middle" class="th">定时任务 · 防火墙 · 日志</text>
+    <text x="116" y="40" text-anchor="middle" class="ts">Cron 管理 · firewalld · 轮转</text>
+  </g>
+  <g class="c-gray" transform="translate(500,492)">
+    <rect width="240" height="52" rx="6"/>
+    <text x="120" y="22" text-anchor="middle" class="th">Apache 迁移 · 应用商店</text>
+    <text x="120" y="40" text-anchor="middle" class="ts">confconv 一键迁移 · WP / Laravel</text>
+  </g>
+
+  <!-- 图例 -->
+  <g transform="translate(140,556)">
+    <rect x="0" y="-8" width="10" height="10" rx="2" fill="#FAEEDA" stroke="#854F0B" stroke-width="0.5"/>
+    <text x="14" y="1" class="ts">核心 / 亮点</text>
+    <rect x="80" y="-8" width="10" height="10" rx="2" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.5"/>
+    <text x="94" y="1" class="ts">运维功能</text>
+    <rect x="160" y="-8" width="10" height="10" rx="2" fill="#FAECE7" stroke="#993C1D" stroke-width="0.5"/>
+    <text x="174" y="1" class="ts">安全防护</text>
+    <rect x="240" y="-8" width="10" height="10" rx="2" fill="#F1EFE8" stroke="#5F5E5A" stroke-width="0.5"/>
+    <text x="254" y="1" class="ts">基础设施</text>
+  </g>
+</svg>

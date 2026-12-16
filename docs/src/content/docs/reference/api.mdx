@@ -1,0 +1,98 @@
+---
+title: API 参考 (v2.0)
+description: LLStack Panel v2.0 REST API（/api/v1）参考文档
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+## 概述
+
+LLStack Panel v2.0 的全部 REST API 均挂载在 `/api/v1` 前缀下，直接返回 JSON 对象/数组；错误时返回标准 HTTP 状态码与 `{"error": "..."}`。
+
+### 认证方式
+
+1. **浏览器会话（推荐）**：调用 `POST /api/v1/auth/login` 获取 `HttpOnly` Session Cookie 与 `csrf_token`，所有写请求（`POST`/`PUT`/`PATCH`/`DELETE`）必须在请求头携带 `X-CSRF-Token`。
+2. **自动化令牌（PAT）**：在设置页签发 Personal Access Token，请求头携带：
+
+```http
+Authorization: Bearer ap_<token>
+```
+
+## 核心端点列表
+
+### 认证与账户 (`/api/v1/auth`)
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/api/v1/auth/login` | 登录并创建会话（支持 TOTP 与 CAPTCHA） |
+| POST | `/api/v1/auth/logout` | 退出登录并销毁当前会话 |
+| GET | `/api/v1/auth/me` | 获取当前登录用户及角色信息 |
+| POST | `/api/v1/auth/change-password` | 修改密码（同时吊销其他活跃会话） |
+| POST | `/api/v1/auth/change-username` | 修改用户名 |
+| GET | `/api/v1/auth/mfa/start` | 生成 TOTP 密钥与 `otpauth://` URI |
+| POST | `/api/v1/auth/mfa/enable` | 校验验证码并启用 2FA |
+| POST | `/api/v1/auth/mfa/disable` | 校验密码与 TOTP 后关闭 2FA |
+| GET / POST | `/api/v1/auth/pat` | 列出 / 创建 PAT（默认 90 天过期） |
+| DELETE | `/api/v1/auth/pat/{id}` | 吊销指定 PAT |
+
+### 站点、文件与分片上传 (`/api/v1/sites`, `/api/v1/upload`)
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET / POST | `/api/v1/sites` | 列出 / 创建站点（PHP / Node.js） |
+| DELETE | `/api/v1/sites/{id}` | 删除站点及相关隔离资源 |
+| PUT | `/api/v1/sites/{id}/limits` | 更新站点 cgroup 与磁盘配额 |
+| GET / PUT | `/api/v1/sites/{id}/files/content` | 读取 / 乐观锁写入站点文件 |
+| GET | `/api/v1/sites/{id}/files` | 列举站点目录内容 |
+| POST | `/api/v1/upload/{init,chunk,finalize,abort}` | 带站点归属校验的分片上传 |
+| POST | `/api/v1/sites/{id}/archive` | 站内 zip / tar.gz 打包与安全解压 |
+
+### 数据库与 Valkey/Redis
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/v1/databases/engines` | 查询 MariaDB / MySQL / Percona / PostgreSQL 引擎状态 |
+| GET / POST / DELETE | `/api/v1/sites/{id}/databases` | 列出 / 创建 / 删除站点数据库 |
+| POST | `/api/v1/sites/{id}/databases/{db}/query` | 只读 SQL 控制台查询 |
+| GET / POST / DELETE | `/api/v1/sites/{id}/redis` | 管理单站点隔离 Valkey/Redis 实例 |
+
+### 独立纯 Go SFTP (`/api/v1/sites/{id}/sftp`)
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/v1/sites/{id}/sftp` | 列出站点 SFTP 账号 |
+| POST | `/api/v1/sites/{id}/sftp` | 创建 SFTP 账号（返回一次性密码、`login_username` 与端口 `2222`，可选 `ssh_pubkey`） |
+| DELETE | `/api/v1/sites/{id}/sftp/{username}` | 删除站点 SFTP 账号 |
+
+### 加密签名备份、演练与恢复 (`/api/v1/sites/{id}/backups`)
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/v1/sites/{id}/backups` | 列出站点备份历史 |
+| POST | `/api/v1/sites/{id}/backups/run` | 执行 AEAD 加密 + Ed25519 签名备份（`files` / `db` / `full`，支持 `local` / `s3`） |
+| POST | `/api/v1/sites/{id}/backups/{backupId}/rehearse` | 执行非破坏性沙箱恢复演练并记录 RPO/RTO |
+| POST | `/api/v1/sites/{id}/backups/{backupId}/restore` | 先完整验签解密检查，再执行真实文件/数据库恢复（需携带 `{"confirm":"RESTORE-BACKUP-<id>"}`） |
+| GET | `/api/v1/backups/signing-key` | 管理员查看当前 Ed25519 签名公钥与密钥版本 |
+| POST | `/api/v1/backups/signing-key/rotate` | 管理员轮换独立 Ed25519 签名密钥环 |
+
+### LiteHTTPD 原生集成、Git Webhook 与 Staging
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/api/v1/sites/{id}/litehttpd/audit` | 对站点 `.htaccess` 运行 `litehttpd-audit --strict --json` |
+| POST | `/api/v1/sites/{id}/litehttpd/policy/sign` | 签发 Ed25519 策略签名（自动拒绝 `DetectionOnly`） |
+| POST | `/api/v1/sites/{id}/webhooks/git` | Git Webhook 自动部署（推荐，URL 不含密钥；强制校验 `X-Hub-Signature-256` HMAC 或 `X-Gitlab-Token` 及防重放；兼容旧路径 `/api/v1/webhooks/git/{secret}`） |
+| GET / POST / DELETE | `/api/v1/sites/{id}/staging` | 管理站点 Staging 环境（按 `production_site_id` 严格租户隔离） |
+
+### 系统设置、审计与监控（仅管理员）
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET / POST | `/api/v1/settings` | 管理员读写全局配置（`captcha_secret` 加密存储，响应仅返回 `has_captcha_secret`） |
+| GET | `/api/v1/settings/public` | 公开配置（版本、Commit、AGPL 源码地址、前端 Captcha SiteKey） |
+| GET | `/api/v1/server/{metrics,services,firewall}` | 服务器监控、系统服务与 `firewalld` 规则 |
+| GET | `/api/v1/audit/{logs,verify,checkpoints}` | 查询审计日志、校验哈希链完整性、列出外部签名检查点（`POST /api/v1/audit/checkpoint` 创建检查点） |
+
+<Aside type="tip">
+所有写操作均会生成带 `X-Request-ID` 的审计记录；对于高危操作（如防火墙清空、备份恢复），API 要求显式确认令牌。
+</Aside>

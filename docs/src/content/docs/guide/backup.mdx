@@ -1,0 +1,59 @@
+---
+title: 备份与恢复 (v2.0)
+description: XChaCha20-Poly1305 AEAD 加密备份、独立 Ed25519 签名、非破坏性恢复演练与真实恢复
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+## 概述
+
+LLStack Panel v2.0 内置纯 Go 加密备份引擎（无需额外安装 `restic`），采用 **先加密后落盘/上传（Encrypt-then-Upload）** 与 **独立密钥环签名（Separated Ed25519 Signing）** 机制：
+
+- **分块 AEAD 加密**：使用 XChaCha20-Poly1305（64 KiB 分块，独立 nonce 与关联数据绑定），落盘与上传至 S3 / Cloudflare R2 的 `.apbk` 文件绝不包含明文。
+- **独立 Ed25519 签名**：每次备份自动生成 `.apbk.sig.json` 签名清单，签名私钥独立存放于 `/var/lib/llstack/keys/backup-signing-keyring.json`（`0600`），支持版本化密钥轮换且兼容校验历史备份。
+- **备份范围**：支持 `full`（站点文件 + 关联数据库）、`files`（仅站点文件）、`db`（仅关联数据库）。
+- **存储后端**：支持本地存储（`/var/lib/llstack/backups`）与兼容 S3 协议的对象存储（AWS S3、Cloudflare R2、MinIO 等），支持自动保留策略。
+
+<Aside type="caution">
+请妥善离线保管 `/var/lib/llstack/keys/master.key`（AEAD 解密密钥）与 `/var/lib/llstack/keys/backup-signing-keyring.json`（Ed25519 签名密钥环）。丢失主密钥将无法解密历史 `.apbk` 备份文件。
+</Aside>
+
+## 创建与调度备份
+
+### 即时备份
+
+在 **备份** 页面选择站点、备份类型（`full` / `files` / `db`）与目标存储（`local` / `s3`）即可执行同步或异步备份。同一站点同时仅允许一个备份或恢复任务运行，避免并发脏读。
+
+### 自动定时备份
+
+- **全局自动备份**：管理员可在 **设置 → 自动备份（Global）** 统一配置每日/每周备份时间与类型。
+- **站点级自动备份**：在站点备份弹窗中可按站点单独配置定时策略。
+- 内置调度器按日幂等执行，并在进程异常重启后自动回收卡在 `running` 状态的陈旧任务记录。
+
+## 非破坏性恢复演练（Rehearsal）
+
+在执行正式恢复前，可对任意历史备份点击 **演练（Rehearse）** 或调用 `POST /api/v1/sites/{id}/backups/{backupId}/rehearse`：
+
+1. 拉取 `.apbk` 与 `.apbk.sig.json` 并校验 Ed25519 签名与 SHA-256 摘要；
+2. 流式解密 XChaCha20-Poly1305 密文，校验所有块完整性；
+3. 在隔离沙箱中遍历校验 tar 归档（拦截路径穿越、符号链接与硬链接）及 SQL 头部；
+4. 记录 **RPO / RTO** 演练证据至数据库与哈希链审计日志，**绝不修改线上站点文件或数据库**。
+
+## 真实恢复（Restore）
+
+正式恢复操作（`POST /api/v1/sites/{id}/backups/{backupId}/restore`）需要显式确认令牌 `{"confirm":"RESTORE-BACKUP-<id>"}`，并严格执行 **Fail-Closed 两阶段流程**：
+
+1. **只读验证阶段**：校验租户归属、Ed25519 签名、AEAD 解密流、归档安全边界（无路径穿越/软硬链接）与 SQL 归属库名。若任一步失败，立即中止且**不触碰线上状态**；
+2. **受限回放阶段**：通过 `llstack-priv` 在站点 `os.Root` 与 `www-<site>` UID 下解包文件，并将 SQL 导出回放至严格归属该站点的数据库；返回 `files_restored`、`files_count`、`bytes_restored`、`dbs_restored` 与 `duration_ms`。
+
+## 面板自身 SQLite 数据库备份
+
+面板状态库（`/var/lib/llstack/llstack.db`）支持通过 CLI 执行 WAL 安全的在线快照与完整性检查：
+
+```bash
+# 创建 WAL 安全快照
+sudo -u llstack llstack-ctl db-backup --out /var/lib/llstack/backups/panel-$(date +%F).db
+
+# 检查 SQLite 完整性与外键约束
+sudo -u llstack llstack-ctl db-check
+```

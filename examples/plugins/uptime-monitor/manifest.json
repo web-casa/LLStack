@@ -1,0 +1,21 @@
+{
+    "name": "uptime-monitor",
+    "version": "1.0.0",
+    "description": "Monitor site uptime and response time. Sends notifications when sites go down.",
+    "author": "LLStack",
+    "hooks": ["site_created", "site_deleted"],
+    "routes": [
+        {"method": "GET", "path": "/status", "handler": "get_status"},
+        {"method": "POST", "path": "/check", "handler": "run_check"}
+    ],
+    "nav": {
+        "label": "Uptime",
+        "icon": "Activity",
+        "path": "/plugins/uptime-monitor"
+    },
+    "settings": [
+        {"key": "check_interval", "type": "number", "label": "Check Interval (seconds)", "default": 300},
+        {"key": "timeout", "type": "number", "label": "Request Timeout (seconds)", "default": 10},
+        {"key": "notify_on_down", "type": "boolean", "label": "Notify on Down", "default": true}
+    ]
+}

@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 760 560" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif">
+  <style>
+    .t  { font-size: 14px; font-weight: 400; fill: #2C2C2A; }
+    .ts { font-size: 12px; font-weight: 400; fill: #5F5E5A; }
+    .th { font-size: 14px; font-weight: 500; fill: #2C2C2A; }
+    .title   { font-size: 20px; font-weight: 600; fill: #2C2C2A; }
+    .eyebrow { font-size: 10px; font-weight: 500; fill: #888780; letter-spacing: 1.2px; text-transform: uppercase; }
+    .c-gray   > rect { fill: #F1EFE8; stroke: #5F5E5A; stroke-width: 0.5; }
+    .c-gray   .th { fill: #444441; } .c-gray   .ts { fill: #5F5E5A; }
+    .c-amber  > rect { fill: #FAEEDA; stroke: #854F0B; stroke-width: 0.5; }
+    .c-amber  .th { fill: #633806; } .c-amber  .ts { fill: #854F0B; }
+    .c-teal   > rect { fill: #E1F5EE; stroke: #0F6E56; stroke-width: 0.5; }
+    .c-teal   .th { fill: #085041; } .c-teal   .ts { fill: #0F6E56; }
+    .c-coral  > rect { fill: #FAECE7; stroke: #993C1D; stroke-width: 0.5; }
+    .c-coral  .th { fill: #712B13; } .c-coral  .ts { fill: #993C1D; }
+    @media (prefers-color-scheme: dark) {
+      .t, .th { fill: #F1EFE8; } .ts { fill: #B4B2A9; } .title { fill: #F1EFE8; } .eyebrow { fill: #888780; }
+      .c-gray   > rect { fill: #444441; stroke: #B4B2A9; } .c-gray .th { fill: #F1EFE8; } .c-gray .ts { fill: #D3D1C7; }
+      .c-amber  > rect { fill: #633806; stroke: #EF9F27; } .c-amber .th { fill: #FAC775; } .c-amber .ts { fill: #EF9F27; }
+      .c-teal   > rect { fill: #085041; stroke: #5DCAA5; } .c-teal .th { fill: #9FE1CB; } .c-teal .ts { fill: #5DCAA5; }
+      .c-coral  > rect { fill: #712B13; stroke: #F0997B; } .c-coral .th { fill: #F5C4B3; } .c-coral .ts { fill: #F0997B; }
+    }
+  </style>
+
+  <text x="380" y="28" text-anchor="middle" class="title">LLStack Panel</text>
+
+  <!-- Core services -->
+  <text x="20" y="60" class="eyebrow">core services</text>
+  <g class="c-amber" transform="translate(20,72)">
+    <rect width="136" height="64" rx="6"/>
+    <text x="68" y="24" text-anchor="middle" class="th">LiteHttpd</text>
+    <text x="68" y="42" text-anchor="middle" class="ts">80+ .htaccess</text>
+    <text x="68" y="56" text-anchor="middle" class="ts">2.5x Apache</text>
+  </g>
+  <g class="c-gray" transform="translate(164,72)">
+    <rect width="136" height="64" rx="6"/>
+    <text x="68" y="24" text-anchor="middle" class="th">Multi-PHP</text>
+    <text x="68" y="42" text-anchor="middle" class="ts">7.4 ~ 8.4 REMI</text>
+    <text x="68" y="56" text-anchor="middle" class="ts">LSAPI protocol</text>
+  </g>
+  <g class="c-gray" transform="translate(308,72)">
+    <rect width="136" height="64" rx="6"/>
+    <text x="68" y="24" text-anchor="middle" class="th">Databases</text>
+    <text x="68" y="42" text-anchor="middle" class="ts">MariaDB / PG</text>
+    <text x="68" y="56" text-anchor="middle" class="ts">import / clone</text>
+  </g>
+  <g class="c-gray" transform="translate(452,72)">
+    <rect width="136" height="64" rx="6"/>
+    <text x="68" y="24" text-anchor="middle" class="th">Redis</text>
+    <text x="68" y="42" text-anchor="middle" class="ts">Object cache</text>
+    <text x="68" y="56" text-anchor="middle" class="ts">ACL management</text>
+  </g>
+  <g class="c-gray" transform="translate(596,72)">
+    <rect width="144" height="64" rx="6"/>
+    <text x="72" y="24" text-anchor="middle" class="th">SSL certificates</text>
+    <text x="72" y="42" text-anchor="middle" class="ts">Let's Encrypt</text>
+    <text x="72" y="56" text-anchor="middle" class="ts">auto-renewal</text>
+  </g>
+
+  <!-- WordPress toolkit -->
+  <text x="20" y="164" class="eyebrow">wordpress toolkit</text>
+  <g class="c-amber" transform="translate(20,176)">
+    <rect width="720" height="76" rx="6"/>
+    <text x="20" y="22" class="th">WordPress toolkit — 24 API endpoints</text>
+    <text x="20" y="40" class="ts">One-click install · plugin / theme management · SSO login · Redis object cache</text>
+    <text x="20" y="56" class="ts">Wordfence CVE scanning (33,000+ CVEs, CVSS) · Smart Update · auto-update</text>
+    <text x="20" y="70" class="ts">Auto-rollback on failure · staging-based safe updates</text>
+  </g>
+
+  <!-- Operations -->
+  <text x="20" y="280" class="eyebrow">operations</text>
+  <g class="c-teal" transform="translate(20,292)">
+    <rect width="172" height="64" rx="6"/>
+    <text x="86" y="24" text-anchor="middle" class="th">Staging</text>
+    <text x="86" y="42" text-anchor="middle" class="ts">one-click clone</text>
+    <text x="86" y="56" text-anchor="middle" class="ts">push / pull / replace</text>
+  </g>
+  <g class="c-teal" transform="translate(200,292)">
+    <rect width="172" height="64" rx="6"/>
+    <text x="86" y="24" text-anchor="middle" class="th">Incremental backup</text>
+    <text x="86" y="42" text-anchor="middle" class="ts">restic + AES-256</text>
+    <text x="86" y="56" text-anchor="middle" class="ts">schedule · restore</text>
+  </g>
+  <g class="c-teal" transform="translate(380,292)">
+    <rect width="172" height="64" rx="6"/>
+    <text x="86" y="24" text-anchor="middle" class="th">CDN (Cloudflare)</text>
+    <text x="86" y="42" text-anchor="middle" class="ts">one-click setup</text>
+    <text x="86" y="56" text-anchor="middle" class="ts">cache purge</text>
+  </g>
+  <g class="c-teal" transform="translate(560,292)">
+    <rect width="180" height="64" rx="6"/>
+    <text x="90" y="24" text-anchor="middle" class="th">Monitoring</text>
+    <text x="90" y="42" text-anchor="middle" class="ts">CPU / mem / disk</text>
+    <text x="90" y="56" text-anchor="middle" class="ts">Redis trends · cgroup</text>
+  </g>
+
+  <!-- Security -->
+  <text x="20" y="384" class="eyebrow">security</text>
+  <g class="c-coral" transform="translate(20,396)">
+    <rect width="720" height="56" rx="6"/>
+    <text x="20" y="22" class="th">RBAC 4 roles · site-level permissions · plan quotas</text>
+    <text x="20" y="42" class="ts">ALTCHA PoW · 2FA TOTP · JWT · audit log · disable_functions · .htaccess rules</text>
+  </g>
+
+  <!-- Infrastructure -->
+  <text x="20" y="480" class="eyebrow">infrastructure</text>
+  <g class="c-gray" transform="translate(20,492)">
+    <rect width="232" height="52" rx="6"/>
+    <text x="116" y="22" text-anchor="middle" class="th">File manager · terminal</text>
+    <text x="116" y="40" text-anchor="middle" class="ts">edit · upload · WebSocket PTY</text>
+  </g>
+  <g class="c-gray" transform="translate(260,492)">
+    <rect width="232" height="52" rx="6"/>
+    <text x="116" y="22" text-anchor="middle" class="th">Cron · firewall · logs</text>
+    <text x="116" y="40" text-anchor="middle" class="ts">scheduled tasks · firewalld</text>
+  </g>
+  <g class="c-gray" transform="translate(500,492)">
+    <rect width="240" height="52" rx="6"/>
+    <text x="120" y="22" text-anchor="middle" class="th">Apache migration · app store</text>
+    <text x="120" y="40" text-anchor="middle" class="ts">confconv · WP / Laravel / Typecho</text>
+  </g>
+
+  <!-- Legend -->
+  <g transform="translate(140,556)">
+    <rect x="0" y="-8" width="10" height="10" rx="2" fill="#FAEEDA" stroke="#854F0B" stroke-width="0.5"/>
+    <text x="14" y="1" class="ts">Core</text>
+    <rect x="60" y="-8" width="10" height="10" rx="2" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.5"/>
+    <text x="74" y="1" class="ts">Operations</text>
+    <rect x="160" y="-8" width="10" height="10" rx="2" fill="#FAECE7" stroke="#993C1D" stroke-width="0.5"/>
+    <text x="174" y="1" class="ts">Security</text>
+    <rect x="250" y="-8" width="10" height="10" rx="2" fill="#F1EFE8" stroke="#5F5E5A" stroke-width="0.5"/>
+    <text x="264" y="1" class="ts">Infrastructure</text>
+  </g>
+</svg>

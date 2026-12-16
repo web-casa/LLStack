@@ -1,0 +1,264 @@
+policy_module(llstack, 2.3.1)
+
+########################################
+#
+# Declarations
+#
+
+type llstack_t;
+type llstack_exec_t;
+init_daemon_domain(llstack_t, llstack_exec_t)
+
+type llstack_priv_t;
+type llstack_priv_exec_t;
+init_daemon_domain(llstack_priv_t, llstack_priv_exec_t)
+
+type llstack_etc_t;
+files_config_file(llstack_etc_t)
+
+type llstack_var_lib_t;
+files_type(llstack_var_lib_t)
+
+type llstack_priv_var_lib_t;
+files_type(llstack_priv_var_lib_t)
+
+type llstack_var_run_t;
+files_pid_file(llstack_var_run_t)
+
+type llstack_lsphp_run_t;
+files_pid_file(llstack_lsphp_run_t)
+
+type llstack_redis_run_t;
+files_pid_file(llstack_redis_run_t)
+
+type llstack_redis_var_lib_t;
+files_type(llstack_redis_var_lib_t)
+
+type llstack_redis_conf_t;
+files_config_file(llstack_redis_conf_t)
+
+type llstack_log_t;
+logging_log_file(llstack_log_t)
+
+type llstack_priv_log_t;
+logging_log_file(llstack_priv_log_t)
+
+type llstack_term_devpts_t;
+term_pty(llstack_term_devpts_t)
+
+require {
+	type init_t;
+	type cgroup_t;
+	type devpts_t;
+	class process2 { nnp_transition nosuid_transition };
+	class chr_file { open read write ioctl getattr setattr watch watch_reads };
+}
+
+# Allow systemd (init_t) to transition into llstack_t / llstack_priv_t under NoNewPrivileges=yes
+allow init_t llstack_t:process2 { nnp_transition nosuid_transition };
+allow init_t llstack_priv_t:process2 { nnp_transition nosuid_transition };
+
+########################################
+#
+# llstack_t: Strictly confined unprivileged web panel domain
+#
+
+allow llstack_t self:process { signal sigkill sigstop signull getsched setsched };
+allow llstack_t self:fifo_file rw_fifo_file_perms;
+allow llstack_t self:unix_stream_socket create_stream_socket_perms;
+allow llstack_t self:unix_dgram_socket create_socket_perms;
+allow llstack_t self:tcp_socket create_stream_socket_perms;
+allow llstack_t self:udp_socket create_socket_perms;
+allow llstack_t self:netlink_route_socket r_netlink_socket_perms;
+
+# Runtime, kernel, proc, random, DNS, TLS trust store, mysqldump/mysql clients
+kernel_read_system_state(llstack_t)
+kernel_read_net_sysctls(llstack_t)
+kernel_read_vm_sysctls(llstack_t)
+dev_read_urand(llstack_t)
+dev_read_rand(llstack_t)
+dev_read_sysfs(llstack_t)
+files_read_etc_files(llstack_t)
+files_read_usr_files(llstack_t)
+corecmd_exec_bin(llstack_t)
+miscfiles_read_localization(llstack_t)
+miscfiles_read_generic_certs(llstack_t)
+sysnet_dns_name_resolve(llstack_t)
+auth_use_nsswitch(llstack_t)
+
+# Network: panel listener (127.0.0.1:8080 or custom unreserved port) + loopback probes + ACME/webhooks
+corenet_all_recvfrom_netlabel(llstack_t)
+corenet_tcp_sendrecv_generic_if(llstack_t)
+corenet_tcp_sendrecv_generic_node(llstack_t)
+corenet_tcp_bind_generic_node(llstack_t)
+corenet_tcp_bind_http_cache_port(llstack_t)
+corenet_tcp_bind_all_unreserved_ports(llstack_t)
+corenet_tcp_connect_http_port(llstack_t)
+corenet_tcp_connect_http_cache_port(llstack_t)
+corenet_tcp_connect_all_unreserved_ports(llstack_t)
+
+# Config (/etc/llstack) - read only
+list_dirs_pattern(llstack_t, llstack_etc_t, llstack_etc_t)
+read_files_pattern(llstack_t, llstack_etc_t, llstack_etc_t)
+
+# Panel data (/var/lib/llstack, /srv/llstack/backups) - SQLite WAL needs file map;
+# lnk_file creation is intentionally forbidden to prevent symlink attacks.
+files_search_var(llstack_t)
+files_search_var_lib(llstack_t)
+manage_dirs_pattern(llstack_t, llstack_var_lib_t, llstack_var_lib_t)
+manage_files_pattern(llstack_t, llstack_var_lib_t, llstack_var_lib_t)
+allow llstack_t llstack_var_lib_t:file map;
+
+# Logs (/var/log/llstack RW for panel; /var/log/llstack-priv RO for audit viewing only)
+logging_search_logs(llstack_t)
+manage_dirs_pattern(llstack_t, llstack_log_t, llstack_log_t)
+manage_files_pattern(llstack_t, llstack_log_t, llstack_log_t)
+list_dirs_pattern(llstack_t, llstack_priv_log_t, llstack_priv_log_t)
+read_files_pattern(llstack_t, llstack_priv_log_t, llstack_priv_log_t)
+
+# PrivateTmp
+files_search_tmp(llstack_t)
+files_manage_generic_tmp_dirs(llstack_t)
+files_manage_generic_tmp_files(llstack_t)
+
+# IPC with llstack-priv over /run/llstack/priv.sock (both socket-activated init_t & active llstack_priv_t)
+files_search_pids(llstack_t)
+allow llstack_t llstack_var_run_t:dir search_dir_perms;
+allow llstack_t llstack_var_run_t:sock_file { getattr write };
+allow llstack_t llstack_priv_t:unix_stream_socket connectto;
+allow llstack_t init_t:unix_stream_socket connectto;
+
+# Cgroup v2 read-only access for per-site resource metrics
+fs_search_cgroup_dirs(llstack_t)
+fs_read_cgroup_files(llstack_t)
+allow llstack_t cgroup_t:dir list_dir_perms;
+
+# Optional MariaDB/MySQL and PostgreSQL unix socket + client config access
+optional_policy(`
+	mysql_stream_connect(llstack_t)
+	mysql_read_config(llstack_t)
+')
+
+optional_policy(`
+	postgresql_stream_connect(llstack_t)
+')
+
+########################################
+#
+# llstack_priv_t: Root privileged system helper domain
+#
+
+# Distinct process domain (llstack_priv_t) separated from unprivileged llstack_t.
+# Only /usr/bin/llstack-priv (llstack_priv_exec_t) enters llstack_priv_t;
+# /usr/bin/llstack (llstack_exec_t) remains strictly confined to llstack_t.
+unconfined_domain(llstack_priv_t)
+
+# Dedicated least-privilege PTY type for M5-2 sandboxed Web Terminal (`systemd-run --pty`).
+# Transitions PTYs allocated by llstack-priv out of generic devpts_t into llstack_term_devpts_t
+# so PID 1 (init_t) can attach/watch ONLY llstack terminal PTYs without loosening generic devpts_t.
+type_transition llstack_priv_t devpts_t:chr_file llstack_term_devpts_t;
+allow init_t llstack_term_devpts_t:chr_file { open read write ioctl getattr setattr watch watch_reads };
+
+# Allow llstack-upgrade.service (llstack_priv_t via /usr/bin/llstack-priv) to invoke
+# /usr/bin/rpm in rpm_t and read locally retained rollback RPMs under /var/lib/llstack-priv.
+optional_policy(`
+	gen_require(`
+		type rpm_t;
+		type rpm_script_t;
+	')
+
+	rpm_domtrans(llstack_priv_t)
+	allow rpm_t llstack_priv_t:fd use;
+	allow rpm_t llstack_priv_t:fifo_file rw_fifo_file_perms;
+	allow rpm_script_t llstack_priv_t:fd use;
+	allow rpm_script_t llstack_priv_t:fifo_file rw_fifo_file_perms;
+	list_dirs_pattern(rpm_t, llstack_priv_var_lib_t, llstack_priv_var_lib_t)
+	read_files_pattern(rpm_t, llstack_priv_var_lib_t, llstack_priv_var_lib_t)
+')
+
+# Split SELinux relabel/policy-reload child domain pipe permissions into independent
+# optional_policy blocks so missing/renamed types on any EL9/EL10 variant never
+# disable rpm_domtrans above.
+optional_policy(`
+	gen_require(`
+		type setfiles_t;
+	')
+	allow setfiles_t llstack_priv_t:fd use;
+	allow setfiles_t llstack_priv_t:fifo_file rw_fifo_file_perms;
+')
+
+optional_policy(`
+	gen_require(`
+		type load_policy_t;
+	')
+	allow load_policy_t llstack_priv_t:fd use;
+	allow load_policy_t llstack_priv_t:fifo_file rw_fifo_file_perms;
+')
+
+optional_policy(`
+	gen_require(`
+		type semanage_t;
+	')
+	allow semanage_t llstack_priv_t:fd use;
+	allow semanage_t llstack_priv_t:fifo_file rw_fifo_file_perms;
+')
+
+########################################
+#
+# Optional httpd_t integration for LiteHTTPD -> per-site LSAPI sockets
+#
+
+optional_policy(`
+	gen_require(`
+		type httpd_t;
+		type unconfined_service_t;
+	')
+
+	allow httpd_t llstack_var_run_t:dir search_dir_perms;
+	allow httpd_t llstack_lsphp_run_t:dir search_dir_perms;
+	allow httpd_t llstack_lsphp_run_t:sock_file { getattr write };
+	allow httpd_t llstack_redis_run_t:dir search_dir_perms;
+	allow httpd_t llstack_redis_run_t:sock_file { getattr write };
+	allow httpd_t unconfined_service_t:unix_stream_socket connectto;
+')
+
+########################################
+#
+# Optional per-site Valkey / Redis (redis_t) least-privilege integration
+#
+
+# Independent block for redis_t nnp_transition, socket, config (RO), and dedicated data dir (RW).
+# Never grants write access to shared httpd_sys_rw_content_t tenant web roots.
+optional_policy(`
+	gen_require(`
+		type redis_t;
+	')
+
+	allow init_t redis_t:process2 { nnp_transition nosuid_transition };
+	files_search_var(redis_t)
+	allow redis_t llstack_var_run_t:dir search_dir_perms;
+	manage_dirs_pattern(redis_t, llstack_redis_run_t, llstack_redis_run_t)
+	manage_sock_files_pattern(redis_t, llstack_redis_run_t, llstack_redis_run_t)
+	read_files_pattern(redis_t, llstack_redis_conf_t, llstack_redis_conf_t)
+	manage_dirs_pattern(redis_t, llstack_redis_var_lib_t, llstack_redis_var_lib_t)
+	manage_files_pattern(redis_t, llstack_redis_var_lib_t, llstack_redis_var_lib_t)
+')
+
+# Traverse-only (search) on /srv/llstack/sites/<site>/conf parent directories when httpd policy is loaded.
+optional_policy(`
+	gen_require(`
+		type redis_t;
+		type httpd_sys_rw_content_t;
+	')
+
+	allow redis_t httpd_sys_rw_content_t:dir search_dir_perms;
+')
+
+optional_policy(`
+	gen_require(`
+		type httpd_t;
+		type redis_t;
+	')
+
+	allow httpd_t redis_t:unix_stream_socket connectto;
+')

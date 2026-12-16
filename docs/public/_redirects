@@ -1,0 +1,35 @@
+# Legacy URL mappings — preserve SEO equity from the old Hugo docs site
+# Format: /source /destination [status]
+# See https://developers.cloudflare.com/pages/configuration/redirects/
+
+# ── /lsws/* (LiteSpeed one-click docs) ────────────────────────────────────
+/lsws/install/*            /guide/getting-started/           301
+/lsws/LiteSpeed/*          /guide/litehttpd/                 301
+/lsws/php/*                /guide/php/                       301
+/lsws/mysql/*              /guide/databases/                 301
+/lsws/redis/*              /guide/for-users/                 301
+/lsws/*                    /guide/litehttpd/                 301
+
+# ── /ols/* (OpenLiteSpeed variant docs) ───────────────────────────────────
+/ols/openlitespeed/*       /guide/litehttpd/                 301
+/ols/php/*                 /guide/php/                       301
+/ols/mysql/*               /guide/databases/                 301
+/ols/redis/*               /guide/for-users/                 301
+/ols/dockerfiles/*         /guide/installation/              301
+/ols/*                     /guide/litehttpd/                 301
+
+# ── /others/* (legacy admin articles) ─────────────────────────────────────
+/others/firewall.html      /guide/security/                  301
+/others/Security-group.html /guide/security/                 301
+/others/fdisk.html         /guide/for-admins/                301
+/others/*                  /guide/for-admins/                301
+
+# ── Getting-started + vhost shortcuts ────────────────────────────────────
+/start/*                   /guide/getting-started/           301
+/vhost/*                   /guide/sites/                     301
+
+# ── Convenience aliases for common inbound-link patterns ──────────────────
+/install                   /guide/getting-started/           301
+/download                  /guide/getting-started/           301
+/docs                      /guide/                           301
+/docs/*                    /guide/:splat                     301

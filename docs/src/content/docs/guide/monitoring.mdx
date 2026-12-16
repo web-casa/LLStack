@@ -1,0 +1,55 @@
+---
+title: 监控
+description: 系统资源监控、Redis 趋势、cgroup 资源压力
+---
+
+## 系统监控
+
+面板持续采集系统指标并存储历史数据：
+
+### CPU / 内存 / 磁盘
+
+- 实时 CPU 使用率和负载
+- 内存使用量和可用量
+- 磁盘使用率和 I/O
+
+### 网络流量
+
+- 入站/出站流量趋势
+- 带宽使用统计
+
+### 服务状态
+
+监控关键服务的运行状态：
+- LiteHttpd
+- MariaDB / PostgreSQL
+- Redis
+- PHP 各版本进程
+
+## Redis 监控
+
+专门的 Redis 监控面板：
+
+| 指标 | 说明 |
+|------|------|
+| 内存使用 | used_memory 趋势图 |
+| 连接数 | connected_clients 趋势图 |
+| 命中率 | keyspace_hits / (hits + misses) |
+| QPS | 每秒操作数 |
+
+## cgroup 资源压力
+
+监控 Linux cgroup v2 资源压力指标：
+
+- **CPU Pressure** — CPU 等待时间占比
+- **Memory Pressure** — 内存回收压力
+- **I/O Pressure** — 磁盘 I/O 等待压力
+
+数据来源：`/sys/fs/cgroup/` 下的 `cpu.pressure`、`memory.pressure`、`io.pressure` 文件。
+
+## 数据保留
+
+监控数据存储在面板数据库中：
+- 采样间隔：60 秒
+- 保留时间：7 天
+- 自动清理过期数据

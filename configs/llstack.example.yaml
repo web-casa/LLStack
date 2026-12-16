@@ -1,0 +1,34 @@
+# LLStack Panel v2 example configuration
+# Default path on EL9/EL10: /etc/llstack/llstack.yaml
+
+listen:
+  # private (default): loopback only. Set to public only when intentionally exposed.
+  address: "127.0.0.1:8080"
+  mode: private            # private | public
+  trusted_proxies:
+    - "127.0.0.1/32"
+    - "::1/128"
+  tls_terminated: false
+
+sftp:
+  # Standalone pure-Go SFTP server (backed by fm/os.Root, never writes /etc/ssh/sshd_config.d).
+  enabled: true
+  address: "0.0.0.0:2222"
+  host_key_path: /var/lib/llstack/sftp_host_ed25519_key
+
+database:
+  path: /var/lib/llstack/llstack.db
+
+mariadb:
+  socket: /var/lib/mysql/mysql.sock
+  user: llstack
+
+log:
+  level: info              # debug | info | warn | error
+  format: json             # json | text
+
+paths:
+  data_dir: /var/lib/llstack
+  sites_root: /srv/llstack/sites
+  backup_dir: /srv/llstack/backups
+  trash_dir: /var/lib/llstack/trash

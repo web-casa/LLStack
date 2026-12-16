@@ -1,0 +1,83 @@
+---
+title: LLStack v2.0 - Open Source Server Management Panel
+description: High-performance Go + Vue 3 + LiteHTTPD open-source control panel for EL9/EL10 with full Apache .htaccess compatibility
+template: splash
+hero:
+  tagline: High-performance Go + Vue 3 + LiteHTTPD open-source control panel for EL9/EL10. Apache-level compatibility, LiteSpeed-level speed, and native SELinux Enforcing hardening.
+  image:
+    file: ../../../assets/logo.svg
+  actions:
+    - text: Get Started
+      link: /en/guide/getting-started/
+      icon: right-arrow
+      variant: primary
+    - text: Live Demo
+      link: https://demo.llstack.com
+      icon: external
+      variant: secondary
+    - text: GitHub
+      link: https://github.com/web-casa/LLStack/tree/v2
+      icon: external
+      variant: minimal
+---
+
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+## Why LLStack v2.0?
+
+<CardGrid stagger>
+	<Card title="Deep LiteHTTPD Integration" icon="rocket">
+		Native integration with LiteHTTPD (enhanced OpenLiteSpeed): strict `.htaccess` auditing (`litehttpd-audit`), rule explain (`litehttpd-explain`), Ed25519 policy signing, and 5D BotChallenge protection.
+	</Card>
+	<Card title="Privilege-Separated Pure-Go Core" icon="approve-check-circle">
+		Unprivileged `llstack` daemon paired with a minimal root Unix-socket helper (`llstack-priv`), Go 1.27 `os.Root` containment, per-site `www-<site>` UIDs, systemd cgroup slices, and SELinux Enforcing policy.
+	</Card>
+	<Card title="Encrypted Signed Backups & Restore" icon="document">
+		XChaCha20-Poly1305 AEAD encryption with separated Ed25519 signing keyring, streaming S3/Cloudflare R2 uploads, non-destructive sandbox restore rehearsals (RPO/RTO), and verified live restore.
+	</Card>
+	<Card title="Standalone Pure-Go SFTP & Multi-DB" icon="pencil">
+		Built-in pure-Go SFTP daemon (port `:2222`, Argon2id + SSH pubkey auth) that never modifies host `sshd_config.d`, plus MariaDB 12.3 LTS / MySQL / Percona / PostgreSQL 16–19 and per-site Valkey/Redis isolation.
+	</Card>
+</CardGrid>
+
+## Features
+
+<CardGrid>
+	<LinkCard title="Site Management" description="PHP & Node.js sites, isolated Linux users and cgroup limits, staging clone & push" href="/en/guide/sites/" />
+	<LinkCard title="Databases & Valkey/Redis" description="MariaDB / MySQL / Percona / PostgreSQL, read-only SQL console, per-site Valkey isolation" href="/en/guide/databases/" />
+	<LinkCard title="Multi-PHP (REMI)" description="PHP 8.5 (recommended) and 8.0–8.4 with EOL tags, isolated lsphp sockets" href="/en/guide/php/" />
+	<LinkCard title="SSL Auto-Renewal" description="Let's Encrypt ACME auto-issuance, scheduled renewal with key rotation, custom PEM certificates" href="/en/guide/ssl/" />
+	<LinkCard title="Encrypted Backup & Restore" description="AEAD + Ed25519 signed backups, restore rehearsal evidence, S3/R2 and verified restore" href="/en/guide/backup/" />
+	<LinkCard title="Monitoring & Drift Repair" description="Per-site cgroup metrics, config drift detection & repair, host optimizer, opt-in Web Terminal" href="/en/guide/monitoring/" />
+</CardGrid>
+
+## Tech Stack (v2.0)
+
+| Layer | Technology |
+|-------|-----------|
+| Web Server | LiteHTTPD (`openlitespeed-litehttpd`) + native CLI toolset |
+| Frontend | Vue 3 + Vite 8 + Pinia + Vue Router + Vue I18n (embedded in Go binary) |
+| Backend | Go 1.27 (`CGO_ENABLED=0`) + pure-Go SQLite (WAL) + `llstack-priv` privilege helper |
+| Auth & Security | HttpOnly Session Cookies + CSRF + Argon2id + TOTP 2FA + PAT + SELinux Enforcing |
+| Files & SFTP | `os.Root` + `setuid` file worker + standalone pure-Go SFTP daemon (`:2222`) |
+| Backup | XChaCha20-Poly1305 AEAD + separated Ed25519 signing keyring + streaming S3/R2 |
+| PHP | REMI repository + `php-litespeed` SAPI (PHP 8.5 default recommended) |
+| Target OS | EL9 / EL10 (Rocky Linux, AlmaLinux, RHEL, CentOS Stream) |
+| License | AGPL-3.0-or-later |
+
+## RPM Installation (EL9 / EL10)
+
+LLStack Panel v2.0 is distributed and upgraded strictly via GPG-signed native EL9/EL10 RPM packages:
+
+```bash
+# After configuring the LLStack EL9 / EL10 RPM repository
+sudo dnf install -y llstack llstack-selinux
+sudo systemctl enable --now llstack-priv llstack
+```
+
+After installation, the panel listens on `http://<server-ip>:8080` by default (recommended behind a TLS reverse proxy with `listen.trusted_proxies` configured). Initial admin credentials are written to `0600` `/var/lib/llstack/.initial-admin-credentials`.
+
+## Related Projects
+
+- [WebCasa](https://web.casa) — AI-native open-source server control panel
+- [LiteHTTPD](https://litehttpd.com) — Apache-compatible lightweight web server

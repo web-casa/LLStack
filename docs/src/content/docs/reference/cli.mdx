@@ -1,0 +1,67 @@
+---
+title: 命令行参考 (v2.0)
+description: llstack 与 llstack-priv 命令行参数、运维子命令及核心文件路径参考
+---
+
+## `llstack` 主命令
+
+LLStack Panel v2.0 采用单一静态 Go 二进制 `/usr/bin/llstack` 提供面板服务与全部 CLI 诊断/维护能力：
+
+```bash
+# 查看版本与构建提交
+llstack -version
+
+# 以指定配置启动面板服务（systemd 默认调用）
+llstack -config /etc/llstack/llstack.yaml
+
+# 面板与依赖健康自检（通过 llstack-ctl 或 llstack ctl）
+llstack-ctl doctor
+
+# 校验哈希链审计日志完整性
+llstack-ctl audit-verify
+
+# SQLite WAL 安全快照、完整性校验与离线恢复
+llstack-ctl db-backup --out /var/lib/llstack/backups/panel.db
+llstack-ctl db-check
+
+# 从 LLStack v1 数据迁移导入至 v2（支持 inspect / dry-run / apply）
+llstack-ctl migrate-v1 --help
+
+# 紧急解锁 Ed25519 .htaccess 策略签名锁
+llstack-ctl policy-unlock --help
+```
+
+## 系统服务与升级
+
+LLStack Panel v2.0 通过 GPG 签名 RPM 仓库与 `dnf` / `llstack-upgrade.service` 完成原子升级：
+
+```bash
+# 查看核心服务状态
+sudo systemctl status llstack-priv llstack openlitespeed-litehttpd
+
+# 通过 dnf 升级面板与 SELinux 策略包
+sudo dnf upgrade -y llstack llstack-selinux
+
+# 触发面板离线升级单元
+sudo systemctl start llstack-upgrade.service
+```
+
+## `llstack-priv` 特权辅助守护进程
+
+`/usr/bin/llstack-priv` 仅由 `llstack-priv.service` 启动，监听 `/run/llstack/priv.sock`（`0660 root:llstack`），配置了 `UMask=0077` 与 `RestrictSUIDSGID=yes`。不提供交互式 Shell 执行接口。
+
+## 核心文件路径
+
+| 路径 | 权限/归属 | 说明 |
+|------|-----------|------|
+| `/usr/bin/llstack` | `0755 root:root` | 面板主二进制（内嵌 Vue 3 SPA） |
+| `/usr/bin/llstack-priv` | `0755 root:root` | 最小特权 Unix Socket 辅助守护进程 |
+| `/etc/llstack/llstack.yaml` | `0640 root:llstack` | 主配置文件（监听、trusted_proxies、SFTP、路径） |
+| `/var/lib/llstack/llstack.db` | `0600 llstack:llstack` | SQLite WAL 状态与审计数据库 |
+| `/var/lib/llstack/keys/master.key` | `0600 llstack:llstack` | 静态配置与备份 AEAD 主密钥 |
+| `/var/lib/llstack/keys/backup-signing-keyring.json` | `0600 llstack:llstack` | 独立 Ed25519 备份与审计检查点签名密钥环 |
+| `/var/lib/llstack/sftp_host_ed25519_key` | `0600 llstack:llstack` | 独立纯 Go SFTP 服务主机私钥 |
+| `/var/lib/llstack/.initial-admin-credentials` | `0600 llstack:llstack` | 首次启动生成的初始管理员密码（改密后建议删除） |
+| `/srv/llstack/sites/<site_id>/home/` | `www-<site>` | 站点隔离根目录（网站文件根目录） |
+| `/run/llstack/priv.sock` | `0660 root:llstack` | `llstack` 与 `llstack-priv` 通信套接字 |
+| `/usr/local/lsws/conf/` | LiteHTTPD | 虚拟主机与 LiteHTTPD 配置 |

@@ -1,0 +1,33 @@
+# LLStack Panel v2 configuration (EL9 / EL10)
+listen:
+  # Loopback-only by default for security; reverse-proxy via LiteHTTPD or SSH tunnel.
+  address: "127.0.0.1:8080"
+  mode: "private"
+  trusted_proxies:
+    - "127.0.0.1/32"
+    - "::1/128"
+  tls_terminated: false
+
+sftp:
+  # Standalone pure-Go SFTP daemon jailed via llstack-priv os.Root (never touches host sshd).
+  enabled: true
+  address: "0.0.0.0:2222"
+  host_key_path: "/var/lib/llstack/sftp_host_ed25519_key"
+
+database:
+  path: "/var/lib/llstack/llstack.db"
+
+mariadb:
+  socket: "/var/lib/mysql/mysql.sock"
+  user: "llstack"
+  password: ""
+
+log:
+  level: "info"
+  format: "json"
+
+paths:
+  data_dir: "/var/lib/llstack"
+  sites_root: "/srv/llstack/sites"
+  backup_dir: "/srv/llstack/backups"
+  trash_dir: "/var/lib/llstack/trash"

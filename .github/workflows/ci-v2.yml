@@ -1,0 +1,162 @@
+name: LLStack v2 CI (EL9 / EL10 · amd64 / arm64)
+
+on:
+  push:
+    branches: [v2]
+  pull_request:
+    branches: [v2]
+
+permissions:
+  contents: read
+
+jobs:
+  web-quality:
+    name: Vue 3 + Vite 8 + i18n
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install dependencies & security audit
+        working-directory: web
+        run: |
+          npm ci --no-fund
+          npm audit --omit=dev
+          npm audit --audit-level=high || echo "::warning::Dev-only high advisory detected (non-blocking)"
+      - name: Verify 3-locale i18n sync & production build
+        working-directory: web
+        run: |
+          npm run i18n:check
+          npm run build
+      - name: Upload built webui dist
+        uses: actions/upload-artifact@v4
+        with:
+          name: webui-dist
+          path: internal/webui/dist
+          retention-days: 3
+
+  go-quality:
+    name: Go 1.27 (CGO=0, race, vuln, amd64/arm64)
+    needs: web-quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: webui-dist
+          path: internal/webui/dist
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+      - name: Pure-Go zero-CGO & go.mod tidy guardrail
+        run: |
+          ! grep -q "mattn/go-sqlite3" go.mod go.sum
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+      - name: Go vet & unit tests (CGO_ENABLED=0)
+        run: |
+          CGO_ENABLED=0 go vet ./...
+          CGO_ENABLED=0 go test -count=1 ./...
+      - name: Race detector tests
+        run: go test -race -count=1 ./...
+      - name: Vulnerability scan (govulncheck pinned)
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+          govulncheck ./...
+      - name: Cross-compile static linux/amd64 and linux/arm64 binaries
+        run: |
+          make build-amd64 build-arm64
+          file bin/llstack-linux-amd64 bin/llstack-priv-linux-amd64 bin/llstack-linux-arm64 bin/llstack-priv-linux-arm64
+          for f in bin/llstack-linux-amd64 bin/llstack-priv-linux-amd64 bin/llstack-linux-arm64 bin/llstack-priv-linux-arm64; do
+            file "$f" | grep -q "statically linked" || { echo "NOT statically linked: $f" >&2; exit 1; }
+          done
+      - name: Upload static binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: llstack-static-bins
+          path: bin/
+          retention-days: 3
+
+  rpm-matrix:
+    name: Native RPM + SELinux + GPG Repo (${{ matrix.distro }} / ${{ matrix.arch }})
+    needs: [web-quality, go-quality]
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: el9
+            el: "9"
+            image: rockylinux:9
+            runner: ubuntu-latest
+            arch: x86_64
+            goarch: amd64
+          - distro: el10
+            el: "10"
+            image: almalinux:10
+            runner: ubuntu-latest
+            arch: x86_64
+            goarch: amd64
+          - distro: el9
+            el: "9"
+            image: rockylinux:9
+            runner: ubuntu-24.04-arm
+            arch: aarch64
+            goarch: arm64
+          - distro: el10
+            el: "10"
+            image: almalinux:10
+            runner: ubuntu-24.04-arm
+            arch: aarch64
+            goarch: arm64
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: llstack-static-bins
+          path: bin/
+      - name: Verify native container architecture
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}" || {
+            echo "Expected native arch ${{ matrix.arch }}, got $(uname -m)" >&2
+            exit 1
+          }
+      - name: Install RPM, SELinux & GPG repo toolchain
+        run: |
+          dnf -y install rpm-build rpm-sign gnupg2 selinux-policy-devel systemd-rpm-macros bzip2 make tar gzip findutils createrepo_c
+      - name: Build native RPMs & verify GPG-signed DNF repo end-to-end
+        run: |
+          mkdir -p /tmp/prebuilt
+          cp "bin/llstack-linux-${{ matrix.goarch }}" /tmp/prebuilt/llstack
+          cp "bin/llstack-priv-linux-${{ matrix.goarch }}" /tmp/prebuilt/llstack-priv
+          chmod 0755 /tmp/prebuilt/llstack /tmp/prebuilt/llstack-priv
+          ./packaging/build-rpm.sh \
+            --prebuilt-dir /tmp/prebuilt \
+            --topdir /tmp/rpmbuild \
+            --target "${{ matrix.arch }}"
+          MAIN_RPM="$(find /tmp/rpmbuild/RPMS/${{ matrix.arch }} -name 'llstack-*.rpm' | head -n1)"
+          test "$(rpm -qp --qf '%{ARCH}' "${MAIN_RPM}")" = "${{ matrix.arch }}"
+          # Generate ephemeral CI-only GPG key to exercise the full rpmsign + repomd.xml.asc + rpm -K verification path.
+          export GNUPGHOME="$(mktemp -d)"
+          chmod 0700 "${GNUPGHOME}"
+          gpg --batch --passphrase '' --quick-generate-key "LLStack CI <ci@llstack.invalid>" rsa4096 sign 1d
+          KEY_FPR="$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')"
+          ./packaging/build-repo.sh \
+            --el "${{ matrix.el }}" \
+            --arch "${{ matrix.arch }}" \
+            --rpms-dir /tmp/rpmbuild/RPMS \
+            --repo-dir /tmp/repo \
+            --gpg-key "${KEY_FPR}"
+          ls -la /tmp/repo/el${{ matrix.el }}/${{ matrix.arch }}/repodata/
+      - name: Upload built RPM artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rpms-${{ matrix.distro }}-${{ matrix.arch }}
+          path: /tmp/rpmbuild/RPMS
+          retention-days: 3

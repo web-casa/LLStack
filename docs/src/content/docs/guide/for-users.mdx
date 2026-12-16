@@ -1,0 +1,32 @@
+---
+title: 站点用户指南
+description: 面向网站管理员的 LLStack 使用指南 — 建站、WordPress、数据库、备份
+---
+
+import { LinkCard, CardGrid } from '@astrojs/starlight/components';
+
+本指南面向使用 LLStack 面板管理网站的 **站点用户**。如果你的服务器已经由管理员安装好，从这里开始。
+
+## 快速上手
+
+<CardGrid>
+  <LinkCard title="快速开始" description="首次登录、创建站点、基本操作" href="/guide/getting-started/" />
+  <LinkCard title="站点管理" description="创建站点、PHP 配置、Staging 环境、CDN" href="/guide/sites/" />
+</CardGrid>
+
+## 网站管理
+
+<CardGrid>
+  <LinkCard title="WordPress 工具箱" description="一键安装、插件管理、安全扫描、自动更新" href="/guide/wordpress/" />
+  <LinkCard title="数据库管理" description="创建数据库、导入导出、Adminer SSO" href="/guide/databases/" />
+  <LinkCard title="SSL 证书" description="为站点启用 HTTPS、Let's Encrypt 证书" href="/guide/ssl/" />
+  <LinkCard title="备份与恢复" description="创建快照、恢复数据、选择性恢复" href="/guide/backup/" />
+</CardGrid>
+
+## 进阶功能
+
+<CardGrid>
+  <LinkCard title="Staging 环境" description="创建预发布副本、Push/Pull 同步" href="/guide/sites/#staging-环境" />
+  <LinkCard title="CDN 集成" description="Cloudflare CDN 配置、缓存清除" href="/guide/sites/#cdn-集成-cloudflare" />
+  <LinkCard title="常见问题" description="使用过程中的常见问题解答" href="/reference/faq/" />
+</CardGrid>

@@ -1,0 +1,17 @@
+/usr/bin/llstack                               --  gen_context(system_u:object_r:llstack_exec_t,s0)
+/usr/bin/llstack-priv                          --  gen_context(system_u:object_r:llstack_priv_exec_t,s0)
+
+/etc/llstack(/.*)?                                 gen_context(system_u:object_r:llstack_etc_t,s0)
+/var/lib/llstack(/.*)?                             gen_context(system_u:object_r:llstack_var_lib_t,s0)
+/var/lib/llstack-priv(/.*)?                        gen_context(system_u:object_r:llstack_priv_var_lib_t,s0)
+/var/log/llstack(/.*)?                             gen_context(system_u:object_r:llstack_log_t,s0)
+/var/log/llstack-priv(/.*)?                        gen_context(system_u:object_r:llstack_priv_log_t,s0)
+
+/srv/llstack/backups(/.*)?                         gen_context(system_u:object_r:llstack_var_lib_t,s0)
+/srv/llstack/sites(/.*)?                           gen_context(system_u:object_r:httpd_sys_rw_content_t,s0)
+/srv/llstack/sites/[^/]+/conf/redis\.conf      --  gen_context(system_u:object_r:llstack_redis_conf_t,s0)
+/srv/llstack/sites/[^/]+/redis(/.*)?               gen_context(system_u:object_r:llstack_redis_var_lib_t,s0)
+
+/var/run/llstack(/.*)?                             gen_context(system_u:object_r:llstack_var_run_t,s0)
+/var/run/llstack/lsphp(/.*)?                       gen_context(system_u:object_r:llstack_lsphp_run_t,s0)
+/var/run/llstack/redis(/.*)?                       gen_context(system_u:object_r:llstack_redis_run_t,s0)

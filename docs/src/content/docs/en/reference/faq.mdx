@@ -1,0 +1,57 @@
+---
+title: FAQ (v2.0)
+description: Frequently asked questions about LLStack Panel v2.0
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+## Supported Operating Systems
+
+LLStack Panel v2.0 is built exclusively for **EL9 and EL10** Enterprise Linux distributions:
+
+- AlmaLinux 9.x / 10.x
+- Rocky Linux 9.x / 10.x
+- CentOS Stream 9 / 10
+- RHEL 9 / 10
+
+<Aside type="caution">
+Debian, Ubuntu, and CentOS 7/8 are not supported. Use EL9 or EL10 with SELinux Enforcing enabled.
+</Aside>
+
+## Supported PHP & Database Versions
+
+- **PHP (REMI + php-litespeed SAPI)**: **PHP 8.5** recommended by default, alongside 8.4 / 8.3 / 8.2 / 8.1 and legacy 8.0 (marked EOL), with multi-version coexistence.
+- **Databases**: **MariaDB 12.3 LTS** (default recommended), MySQL 8.4 / 9.7 / 26.10, Percona Server 8.4 / 9.7, and **PostgreSQL 16–19** (18 recommended), plus per-site isolated Valkey/Redis.
+
+## How Does SFTP Work? Does It Modify Host OpenSSH?
+
+LLStack v2.0 runs a **standalone pure-Go SFTP daemon** on port `2222` by default. It **never touches host `/etc/ssh/sshd_config.d/`** and never grants login shells.
+
+Connect using the `<site_id>-<username>` credential (Argon2id password or optional SSH public key) created in the panel:
+
+```bash
+sftp -P 2222 <site_id>-<username>@<your-server-ip>
+```
+
+## Where Is Panel Data Stored?
+
+| Data | Location |
+|------|----------|
+| Panel configuration | `/etc/llstack/llstack.yaml` |
+| Panel database | `/var/lib/llstack/llstack.db` (pure-Go SQLite WAL) |
+| Encryption & signing keys | `/var/lib/llstack/master.key` and `/var/lib/llstack/keys/backup-signing-keyring.json` |
+| Site files | `/srv/llstack/sites/<site_id>/public_html/` |
+| Encrypted backups | `/var/lib/llstack/backups/` or remote S3 / Cloudflare R2 |
+| SSL certificates | `/var/lib/llstack/certs/<domain>/` |
+
+## How Do I Upgrade LLStack v2.0?
+
+Unsigned self-update scripts have been retired in v2.0. Upgrade strictly via GPG-signed RPM packages:
+
+```bash
+sudo dnf upgrade -y llstack llstack-selinux
+```
+
+## What License Does LLStack v2.0 Use?
+
+LLStack Panel v2.0 is licensed under **AGPL-3.0-or-later**. Upstream and dependency attributions are maintained in `THIRD_PARTY_NOTICES.md`.
