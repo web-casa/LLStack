@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net"
+	"regexp"
 	"strings"
 	"time"
 
@@ -71,7 +72,7 @@ var catalog = []toolDef{
 	{Name: "create_site", Description: "[Propose] Propose provisioning a new isolated site (requires confirm_action).", InputSchema: objSchema(map[string]any{"domain": strProp("FQDN"), "app_type": strProp("php|nodejs|static"), "php_version": strProp("e.g. 8.5")}, "domain"), WriteOp: true},
 	{Name: "add_site_domain", Description: "[Propose] Propose adding an alias domain to a site (requires confirm_action).", InputSchema: objSchema(map[string]any{"site_id": strProp("Site identifier"), "domain": strProp("Alias FQDN")}, "site_id", "domain"), WriteOp: true},
 	{Name: "update_site_hosting", Description: "[Propose] Propose updating doc_root_rel, maintenance_mode, or force_https (requires confirm_action).", InputSchema: objSchema(map[string]any{"site_id": strProp("Site identifier"), "doc_root_rel": strProp("Relative doc root"), "maintenance_mode": boolProp("Enable 503 maintenance"), "force_https": boolProp("Force HTTPS redirect")}, "site_id"), WriteOp: true},
-	{Name: "toggle_site_suspension", Description: "[Propose] Propose suspending or resuming a site (requires confirm_action).", InputSchema: objSchema(map[string]any{"site_id": strProp("Site identifier"), "suspend": boolProp("true=suspend, false=resume")}, "site_id", "suspend"), WriteOp: true},
+	{Name: "toggle_site_suspension", Description: "[Propose] Propose suspending or resuming a site (admin only; requires confirm_action).", InputSchema: objSchema(map[string]any{"site_id": strProp("Site identifier"), "suspend": boolProp("true=suspend, false=resume")}, "site_id", "suspend"), AdminOnly: true, WriteOp: true},
 	{Name: "create_site_redirect", Description: "[Propose] Propose adding a 301/302 redirect rule (requires confirm_action).", InputSchema: objSchema(map[string]any{"site_id": strProp("Site identifier"), "source_path": strProp("/old"), "target_url": strProp("https://... or /new"), "status_code": intProp("301 or 302")}, "site_id", "source_path", "target_url"), WriteOp: true},
 	{Name: "create_site_proxy", Description: "[Propose] Propose adding a loopback reverse proxy rule (admin only; requires confirm_action).", InputSchema: objSchema(map[string]any{"site_id": strProp("Site identifier"), "name": strProp("Proxy name"), "path_prefix": strProp("/api"), "upstream_addr": strProp("127.0.0.1:4000"), "websocket": boolProp("Enable WS")}, "site_id", "name", "path_prefix", "upstream_addr"), AdminOnly: true, WriteOp: true},
 	{Name: "purge_lscache", Description: "[Propose] Propose purging origin LiteHTTPD LSCache for a site (requires confirm_action).", InputSchema: objSchema(map[string]any{"site_id": strProp("Site identifier")}, "site_id"), WriteOp: true},
@@ -363,11 +364,23 @@ func (s *Server) handleToolCall(ctx context.Context, p *authPrincipal, rawParams
 		if err := ols.ValidateDomain(a.Domain); err != nil {
 			return nil, &rpcError{Code: -32602, Message: err.Error()}
 		}
+		if err := s.checkDomainAvailableForSite(ctx, a.Domain); err != nil {
+			return nil, &rpcError{Code: -32003, Message: err.Error()}
+		}
 		if a.AppType == "" {
 			a.AppType = "php"
 		}
+		if a.AppType != "php" && a.AppType != "static" && a.AppType != "nodejs" {
+			return nil, &rpcError{Code: -32602, Message: "app_type must be php, static, or nodejs"}
+		}
 		if a.PHPVersion == "" {
 			a.PHPVersion = "8.5"
+		}
+		if !p.IsAdmin {
+			reqCheck := site.CreateRequest{Domain: a.Domain, AppType: a.AppType, PHPVersion: a.PHPVersion, UserID: p.User.ID}
+			if err := site.EnforcePlanForSiteCreate(ctx, s.deps.Store, p.User, &reqCheck); err != nil {
+				return nil, &rpcError{Code: -32003, Message: err.Error()}
+			}
 		}
 		prop, err := s.createProposal(ctx, p, call.Name, a, fmt.Sprintf("Provision isolated %s site %s (PHP %s)", a.AppType, a.Domain, a.PHPVersion))
 		if err != nil {
@@ -389,6 +402,9 @@ func (s *Server) handleToolCall(ctx context.Context, p *authPrincipal, rawParams
 		a.Domain = strings.ToLower(strings.TrimSpace(a.Domain))
 		if err := ols.ValidateDomain(a.Domain); err != nil {
 			return nil, &rpcError{Code: -32602, Message: err.Error()}
+		}
+		if err := s.checkDomainAvailableForSite(ctx, a.Domain); err != nil {
+			return nil, &rpcError{Code: -32003, Message: err.Error()}
 		}
 		prop, err := s.createProposal(ctx, p, call.Name, a, fmt.Sprintf("Add alias domain %s to site %s and reconcile vhost", a.Domain, a.SiteID))
 		if err != nil {
@@ -420,6 +436,9 @@ func (s *Server) handleToolCall(ctx context.Context, p *authPrincipal, rawParams
 		return toolContent(prop), nil
 
 	case "toggle_site_suspension":
+		if !p.IsAdmin {
+			return nil, &rpcError{Code: -32003, Message: "admin privileges required to suspend or resume a site"}
+		}
 		var a struct {
 			SiteID  string `json:"site_id"`
 			Suspend bool   `json:"suspend"`
@@ -427,8 +446,12 @@ func (s *Server) handleToolCall(ctx context.Context, p *authPrincipal, rawParams
 		if err := json.Unmarshal(call.Arguments, &a); err != nil {
 			return nil, &rpcError{Code: -32602, Message: "invalid arguments"}
 		}
-		if _, err := s.canAccessSite(ctx, p, a.SiteID); err != nil {
+		st, err := s.canAccessSite(ctx, p, a.SiteID)
+		if err != nil {
 			return nil, &rpcError{Code: -32003, Message: err.Error()}
+		}
+		if st.Status != "active" && st.Status != "suspended" {
+			return nil, &rpcError{Code: -32602, Message: "cannot toggle suspension on site in status " + st.Status}
 		}
 		verb := "Resume"
 		if a.Suspend {
@@ -453,11 +476,13 @@ func (s *Server) handleToolCall(ctx context.Context, p *authPrincipal, rawParams
 		if _, err := s.canAccessSite(ctx, p, a.SiteID); err != nil {
 			return nil, &rpcError{Code: -32003, Message: err.Error()}
 		}
+		a.SourcePath = strings.TrimSpace(a.SourcePath)
+		a.TargetURL = strings.TrimSpace(a.TargetURL)
 		if a.StatusCode == 0 {
 			a.StatusCode = 301
 		}
-		if a.StatusCode != 301 && a.StatusCode != 302 {
-			return nil, &rpcError{Code: -32602, Message: "status_code must be 301 or 302"}
+		if err := validateMCPRedirect(a.SourcePath, a.TargetURL, a.StatusCode); err != nil {
+			return nil, &rpcError{Code: -32602, Message: err.Error()}
 		}
 		prop, err := s.createProposal(ctx, p, call.Name, a, fmt.Sprintf("Add HTTP %d redirect %s -> %s on site %s", a.StatusCode, a.SourcePath, a.TargetURL, a.SiteID))
 		if err != nil {
@@ -479,7 +504,13 @@ func (s *Server) handleToolCall(ctx context.Context, p *authPrincipal, rawParams
 		if err := json.Unmarshal(call.Arguments, &a); err != nil {
 			return nil, &rpcError{Code: -32602, Message: "invalid arguments"}
 		}
-		if _, err := ols.ValidateLoopbackUpstream(a.UpstreamAddr); err != nil {
+		a.Name = strings.TrimSpace(a.Name)
+		a.PathPrefix = strings.TrimSpace(a.PathPrefix)
+		a.UpstreamAddr = strings.TrimSpace(a.UpstreamAddr)
+		if _, err := s.canAccessSite(ctx, p, a.SiteID); err != nil {
+			return nil, &rpcError{Code: -32003, Message: err.Error()}
+		}
+		if err := validateMCPProxy(a.Name, a.PathPrefix, a.UpstreamAddr); err != nil {
 			return nil, &rpcError{Code: -32602, Message: err.Error()}
 		}
 		prop, err := s.createProposal(ctx, p, call.Name, a, fmt.Sprintf("Add loopback proxy %s (%s -> %s) on site %s", a.Name, a.PathPrefix, a.UpstreamAddr, a.SiteID))
@@ -598,16 +629,21 @@ func (s *Server) executeClaimedProposal(ctx context.Context, p *authPrincipal, p
 		if err := json.Unmarshal([]byte(prop.ArgsJSON), &a); err != nil {
 			return nil, err
 		}
-		uid := int64(0)
-		if !p.IsAdmin {
-			uid = p.User.ID
+		if err := s.checkDomainAvailableForSite(ctx, a.Domain); err != nil {
+			return nil, err
 		}
-		id, err := s.deps.Sites.Create(ctx, site.CreateRequest{
+		req := site.CreateRequest{
 			Domain:     a.Domain,
 			AppType:    a.AppType,
 			PHPVersion: a.PHPVersion,
-			UserID:     uid,
-		})
+		}
+		if !p.IsAdmin {
+			req.UserID = p.User.ID
+			if err := site.EnforcePlanForSiteCreate(ctx, s.deps.Store, p.User, &req); err != nil {
+				return nil, err
+			}
+		}
+		id, err := s.deps.Sites.Create(ctx, req)
 		if err != nil {
 			return nil, err
 		}
@@ -624,12 +660,18 @@ func (s *Server) executeClaimedProposal(ctx context.Context, p *authPrincipal, p
 		if _, err := s.canAccessSite(ctx, p, a.SiteID); err != nil {
 			return nil, err
 		}
+		if err := s.checkDomainAvailableForSite(ctx, a.Domain); err != nil {
+			return nil, err
+		}
 		id, err := s.deps.Store.InsertDomain(ctx, store.Domain{SiteID: a.SiteID, Domain: a.Domain, Kind: "alias"})
 		if err != nil {
 			return nil, err
 		}
 		if s.deps.Sites != nil {
-			_ = s.deps.Sites.ReconcileVhost(ctx, a.SiteID)
+			if err := s.deps.Sites.ReconcileVhost(ctx, a.SiteID); err != nil {
+				_, _ = s.deps.Store.DeleteDomainByID(ctx, a.SiteID, id)
+				return nil, fmt.Errorf("vhost reconcile failed (rolled back): %w", err)
+			}
 		}
 		return map[string]any{"domain_id": id, "site_id": a.SiteID, "domain": a.Domain}, nil
 
@@ -647,11 +689,12 @@ func (s *Server) executeClaimedProposal(ctx context.Context, p *authPrincipal, p
 		if err != nil {
 			return nil, err
 		}
+		prevRel, prevMaint, prevFlags := st.DocRootRel, st.MaintenanceMode, st.FeatureFlags
 		if err := s.deps.Store.UpdateSiteGovernance(ctx, a.SiteID, a.DocRootRel, a.MaintenanceMode); err != nil {
 			return nil, err
 		}
 		if a.ForceHTTPS != nil {
-			flags := map[string]bool{}
+			flags := map[string]any{}
 			if st.FeatureFlags != "" {
 				_ = json.Unmarshal([]byte(st.FeatureFlags), &flags)
 			}
@@ -660,11 +703,20 @@ func (s *Server) executeClaimedProposal(ctx context.Context, p *authPrincipal, p
 			_ = s.deps.Store.UpdateSiteFeatureFlags(ctx, a.SiteID, string(raw))
 		}
 		if s.deps.Sites != nil {
-			_ = s.deps.Sites.ReconcileVhost(ctx, a.SiteID)
+			if err := s.deps.Sites.ReconcileVhost(ctx, a.SiteID); err != nil {
+				_ = s.deps.Store.UpdateSiteGovernance(ctx, a.SiteID, prevRel, prevMaint)
+				if a.ForceHTTPS != nil {
+					_ = s.deps.Store.UpdateSiteFeatureFlags(ctx, a.SiteID, prevFlags)
+				}
+				return nil, fmt.Errorf("vhost reconcile failed (rolled back): %w", err)
+			}
 		}
 		return map[string]any{"site_id": a.SiteID, "doc_root_rel": a.DocRootRel, "maintenance_mode": a.MaintenanceMode}, nil
 
 	case "toggle_site_suspension":
+		if !p.IsAdmin {
+			return nil, errors.New("admin privileges required to suspend or resume a site")
+		}
 		var a struct {
 			SiteID  string `json:"site_id"`
 			Suspend bool   `json:"suspend"`
@@ -672,9 +724,14 @@ func (s *Server) executeClaimedProposal(ctx context.Context, p *authPrincipal, p
 		if err := json.Unmarshal([]byte(prop.ArgsJSON), &a); err != nil {
 			return nil, err
 		}
-		if _, err := s.canAccessSite(ctx, p, a.SiteID); err != nil {
+		st, err := s.canAccessSite(ctx, p, a.SiteID)
+		if err != nil {
 			return nil, err
 		}
+		if st.Status != "active" && st.Status != "suspended" {
+			return nil, fmt.Errorf("cannot toggle suspension on site in status %q", st.Status)
+		}
+		prevStatus := st.Status
 		next := "active"
 		if a.Suspend {
 			next = "suspended"
@@ -683,7 +740,10 @@ func (s *Server) executeClaimedProposal(ctx context.Context, p *authPrincipal, p
 			return nil, err
 		}
 		if s.deps.Sites != nil {
-			_ = s.deps.Sites.ReconcileVhost(ctx, a.SiteID)
+			if err := s.deps.Sites.ReconcileVhost(ctx, a.SiteID); err != nil {
+				_ = s.deps.Store.SetSiteStatus(ctx, a.SiteID, prevStatus)
+				return nil, fmt.Errorf("vhost reconcile failed (rolled back): %w", err)
+			}
 		}
 		return map[string]any{"site_id": a.SiteID, "status": next}, nil
 
@@ -700,6 +760,9 @@ func (s *Server) executeClaimedProposal(ctx context.Context, p *authPrincipal, p
 		if _, err := s.canAccessSite(ctx, p, a.SiteID); err != nil {
 			return nil, err
 		}
+		if err := validateMCPRedirect(a.SourcePath, a.TargetURL, a.StatusCode); err != nil {
+			return nil, err
+		}
 		id, err := s.deps.Store.InsertSiteRedirect(ctx, store.SiteRedirect{
 			SiteID: a.SiteID, SourcePath: a.SourcePath, TargetURL: a.TargetURL, StatusCode: a.StatusCode, PreserveQuery: true, Enabled: true,
 		})
@@ -707,7 +770,10 @@ func (s *Server) executeClaimedProposal(ctx context.Context, p *authPrincipal, p
 			return nil, err
 		}
 		if s.deps.Sites != nil {
-			_ = s.deps.Sites.ReconcileVhost(ctx, a.SiteID)
+			if err := s.deps.Sites.ReconcileVhost(ctx, a.SiteID); err != nil {
+				_, _ = s.deps.Store.DeleteSiteRedirect(ctx, a.SiteID, id)
+				return nil, fmt.Errorf("vhost reconcile failed (rolled back): %w", err)
+			}
 		}
 		return map[string]any{"redirect_id": id}, nil
 
@@ -725,6 +791,9 @@ func (s *Server) executeClaimedProposal(ctx context.Context, p *authPrincipal, p
 		if err := json.Unmarshal([]byte(prop.ArgsJSON), &a); err != nil {
 			return nil, err
 		}
+		if err := validateMCPProxy(a.Name, a.PathPrefix, a.UpstreamAddr); err != nil {
+			return nil, err
+		}
 		id, err := s.deps.Store.InsertSiteProxy(ctx, store.SiteProxy{
 			SiteID: a.SiteID, Name: a.Name, PathPrefix: a.PathPrefix, UpstreamAddr: a.UpstreamAddr, WebSocket: a.WebSocket, Enabled: true,
 		})
@@ -732,7 +801,10 @@ func (s *Server) executeClaimedProposal(ctx context.Context, p *authPrincipal, p
 			return nil, err
 		}
 		if s.deps.Sites != nil {
-			_ = s.deps.Sites.ReconcileVhost(ctx, a.SiteID)
+			if err := s.deps.Sites.ReconcileVhost(ctx, a.SiteID); err != nil {
+				_, _ = s.deps.Store.DeleteSiteProxy(ctx, a.SiteID, id)
+				return nil, fmt.Errorf("vhost reconcile failed (rolled back): %w", err)
+			}
 		}
 		return map[string]any{"proxy_id": id}, nil
 
@@ -762,16 +834,20 @@ func (s *Server) executeClaimedProposal(ctx context.Context, p *authPrincipal, p
 			doms, _ := s.deps.Store.ListDomainsBySite(ctx, st.ID)
 			for _, d := range doms {
 				if d.Kind == "main" && d.SSLenabled == 1 {
-					flags := map[string]bool{}
+					flags := map[string]any{}
 					if st.FeatureFlags != "" {
 						_ = json.Unmarshal([]byte(st.FeatureFlags), &flags)
 					}
-					if !flags["tls_redirect"] {
+					if cur, _ := flags["tls_redirect"].(bool); !cur {
+						prevFlags := st.FeatureFlags
 						flags["tls_redirect"] = true
 						raw, _ := json.Marshal(flags)
 						if s.deps.Store.UpdateSiteFeatureFlags(ctx, st.ID, string(raw)) == nil {
 							if s.deps.Sites != nil {
-								_ = s.deps.Sites.ReconcileVhost(ctx, st.ID)
+								if rErr := s.deps.Sites.ReconcileVhost(ctx, st.ID); rErr != nil {
+									_ = s.deps.Store.UpdateSiteFeatureFlags(ctx, st.ID, prevFlags)
+									continue
+								}
 							}
 							fixed++
 						}
@@ -784,6 +860,65 @@ func (s *Server) executeClaimedProposal(ctx context.Context, p *authPrincipal, p
 	default:
 		return nil, fmt.Errorf("unsupported confirmed tool %q", prop.Tool)
 	}
+}
+
+var (
+	reMCPRedirSource = regexp.MustCompile(`^/[a-zA-Z0-9._/~-]{0,255}$`)
+	reMCPProxyName   = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]{1,31}$`)
+	reMCPProxyPath   = regexp.MustCompile(`^/[a-zA-Z0-9._/-]{0,128}$`)
+)
+
+var mcpReservedLoopbackPorts = map[int]string{
+	22: "ssh", 80: "http", 443: "https", 2222: "sftp", 2375: "docker", 2376: "docker-tls",
+	3306: "mariadb", 5432: "postgresql", 6379: "redis", 7080: "litehttpd-webadmin",
+	8080: "llstack-panel", 8443: "panel-https", 9100: "node-exporter", 11211: "memcached",
+}
+
+func (s *Server) checkDomainAvailableForSite(ctx context.Context, dom string) error {
+	if panelDom, ok, _ := s.deps.Store.GetSetting(ctx, "panel.domain"); ok && strings.EqualFold(strings.TrimSpace(panelDom), dom) {
+		return fmt.Errorf("domain %q is reserved by the panel console", dom)
+	}
+	if existing, _ := s.deps.Store.GetDomainByName(ctx, dom); existing != nil {
+		return fmt.Errorf("domain %q is already assigned to site %s", dom, existing.SiteID)
+	}
+	return nil
+}
+
+func validateMCPRedirect(src, tgt string, statusCode int) error {
+	if statusCode != 301 && statusCode != 302 {
+		return errors.New("status_code must be 301 or 302")
+	}
+	if !reMCPRedirSource.MatchString(src) || ols.HasTemplateInjectionChars(src) {
+		return errors.New("invalid source_path (must start with / and use safe URL characters)")
+	}
+	if tgt == "" || len(tgt) > 2048 || ols.HasTemplateInjectionChars(tgt) {
+		return errors.New("invalid target_url")
+	}
+	low := strings.ToLower(tgt)
+	if !strings.HasPrefix(low, "https://") && !strings.HasPrefix(low, "http://") && !strings.HasPrefix(tgt, "/") {
+		return errors.New("target_url must start with https://, http://, or /")
+	}
+	return nil
+}
+
+func validateMCPProxy(name, prefix, upstream string) error {
+	if !reMCPProxyName.MatchString(name) {
+		return errors.New("invalid proxy name (must match ^[a-zA-Z][a-zA-Z0-9_-]{1,31}$)")
+	}
+	if !reMCPProxyPath.MatchString(prefix) || strings.Contains(prefix, "..") || ols.HasTemplateInjectionChars(prefix) {
+		return errors.New("invalid path_prefix")
+	}
+	if strings.HasPrefix(strings.ToLower(prefix), "/.well-known") {
+		return errors.New("cannot proxy /.well-known reserved ACME path")
+	}
+	port, err := ols.ValidateLoopbackUpstream(upstream)
+	if err != nil {
+		return err
+	}
+	if svc, reserved := mcpReservedLoopbackPorts[port]; reserved {
+		return fmt.Errorf("port %d (%s) is reserved and cannot be proxied", port, svc)
+	}
+	return nil
 }
 
 // --- MCP Resources & Prompts ---

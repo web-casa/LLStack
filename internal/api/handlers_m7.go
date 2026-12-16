@@ -193,7 +193,10 @@ func (s *Server) handlePanelDomainDelete(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if s.deps.Priv != nil {
-		_, _ = s.deps.Priv.Call(r.Context(), "panel.vhost_remove", map[string]any{})
+		if _, err := s.deps.Priv.Call(r.Context(), "panel.vhost_remove", map[string]any{}); err != nil {
+			writeErr(w, http.StatusBadGateway, "panel vhost remove failed: "+err.Error())
+			return
+		}
 	}
 	_ = s.deps.Store.SavePanelDomainConfig(r.Context(), store.PanelDomainConfig{Status: "unbound"})
 	_ = s.deps.Store.SetSetting(r.Context(), "panel.domain", "")
@@ -204,11 +207,14 @@ func (s *Server) handlePanelDomainDelete(w http.ResponseWriter, r *http.Request)
 
 // --- M7-b: v1 -> v2 Migration Wizard Web UI (Hard Constraint #8) ---
 
-func (s *Server) migrateUploadsDir() string {
+func (s *Server) migrateUploadsDir() (string, error) {
 	if s.deps.Cfg != nil && strings.TrimSpace(s.deps.Cfg.Database.Path) != "" {
-		return filepath.Join(filepath.Dir(s.deps.Cfg.Database.Path), "migrate-uploads")
+		return filepath.Join(filepath.Dir(s.deps.Cfg.Database.Path), "migrate-uploads"), nil
 	}
-	return filepath.Join(os.TempDir(), "llstack-migrate-uploads")
+	if s.deps.Cfg != nil && strings.TrimSpace(s.deps.Cfg.Paths.DataDir) != "" {
+		return filepath.Join(s.deps.Cfg.Paths.DataDir, "migrate-uploads"), nil
+	}
+	return "", fmt.Errorf("panel database directory not configured")
 }
 
 func (s *Server) pruneExpiredMigrateSlotsLocked(now time.Time) {
@@ -246,7 +252,11 @@ func (s *Server) handleMigrateV1Upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	dir := s.migrateUploadsDir()
+	dir, dirErr := s.migrateUploadsDir()
+	if dirErr != nil {
+		writeErr(w, http.StatusServiceUnavailable, dirErr.Error())
+		return
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		writeErr(w, http.StatusInternalServerError, "prepare upload dir failed")
 		return
@@ -333,7 +343,10 @@ func (s *Server) handleMigrateV1DryRun(w http.ResponseWriter, r *http.Request) {
 	planHash := hex.EncodeToString(h.Sum(nil))
 
 	var rnd [16]byte
-	_, _ = rand.Read(rnd[:])
+	if _, err := rand.Read(rnd[:]); err != nil {
+		writeErr(w, http.StatusInternalServerError, "entropy unavailable")
+		return
+	}
 	planID := "migplan_" + hex.EncodeToString(rnd[:])
 
 	var secCopy []byte
@@ -471,12 +484,9 @@ func (s *Server) handleMCPStatus(w http.ResponseWriter, r *http.Request) {
 			scheme = "https"
 		}
 		baseURL = scheme + "://" + cfg.Domain
-	} else if r.Host != "" {
-		scheme := "http"
-		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-			scheme = "https"
-		}
-		baseURL = scheme + "://" + r.Host
+	} else if s.isHTTPSRequest(r) && r.Host != "" {
+		// Only reflect Host when validated under trusted HTTPS reverse proxy; otherwise keep safe loopback URL.
+		baseURL = "https://" + r.Host
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"enabled":          s.mcp.IsEnabled(r.Context()),

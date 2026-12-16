@@ -143,6 +143,8 @@ async function loadAll() {
 }
 
 async function saveConfig() {
+  const prevEnabled = status.value ? Boolean(status.value.enabled) : !enabled.value
+  const prevAllowWrite = status.value ? Boolean(status.value.allow_write) : !allowWrite.value
   busy.value = true
   error.value = ''
   notice.value = ''
@@ -153,6 +155,8 @@ async function saveConfig() {
     notice.value = t('mcp_hub.config_saved')
     await loadAll()
   } catch (e) {
+    enabled.value = prevEnabled
+    allowWrite.value = prevAllowWrite
     error.value = e.message
   } finally {
     busy.value = false

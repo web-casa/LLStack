@@ -18,6 +18,7 @@ import (
 var (
 	reHtpasswdUser = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,64}$`)
 	reHtpasswdHash = regexp.MustCompile(`^(\$apr1\$|\$2[aby]\$|\$5\$|\$6\$)[a-zA-Z0-9./$+=_-]{16,128}$`)
+	reHtpasswdFile = regexp.MustCompile(`^(\.htpasswd|htpasswd_[0-9a-f]{16})$`)
 )
 
 type htpasswdEntry struct {
@@ -26,12 +27,14 @@ type htpasswdEntry struct {
 }
 
 type siteHtpasswdSyncArgs struct {
-	Site    string          `json:"site"`
-	Entries []htpasswdEntry `json:"entries"`
+	Site    string                     `json:"site"`
+	Entries []htpasswdEntry            `json:"entries,omitempty"`
+	Files   map[string][]htpasswdEntry `json:"files,omitempty"`
 }
 
-// runSiteHtpasswdSync writes /srv/llstack/sites/<site>/auth/.htpasswd (dir 0750 root:<olsWorkerGroup>,
-// file 0640 root:<olsWorkerGroup>) using os.OpenRoot. Empty entries removes .htpasswd cleanly.
+// runSiteHtpasswdSync writes per-path htpasswd files under /srv/llstack/sites/<site>/auth/
+// (dir 0750 root:<olsWorkerGroup>, files 0640 root:<olsWorkerGroup>) using os.OpenRoot,
+// pruning any stale htpasswd_* / .htpasswd files not in the desired set.
 func runSiteHtpasswdSync(_ context.Context, cfg *runtimeCfg, raw json.RawMessage) (map[string]any, error) {
 	var a siteHtpasswdSyncArgs
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -45,38 +48,67 @@ func runSiteHtpasswdSync(_ context.Context, cfg *runtimeCfg, raw json.RawMessage
 	if err := cfg.registry.VerifySiteBinding(a.Site, "www-"+a.Site, filepath.Join(cfg.sitesRoot, a.Site, "home")); err != nil {
 		return nil, err
 	}
-	if len(a.Entries) > 200 {
-		return nil, fmt.Errorf("too many htpasswd entries (max 200)")
+
+	desiredFiles := map[string][]htpasswdEntry{}
+	if len(a.Files) > 0 {
+		if len(a.Files) > 64 {
+			return nil, fmt.Errorf("too many htpasswd files (max 64)")
+		}
+		for fname, list := range a.Files {
+			if !reHtpasswdFile.MatchString(fname) {
+				return nil, fmt.Errorf("invalid htpasswd filename: %q", fname)
+			}
+			if len(list) > 0 {
+				desiredFiles[fname] = list
+			}
+		}
+	} else if len(a.Entries) > 0 {
+		desiredFiles[".htpasswd"] = a.Entries
 	}
 
 	siteDir := filepath.Join(cfg.sitesRoot, a.Site)
 	authDir := filepath.Join(siteDir, "auth")
 
-	if len(a.Entries) == 0 {
+	if len(desiredFiles) == 0 {
 		if root, err := os.OpenRoot(authDir); err == nil {
-			_ = root.Remove(".htpasswd")
+			if dirEnts, rErr := os.ReadDir(authDir); rErr == nil {
+				for _, de := range dirEnts {
+					if !de.IsDir() && reHtpasswdFile.MatchString(de.Name()) {
+						_ = root.Remove(de.Name())
+					}
+				}
+			}
 			root.Close()
 		}
 		return map[string]any{"site": a.Site, "count": 0, "removed": true}, nil
 	}
 
-	var buf strings.Builder
-	seen := map[string]bool{}
-	for _, e := range a.Entries {
-		if !reHtpasswdUser.MatchString(e.Username) {
-			return nil, fmt.Errorf("invalid htpasswd username: %q", e.Username)
+	rendered := make(map[string]string, len(desiredFiles))
+	totalUsers := 0
+	for fname, entries := range desiredFiles {
+		if len(entries) > 200 {
+			return nil, fmt.Errorf("too many htpasswd entries in %s (max 200)", fname)
 		}
-		if !reHtpasswdHash.MatchString(e.Hash) || strings.ContainsAny(e.Hash, "\r\n:\x00") {
-			return nil, fmt.Errorf("invalid htpasswd hash for %q", e.Username)
+		var buf strings.Builder
+		seen := map[string]bool{}
+		for _, e := range entries {
+			if !reHtpasswdUser.MatchString(e.Username) {
+				return nil, fmt.Errorf("invalid htpasswd username: %q", e.Username)
+			}
+			if !reHtpasswdHash.MatchString(e.Hash) || strings.ContainsAny(e.Hash, "\r\n:\x00") {
+				return nil, fmt.Errorf("invalid htpasswd hash for %q", e.Username)
+			}
+			if seen[e.Username] {
+				continue
+			}
+			seen[e.Username] = true
+			totalUsers++
+			buf.WriteString(e.Username)
+			buf.WriteByte(':')
+			buf.WriteString(e.Hash)
+			buf.WriteByte('\n')
 		}
-		if seen[e.Username] {
-			continue
-		}
-		seen[e.Username] = true
-		buf.WriteString(e.Username)
-		buf.WriteByte(':')
-		buf.WriteString(e.Hash)
-		buf.WriteByte('\n')
+		rendered[fname] = buf.String()
 	}
 
 	if err := os.MkdirAll(authDir, 0o750); err != nil {
@@ -91,41 +123,61 @@ func runSiteHtpasswdSync(_ context.Context, cfg *runtimeCfg, raw json.RawMessage
 	}
 	defer root.Close()
 
-	const tmpName = ".htpasswd.tmp"
-	f, err := root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o640)
-	if err != nil {
-		return nil, fmt.Errorf("open temp htpasswd: %w", err)
-	}
-	if _, err := f.WriteString(buf.String()); err != nil {
-		f.Close()
-		_ = root.Remove(tmpName)
-		return nil, fmt.Errorf("write temp htpasswd: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		_ = root.Remove(tmpName)
-		return nil, err
-	}
-	if err := root.Rename(tmpName, ".htpasswd"); err != nil {
-		_ = root.Remove(tmpName)
-		return nil, fmt.Errorf("atomic rename htpasswd: %w", err)
-	}
-
+	var workerGID int
+	hasGID := false
 	if os.Geteuid() == 0 {
 		_, workerGroup := detectOLSWorker("")
 		if grp, err := user.LookupGroup(workerGroup); err == nil {
 			if gid, err := strconv.Atoi(grp.Gid); err == nil {
-				_ = os.Chown(authDir, 0, gid)
+				workerGID = gid
+				hasGID = true
+				_ = os.Chown(authDir, 0, workerGID)
 				_ = os.Chmod(authDir, 0o750)
-				_ = os.Chown(filepath.Join(authDir, ".htpasswd"), 0, gid)
-				_ = os.Chmod(filepath.Join(authDir, ".htpasswd"), 0o640)
+			}
+		}
+	}
+
+	for fname, body := range rendered {
+		tmpName := fname + ".tmp"
+		f, err := root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o640)
+		if err != nil {
+			return nil, fmt.Errorf("open temp %s: %w", fname, err)
+		}
+		if _, err := f.WriteString(body); err != nil {
+			f.Close()
+			_ = root.Remove(tmpName)
+			return nil, fmt.Errorf("write temp %s: %w", fname, err)
+		}
+		if err := f.Close(); err != nil {
+			_ = root.Remove(tmpName)
+			return nil, err
+		}
+		if err := root.Rename(tmpName, fname); err != nil {
+			_ = root.Remove(tmpName)
+			return nil, fmt.Errorf("atomic rename %s: %w", fname, err)
+		}
+		if hasGID {
+			_ = os.Chown(filepath.Join(authDir, fname), 0, workerGID)
+			_ = os.Chmod(filepath.Join(authDir, fname), 0o640)
+		}
+	}
+
+	// Prune stale htpasswd files no longer in desiredFiles
+	if dirEnts, rErr := os.ReadDir(authDir); rErr == nil {
+		for _, de := range dirEnts {
+			if !de.IsDir() && reHtpasswdFile.MatchString(de.Name()) {
+				if _, keep := rendered[de.Name()]; !keep {
+					_ = root.Remove(de.Name())
+				}
 			}
 		}
 	}
 
 	return map[string]any{
 		"site":  a.Site,
-		"count": len(seen),
-		"path":  filepath.ToSlash(filepath.Join(authDir, ".htpasswd")),
+		"count": totalUsers,
+		"files": len(rendered),
+		"path":  filepath.ToSlash(authDir),
 	}, nil
 }
 

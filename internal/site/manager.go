@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/web-casa/llstack-panel/internal/audit"
@@ -176,11 +178,70 @@ func (m *Manager) ListSites(ctx context.Context, userID int64) ([]store.Site, er
 	return m.store.ListSitesByUserID(ctx, userID)
 }
 
+// EnforcePlanForSiteCreate validates a non-admin user's Service Plan site quota and caps
+// resource limits (Memory, Disk, PIDs, CPUQuotaPct) before site creation or cloning.
+func EnforcePlanForSiteCreate(ctx context.Context, st *store.Store, u *store.User, req *CreateRequest) error {
+	if u == nil || !u.PlanID.Valid {
+		return nil
+	}
+	plan, err := st.GetServicePlan(ctx, u.PlanID.Int64)
+	if err != nil {
+		return err
+	}
+	if plan == nil {
+		return fmt.Errorf("assigned service plan #%d not found; contact administrator", u.PlanID.Int64)
+	}
+	curSites, err := st.CountSitesByUser(ctx, u.ID)
+	if err != nil {
+		return err
+	}
+	if curSites >= plan.MaxSites {
+		return fmt.Errorf("service plan %q limit reached (%d/%d sites)", plan.Name, curSites, plan.MaxSites)
+	}
+	if req.AppType == "nodejs" && !plan.AllowNodeJS {
+		return fmt.Errorf("service plan %q does not allow Node.js applications", plan.Name)
+	}
+	planMemBytes := plan.MemoryMB * 1024 * 1024
+	if req.Limits.MemoryMax == 0 || req.Limits.MemoryMax > planMemBytes {
+		req.Limits.MemoryMax = planMemBytes
+	}
+	if req.Limits.MemoryHigh == 0 || req.Limits.MemoryHigh > planMemBytes {
+		req.Limits.MemoryHigh = (planMemBytes * 3) / 4
+	}
+	if req.Limits.DiskMB == 0 || req.Limits.DiskMB > plan.DiskMB {
+		req.Limits.DiskMB = plan.DiskMB
+	}
+	if req.Limits.PIDsMax == 0 || req.Limits.PIDsMax > plan.PIDsMax {
+		req.Limits.PIDsMax = plan.PIDsMax
+	}
+	// Cap CPUMax (microseconds per 100ms period) to plan.CPUQuotaPct * 1000.
+	if plan.CPUQuotaPct > 0 {
+		planCPUUs := int64(plan.CPUQuotaPct) * 1000
+		rawCPU := strings.TrimSpace(req.Limits.CPUMax)
+		if rawCPU == "" || strings.EqualFold(rawCPU, "max") {
+			req.Limits.CPUMax = strconv.FormatInt(planCPUUs, 10)
+		} else if parsed, pErr := strconv.ParseInt(rawCPU, 10, 64); pErr != nil || parsed <= 0 || parsed > planCPUUs {
+			req.Limits.CPUMax = strconv.FormatInt(planCPUUs, 10)
+		}
+	}
+	return nil
+}
+
 // Create, izole bir siteyi uçtan uca kurar. Başarısızlıkta tamamlanan
 // adımlar ters sırada telafi edilir ve site "failed" durumunda kalır.
 func (m *Manager) Create(ctx context.Context, req CreateRequest) (string, error) {
 	if err := ols.ValidateDomain(req.Domain); err != nil {
 		return "", err
+	}
+	if panelDom, ok, _ := m.store.GetSetting(ctx, "panel.domain"); ok && strings.TrimSpace(panelDom) != "" {
+		if strings.EqualFold(strings.TrimSpace(panelDom), strings.TrimSpace(req.Domain)) {
+			return "", fmt.Errorf("domain %q is reserved by the panel console", req.Domain)
+		}
+		for _, a := range req.Aliases {
+			if strings.EqualFold(strings.TrimSpace(panelDom), strings.TrimSpace(a)) {
+				return "", fmt.Errorf("alias domain %q is reserved by the panel console", a)
+			}
+		}
 	}
 	for _, a := range req.Aliases {
 		if err := ols.ValidateDomain(a); err != nil {

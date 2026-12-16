@@ -16,8 +16,12 @@ const MaxSQLImportBytes = 64 << 20 // 64 MiB uncompressed SQL safety cap
 
 var (
 	reDangerousMariaDBStart    = regexp.MustCompile(`(?i)^\s*(USE\s+|CREATE\s+DATABASE\b|DROP\s+DATABASE\b|GRANT\s+|REVOKE\s+|CREATE\s+USER\b|ALTER\s+USER\b|SET\s+GLOBAL\b|LOAD\s+DATA\s+LOCAL\b)`)
-	reDangerousMariaDBAnywhere = regexp.MustCompile(`(?i)\b(INTO\s+OUTFILE|INTO\s+DUMPFILE|LOAD_FILE\s*\()`)
-	reDefinerClause            = regexp.MustCompile(`(?i)\bDEFINER\s*=\s*[^\s*]+`)
+	reDangerousMariaDBStmt     = regexp.MustCompile(`(?is)(^|;)\s*(USE\s+|CREATE\s+DATABASE\b|DROP\s+DATABASE\b|GRANT\s+|REVOKE\s+|CREATE\s+USER\b|ALTER\s+USER\b|SET\s+GLOBAL\b|LOAD\s+DATA\s+LOCAL\b)`)
+	reDangerousMariaDBAnywhere = regexp.MustCompile(`(?is)\b(INTO\s+OUTFILE|INTO\s+DUMPFILE|LOAD_FILE\s*\()`)
+	reMariaDBVersionComment    = regexp.MustCompile(`/\*![0-9]*`)
+	reDefinerCreateStmt        = regexp.MustCompile(`(?i)^(\s*CREATE\s+(?:OR\s+REPLACE\s+)?(?:ALGORITHM\s*=\s*\S+\s+)?)DEFINER\s*=\s*[^\s]+\s+`)
+	rePostgresCopyProgram      = regexp.MustCompile(`(?is)\bCOPY\b[^;]*\bPROGRAM\b`)
+	rePostgresBackslashAfterSC = regexp.MustCompile(`;\s*\\`)
 )
 
 // DecompressIfGzip inspects magic bytes (0x1f 0x8b) and decompresses bounded to maxBytes.
@@ -53,6 +57,10 @@ func ValidateSafePostgresImport(sqlBytes []byte) error {
 	if bytes.ContainsRune(sqlBytes, 0) {
 		return fmt.Errorf("SQL import contains NUL bytes")
 	}
+	// Cross-line statement check for multiline `COPY tbl FROM\nPROGRAM '...'` and `; \!cmd`.
+	if rePostgresCopyProgram.Match(sqlBytes) {
+		return fmt.Errorf("forbidden COPY ... PROGRAM statement (blocked for RCE protection)")
+	}
 	scanner := bufio.NewScanner(bytes.NewReader(sqlBytes))
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	lineNo := 0
@@ -65,6 +73,10 @@ func ValidateSafePostgresImport(sqlBytes []byte) error {
 		// Reject any leading psql meta-command (backslash commands), except COPY terminator "\."
 		if strings.HasPrefix(trimmed, `\`) && trimmed != `\.` {
 			return fmt.Errorf("forbidden psql meta-command at line %d (blocked for RCE protection)", lineNo)
+		}
+		// Reject mid-line psql meta-commands following a semicolon (e.g. `SELECT 1; \! id`).
+		if rePostgresBackslashAfterSC.MatchString(trimmed) {
+			return fmt.Errorf("forbidden inline psql meta-command after ';' at line %d", lineNo)
 		}
 		// Also block COPY ... FROM/TO PROGRAM anywhere in SQL
 		upper := strings.ToUpper(trimmed)
@@ -85,6 +97,10 @@ func SanitizeAndValidateMariaDBImport(sqlBytes []byte) ([]byte, error) {
 	if bytes.ContainsRune(sqlBytes, 0) {
 		return nil, fmt.Errorf("SQL import contains NUL bytes")
 	}
+	// Statement-level cross-line checks (catches `SELECT 1; DROP DATABASE x;` and multiline `INTO\nOUTFILE`).
+	if reDangerousMariaDBStmt.Match(sqlBytes) || reDangerousMariaDBAnywhere.Match(sqlBytes) {
+		return nil, fmt.Errorf("forbidden statement in MariaDB import")
+	}
 	var out bytes.Buffer
 	scanner := bufio.NewScanner(bytes.NewReader(sqlBytes))
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
@@ -93,13 +109,23 @@ func SanitizeAndValidateMariaDBImport(sqlBytes []byte) ([]byte, error) {
 		lineNo++
 		line := scanner.Text()
 		trimmed := strings.TrimSpace(line)
-		if trimmed != "" && !strings.HasPrefix(trimmed, "--") && !strings.HasPrefix(trimmed, "/*") {
-			if reDangerousMariaDBStart.MatchString(trimmed) || reDangerousMariaDBAnywhere.MatchString(trimmed) {
-				return nil, fmt.Errorf("forbidden statement in MariaDB import at line %d", lineNo)
+		if trimmed != "" && !strings.HasPrefix(trimmed, "--") {
+			// Executable MySQL version comments (`/*!50000 ... */`) are executed by the server: validate inner SQL too!
+			if reMariaDBVersionComment.MatchString(trimmed) {
+				inner := reMariaDBVersionComment.ReplaceAllString(trimmed, "")
+				inner = strings.ReplaceAll(inner, "*/", "")
+				if reDangerousMariaDBStart.MatchString(inner) || reDangerousMariaDBStmt.MatchString(inner) || reDangerousMariaDBAnywhere.MatchString(inner) {
+					return nil, fmt.Errorf("forbidden executable version-comment statement in MariaDB import at line %d", lineNo)
+				}
+			} else if !strings.HasPrefix(trimmed, "/*") {
+				if reDangerousMariaDBStart.MatchString(trimmed) || reDangerousMariaDBAnywhere.MatchString(trimmed) {
+					return nil, fmt.Errorf("forbidden statement in MariaDB import at line %d", lineNo)
+				}
 			}
 		}
-		if reDefinerClause.MatchString(line) {
-			line = reDefinerClause.ReplaceAllString(line, "")
+		// Strip DEFINER ONLY from CREATE statement headers (never corrupt string literals inside INSERT rows).
+		if reDefinerCreateStmt.MatchString(line) {
+			line = reDefinerCreateStmt.ReplaceAllString(line, "$1")
 		}
 		out.WriteString(line)
 		out.WriteByte('\n')
@@ -130,7 +156,12 @@ func StreamExportGzip(ctx context.Context, engine, dbName string, maria *MariaDB
 		if err != nil {
 			return fmt.Errorf("pg_dump not found on host")
 		}
-		args := []string{"--no-owner", "--no-privileges", dbName}
+		args := []string{"--no-owner", "--no-privileges"}
+		if pgDSN != "" {
+			args = append(args, "--dbname="+pgDSN)
+		} else {
+			args = append(args, dbName)
+		}
 		cmd := exec.CommandContext(ctx, bin, args...)
 		if pgDSN != "" {
 			cmd.Env = append(cmd.Environ(), "PGDATABASE="+dbName)

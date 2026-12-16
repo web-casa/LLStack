@@ -130,6 +130,13 @@ func (s *Store) DeleteServicePlan(ctx context.Context, id int64) (bool, error) {
 	return n > 0, nil
 }
 
+// CountUsersByPlan returns how many panel users are currently assigned to the plan.
+func (s *Store) CountUsersByPlan(ctx context.Context, planID int64) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE plan_id = ?`, planID).Scan(&n)
+	return n, err
+}
+
 // CountSitesByUser counts active/creating/suspended sites owned by a user.
 func (s *Store) CountSitesByUser(ctx context.Context, userID int64) (int, error) {
 	var n int

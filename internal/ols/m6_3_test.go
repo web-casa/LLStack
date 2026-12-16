@@ -22,7 +22,7 @@ func TestM63VhostRenderGovernanceProxyAndTemplateInjectionGuards(t *testing.T) {
 			{SourcePath: "/old", TargetURL: "https://demo.example.com/new", StatusCode: 301, PreserveQuery: true},
 		},
 		DirAuth: []DirAuthRule{
-			{Name: "auth_demo_1", PathPrefix: "/admin", Realm: "Admin Area", UserDBPath: "/srv/llstack/sites/demo/auth/.htpasswd"},
+			{Name: "auth_demo_1", PathPrefix: "/admin", Realm: "Admin Area", UserDBPath: "/srv/llstack/sites/demo/auth/" + DirAuthFilename("/admin")},
 		},
 		IPRules: []IPRule{
 			{Mode: "deny", CIDR: "203.0.113.0/24"},
@@ -51,7 +51,7 @@ func TestM63VhostRenderGovernanceProxyAndTemplateInjectionGuards(t *testing.T) {
 		"RewriteCond %{REQUEST_URI} !^/\\.well-known/acme-challenge/",
 		"RewriteRule ^ - [R=503,L]",
 		"RewriteRule ^/old$ https://demo.example.com/new [R=301,L,QSA]",
-		"location              /srv/llstack/sites/demo/auth/.htpasswd",
+		"location              /srv/llstack/sites/demo/auth/" + DirAuthFilename("/admin"),
 		"context exp:^/admin(/.*)?$",
 		"location                $DOC_ROOT$0",
 		"deny                    203.0.113.0/24",

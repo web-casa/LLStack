@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,8 @@ import (
 	"github.com/web-casa/llstack-panel/internal/site"
 	"github.com/web-casa/llstack-panel/internal/store"
 )
+
+var reDKIMSelector = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
 
 // --- 1. LLStack Advisor (0-100 Scorecard & Safe One-Click Fixes) ---
 
@@ -66,15 +69,19 @@ func (s *Server) handleAdvisorFix(w http.ResponseWriter, r *http.Request) {
 			if !hasSSL {
 				continue
 			}
-			flags := map[string]bool{}
+			flags := map[string]any{}
 			if st.FeatureFlags != "" {
 				_ = json.Unmarshal([]byte(st.FeatureFlags), &flags)
 			}
-			if !flags["tls_redirect"] {
+			if cur, _ := flags["tls_redirect"].(bool); !cur {
+				prevFlags := st.FeatureFlags
 				flags["tls_redirect"] = true
 				raw, _ := json.Marshal(flags)
 				if err := s.deps.Store.UpdateSiteFeatureFlags(r.Context(), st.ID, string(raw)); err == nil {
-					_ = s.reconcileSiteVhost(r.Context(), st.ID)
+					if rErr := s.reconcileSiteVhost(r.Context(), st.ID); rErr != nil {
+						_ = s.deps.Store.UpdateSiteFeatureFlags(r.Context(), st.ID, prevFlags)
+						continue
+					}
 					fixed++
 				}
 			}
@@ -164,6 +171,15 @@ func (s *Server) handlePlanDelete(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid plan id")
 		return
 	}
+	assignedUsers, err := s.deps.Store.CountUsersByPlan(r.Context(), planID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if assignedUsers > 0 {
+		writeErr(w, http.StatusConflict, fmt.Sprintf("cannot delete service plan still assigned to %d user(s)", assignedUsers))
+		return
+	}
 	deleted, err := s.deps.Store.DeleteServicePlan(r.Context(), planID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -200,50 +216,22 @@ func validateServicePlan(p *store.ServicePlan) error {
 	return nil
 }
 
-// enforcePlanForSiteCreate validates non-admin user's service plan site quota & caps limits.
+// enforcePlanForSiteCreate delegates to site.EnforcePlanForSiteCreate (shared single source with MCP).
 func (s *Server) enforcePlanForSiteCreate(ctx context.Context, u *store.User, req *site.CreateRequest) error {
-	if !u.PlanID.Valid {
-		return nil
-	}
-	plan, err := s.deps.Store.GetServicePlan(ctx, u.PlanID.Int64)
-	if err != nil || plan == nil {
-		return err
-	}
-	curSites, err := s.deps.Store.CountSitesByUser(ctx, u.ID)
-	if err != nil {
-		return err
-	}
-	if curSites >= plan.MaxSites {
-		return fmt.Errorf("service plan %q limit reached (%d/%d sites)", plan.Name, curSites, plan.MaxSites)
-	}
-	if req.AppType == "nodejs" && !plan.AllowNodeJS {
-		return fmt.Errorf("service plan %q does not allow Node.js applications", plan.Name)
-	}
-	// Cap requested resource limits to the user's assigned Service Plan.
-	planMemBytes := plan.MemoryMB * 1024 * 1024
-	if req.Limits.MemoryMax == 0 || req.Limits.MemoryMax > planMemBytes {
-		req.Limits.MemoryMax = planMemBytes
-	}
-	if req.Limits.MemoryHigh == 0 || req.Limits.MemoryHigh > planMemBytes {
-		req.Limits.MemoryHigh = (planMemBytes * 3) / 4
-	}
-	if req.Limits.DiskMB == 0 || req.Limits.DiskMB > plan.DiskMB {
-		req.Limits.DiskMB = plan.DiskMB
-	}
-	if req.Limits.PIDsMax == 0 || req.Limits.PIDsMax > plan.PIDsMax {
-		req.Limits.PIDsMax = plan.PIDsMax
-	}
-	return nil
+	return site.EnforcePlanForSiteCreate(ctx, s.deps.Store, u, req)
 }
 
-// enforcePlanForDBCreate validates non-admin user's service plan database quota.
+// enforcePlanForDBCreate validates non-admin user's service plan database quota (fail-closed if plan missing).
 func (s *Server) enforcePlanForDBCreate(ctx context.Context, u *store.User) error {
 	if !u.PlanID.Valid {
 		return nil
 	}
 	plan, err := s.deps.Store.GetServicePlan(ctx, u.PlanID.Int64)
-	if err != nil || plan == nil {
+	if err != nil {
 		return err
+	}
+	if plan == nil {
+		return fmt.Errorf("assigned service plan #%d not found; contact administrator", u.PlanID.Int64)
 	}
 	curDBs, err := s.deps.Store.CountDatabasesByUser(ctx, u.ID)
 	if err != nil {
@@ -314,27 +302,31 @@ func (s *Server) handleUserUpdate(w http.ResponseWriter, r *http.Request) {
 			planID = sql.NullInt64{Int64: *req.PlanID, Valid: true}
 		}
 	}
-	if err := s.deps.Store.UpdateUserAdmin(r.Context(), uid, roleID, status, planID); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
+	var newPwHash string
 	if req.NewPassword != "" {
 		if len(req.NewPassword) < 12 || len(req.NewPassword) > 128 {
 			writeErr(w, http.StatusBadRequest, "password must be 12..128 characters")
 			return
 		}
-		hash, err := auth.HashPassword(req.NewPassword)
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+		var hErr error
+		newPwHash, hErr = auth.HashPassword(req.NewPassword)
+		if hErr != nil {
+			writeErr(w, http.StatusInternalServerError, "password hash failed")
 			return
 		}
-		if err := s.deps.Store.UpdateUserPassword(r.Context(), uid, hash); err != nil {
+	}
+	if err := s.deps.Store.UpdateUserAdmin(r.Context(), uid, roleID, status, planID); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if newPwHash != "" {
+		if err := s.deps.Store.UpdateUserPassword(r.Context(), uid, newPwHash); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 	}
-	// Hard Constraint #7: Disabling a user IMMEDIATELY revokes all sessions, PATs, and pending MCP proposals.
-	if status == "disabled" {
+	// Hard Constraint #7: Disabling, resetting password, or changing role IMMEDIATELY revokes all sessions, PATs, and pending MCP proposals.
+	if status == "disabled" || newPwHash != "" || roleID != target.RoleID {
 		_ = s.deps.Store.RevokeAllUserAuth(r.Context(), uid)
 	}
 	s.auditAction(r.Context(), actor.Username, "user.update", target.Username, map[string]any{
@@ -543,7 +535,7 @@ func (s *Server) handleAlertDeliveriesList(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleMailDNSCheck(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := s.requireAuth(w, r); !ok {
+	if _, ok := s.requireStrictAdmin(w, r); !ok {
 		return
 	}
 	dom := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain")))
@@ -552,6 +544,10 @@ func (s *Server) handleMailDNSCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	selector := strings.TrimSpace(r.URL.Query().Get("selector"))
+	if selector != "" && !reDKIMSelector.MatchString(selector) {
+		writeErr(w, http.StatusBadRequest, "invalid DKIM selector (allowed: alphanumeric and hyphen, 1..63 chars)")
+		return
+	}
 	rep := alerts.CheckMailDNS(r.Context(), dom, selector)
 	writeJSON(w, http.StatusOK, rep)
 }

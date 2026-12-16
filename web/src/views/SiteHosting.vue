@@ -110,7 +110,7 @@
         <div class="card">
           <h2>{{ $t('hosting.error_pages_title') }}</h2>
           <div class="form-grid" style="margin-bottom: 12px">
-            <div v-for="code in [403, 404, 500, 503]" :key="code">
+            <div v-for="code in ERROR_CODES" :key="code">
               <label class="mono">HTTP {{ code }}</label>
               <input v-model="errorPagesMap[code]" type="text" class="mono" :placeholder="'/' + code + '.html'" />
             </div>
@@ -251,9 +251,10 @@ const newAlias = ref('')
 const hosting = reactive({ status: 'active', doc_root_rel: '', maintenance_mode: false, force_https: true })
 const cloneDomain = ref('')
 
+const ERROR_CODES = [400, 401, 403, 404, 500, 502, 503, 504]
 const redirects = ref([])
 const redirForm = reactive({ source_path: '', target_url: '', status_code: 301 })
-const errorPagesMap = reactive({ 403: '', 404: '', 500: '', 503: '' })
+const errorPagesMap = reactive({ 400: '', 401: '', 403: '', 404: '', 500: '', 502: '', 503: '', 504: '' })
 
 const dirAuth = ref([])
 const dirForm = reactive({ path_prefix: '/admin', username: '', password: '', realm: 'Restricted Area' })
@@ -283,13 +284,19 @@ async function loadAll() {
   domains.value = Array.isArray(doms) ? doms : []
   if (host) Object.assign(hosting, host)
   redirects.value = Array.isArray(redirs) ? redirs : []
-  for (const k of [403, 404, 500, 503]) errorPagesMap[k] = ''
+  for (const k of ERROR_CODES) errorPagesMap[k] = ''
   for (const ep of (Array.isArray(errs) ? errs : [])) {
     if (errorPagesMap[ep.status_code] !== undefined) errorPagesMap[ep.status_code] = ep.target_path
   }
   dirAuth.value = Array.isArray(auths) ? auths : []
   ipRules.value = Array.isArray(ips) ? ips : []
   proxies.value = Array.isArray(prx) ? prx : []
+  // Keep PHP INI tab strictly synced with active siteId so site A's INI can never be written to site B.
+  phpIni.value = {}
+  phpExts.value = []
+  if (tab.value === 'php') {
+    await openPhpTab()
+  }
 }
 
 async function openPhpTab() {
@@ -342,7 +349,7 @@ const addRedirect = () => runAction(async () => {
 const deleteRedirect = (id) => runAction(() => api(`/sites/${siteId.value}/redirects/${id}`, { method: 'DELETE' }), t('hosting.deleted'))
 
 const saveErrorPages = () => runAction(() => {
-  const pages = [403, 404, 500, 503]
+  const pages = ERROR_CODES
     .filter((c) => errorPagesMap[c]?.trim())
     .map((c) => ({ status_code: c, target_path: errorPagesMap[c].trim() }))
   return api(`/sites/${siteId.value}/error-pages`, { method: 'PUT', body: { pages } })

@@ -134,16 +134,11 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			writeErr(w, http.StatusForbidden, "PAT tokens cannot mint new PAT tokens; use interactive web session")
 			return
 		}
-		// 2. Restricted MCP PATs (without api:full) may NEVER access Web Terminal or state-changing REST mutations.
+		// 2. Restricted MCP PATs (without api:full) may NEVER access ANY REST /api/ endpoints
+		// (including GET file downloads, database exports, or logs); they are strictly confined to /mcp.
 		if isPAT && !store.HasScope(patScopes, "api:full") {
-			if strings.Contains(r.URL.Path, "/terminal") {
-				writeErr(w, http.StatusForbidden, "MCP-scoped PAT cannot access Web Terminal")
-				return
-			}
-			if r.Method != http.MethodGet && r.Method != http.MethodHead {
-				writeErr(w, http.StatusForbidden, "MCP-scoped PAT cannot invoke state-changing REST endpoints; use /mcp Propose-then-Confirm")
-				return
-			}
+			writeErr(w, http.StatusForbidden, "MCP-scoped PAT cannot access REST API endpoints; use /mcp")
+			return
 		}
 
 		// CSRF: enforce constant-time X-CSRF-Token on ALL session-authenticated state-changing requests

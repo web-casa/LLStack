@@ -107,7 +107,8 @@ var (
 	reProxyPath   = regexp.MustCompile(`^/[a-zA-Z0-9/_.-]{0,127}$`)
 	reDocRootRel  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9/_.-]{0,127}$`)
 	reHeaderName  = regexp.MustCompile(`^[!#$%&'*+\-.^_` + "`" + `|~0-9A-Za-z]{1,64}$`)
-	reRealmSafe   = regexp.MustCompile(`^[a-zA-Z0-9 _.:-]{1,64}$`)
+	reRealmSafe       = regexp.MustCompile(`^[a-zA-Z0-9 _.:-]{1,64}$`)
+	reHtpasswdPerPath = regexp.MustCompile(`^htpasswd_[0-9a-f]{16}$`)
 	reErrorPath   = regexp.MustCompile(`^/[a-zA-Z0-9/_.-]{1,127}$`)
 	reRedirSource = regexp.MustCompile(`^/[a-zA-Z0-9/_.~-]{0,127}$`)
 	validErrorCodes = map[int]bool{400: true, 401: true, 403: true, 404: true, 500: true, 502: true, 503: true, 504: true}
@@ -276,8 +277,10 @@ func (v *Vhost) Validate(sitesRoot, certsRoot string) error {
 		if !reRealmSafe.MatchString(da.Realm) {
 			return fmt.Errorf("invalid dir auth realm: %q", da.Realm)
 		}
-		expectedAuth := path.Clean(path.Join(sitesRoot, v.SiteID, "auth", ".htpasswd"))
-		if path.Clean(da.UserDBPath) != expectedAuth {
+		authDir := path.Clean(path.Join(sitesRoot, v.SiteID, "auth"))
+		cleanDB := path.Clean(da.UserDBPath)
+		base := path.Base(cleanDB)
+		if path.Dir(cleanDB) != authDir || (base != ".htpasswd" && !reHtpasswdPerPath.MatchString(base)) {
 			return fmt.Errorf("dir auth userdb must reside in site auth dir: %q", da.UserDBPath)
 		}
 	}

@@ -333,7 +333,7 @@ func (s *Server) handleS3SettingsSave(w http.ResponseWriter, r *http.Request) {
 		AccessKey                string `json:"access_key"`
 		SecretKey                string `json:"secret_key"`
 		Enabled                  bool   `json:"enabled"`
-		ResponseHeaderTimeoutSec int    `json:"response_header_timeout_sec"`
+		ResponseHeaderTimeoutSec *int   `json:"response_header_timeout_sec"`
 	}
 	if !decodeBody(w, r, &req) {
 		return
@@ -363,7 +363,9 @@ func (s *Server) handleS3SettingsSave(w http.ResponseWriter, r *http.Request) {
 		{"s3_region", req.Region},
 		{"s3_access_key", req.AccessKey},
 		{"s3_enabled", en},
-		{"s3_response_header_timeout_sec", strconv.Itoa(req.ResponseHeaderTimeoutSec)},
+	}
+	if req.ResponseHeaderTimeoutSec != nil {
+		kv = append(kv, [2]string{"s3_response_header_timeout_sec", strconv.Itoa(*req.ResponseHeaderTimeoutSec)})
 	}
 	if encSecret != "" {
 		kv = append(kv, [2]string{"s3_secret_key", encSecret})
@@ -395,6 +397,12 @@ func (s *Server) handleS3SettingsSave(w http.ResponseWriter, r *http.Request) {
 				sec = raw
 			}
 		}
+		timeoutSec := 0
+		if req.ResponseHeaderTimeoutSec != nil {
+			timeoutSec = *req.ResponseHeaderTimeoutSec
+		} else if prevTO, ok, _ := s.deps.Store.GetSetting(r.Context(), "s3_response_header_timeout_sec"); ok && prevTO != "" {
+			timeoutSec, _ = strconv.Atoi(prevTO)
+		}
 		s3Storage := backup.NewS3Storage(backup.S3Config{
 			Endpoint:                 req.Endpoint,
 			Bucket:                   req.Bucket,
@@ -402,7 +410,7 @@ func (s *Server) handleS3SettingsSave(w http.ResponseWriter, r *http.Request) {
 			AccessKey:                req.AccessKey,
 			SecretKey:                sec,
 			StagingDir:               stagingDir,
-			ResponseHeaderTimeoutSec: req.ResponseHeaderTimeoutSec,
+			ResponseHeaderTimeoutSec: timeoutSec,
 		})
 		if s.deps.Backups != nil {
 			s.deps.Backups.SetS3Storage(s3Storage)

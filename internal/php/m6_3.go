@@ -12,13 +12,19 @@ import (
 // securityProtectedIniKeys are injected by LiteHTTPD security profiles and MUST NEVER
 // be overwritten or removed by user-editable MultiPHP INI form updates.
 var securityProtectedIniKeys = map[string]bool{
-	"open_basedir":      true,
-	"disable_functions": true,
-	"expose_php":        true,
-	"error_log":         true,
-	"upload_tmp_dir":    true,
-	"session.save_path": true,
-	"allow_url_include": true,
+	"open_basedir":            true,
+	"disable_functions":       true,
+	"expose_php":              true,
+	"error_log":               true,
+	"upload_tmp_dir":          true,
+	"session.save_path":       true,
+	"allow_url_include":       true,
+	"allow_url_fopen":         true,
+	"display_errors":          true,
+	"session.cookie_httponly": true,
+	"session.cookie_secure":   true,
+	"session.use_strict_mode": true,
+	"session.cookie_samesite": true,
 }
 
 // DefaultEditableIni returns sensible baseline values for the structured MultiPHP INI form.
@@ -31,9 +37,7 @@ func DefaultEditableIni() map[string]string {
 		"max_input_vars":         "3000",
 		"session.gc_maxlifetime": "1440",
 		"date.timezone":          "UTC",
-		"display_errors":         "Off",
 		"log_errors":             "On",
-		"allow_url_fopen":        "On",
 	}
 }
 
@@ -147,7 +151,12 @@ func (s *Service) UpdateSiteIni(ctx context.Context, siteID string, updates map[
 		}
 	}
 
-	prev, _ := s.priv.ReadIni(ctx, siteID)
+	// Fail-closed: if reading the existing php.ini fails, refuse to overwrite so security profile
+	// directives (open_basedir, disable_functions) can NEVER be silently wiped on transient I/O errors.
+	prev, readErr := s.priv.ReadIni(ctx, siteID)
+	if readErr != nil {
+		return nil, fmt.Errorf("read existing php.ini failed (refusing to overwrite security directives): %w", readErr)
+	}
 	merged, err := MergeIniPreservingSecurity(prev, updates)
 	if err != nil {
 		return nil, err

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path"
@@ -16,6 +17,30 @@ import (
 const panelVhostID = "_llstack_panel"
 
 var rePanelDomain = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z0-9]{2,63}$`)
+
+func readFileOptional(root *os.Root, name string) ([]byte, bool) {
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	b, err := io.ReadAll(f)
+	if err != nil {
+		return nil, false
+	}
+	return b, true
+}
+
+func restoreOrRemove(root *os.Root, name string, prev []byte, existed bool) {
+	if !existed {
+		_ = root.Remove(name)
+		return
+	}
+	if f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644); err == nil {
+		_, _ = f.Write(prev)
+		_ = f.Close()
+	}
+}
 
 type panelVhostApplyArgs struct {
 	Domain       string `json:"domain"`
@@ -69,8 +94,7 @@ func runPanelVhostApply(ctx context.Context, cfg *runtimeCfg, raw json.RawMessag
 	}
 
 	vhContent := renderPanelVhostConf(dom, a.PanelPort, acmeRoot, a.CertPath, a.KeyPath, a.HTTPSEnabled, a.HSTSEnabled)
-	mainContent := fmt.Sprintf("virtualhost %s {\n  vhRoot                  %s/\n  configFile              %s/vhosts/%s/vhconf.conf\n  allowSymbolLink         0\n  enableScript            0\n  restrained              1\n}\n",
-		panelVhostID, acmeRoot, olsConfDir, panelVhostID)
+	mainContent := renderPanelMainConf(dom, acmeRoot, olsConfDir, a.CertPath, a.KeyPath, a.HTTPSEnabled)
 
 	vhostDir := filepath.Join(olsConfDir, "vhosts", panelVhostID)
 	if err := os.MkdirAll(vhostDir, 0o755); err != nil {
@@ -82,14 +106,21 @@ func runPanelVhostApply(ctx context.Context, cfg *runtimeCfg, raw json.RawMessag
 	}
 	defer root.Close()
 
+	prevVH, hadVH := readFileOptional(root, "vhconf.conf")
+	prevMain, hadMain := readFileOptional(root, "main.conf")
+
 	for name, body := range map[string]string{"vhconf.conf": vhContent, "main.conf": mainContent} {
 		f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
 		if err != nil {
+			restoreOrRemove(root, "vhconf.conf", prevVH, hadVH)
+			restoreOrRemove(root, "main.conf", prevMain, hadMain)
 			return nil, fmt.Errorf("write %s: %w", name, err)
 		}
 		_, wErr := f.WriteString(body)
 		cErr := f.Close()
 		if wErr != nil || cErr != nil {
+			restoreOrRemove(root, "vhconf.conf", prevVH, hadVH)
+			restoreOrRemove(root, "main.conf", prevMain, hadMain)
 			return nil, fmt.Errorf("flush %s: %v %v", name, wErr, cErr)
 		}
 	}
@@ -97,11 +128,15 @@ func runPanelVhostApply(ctx context.Context, cfg *runtimeCfg, raw json.RawMessag
 	// Test and gracefully reload LiteHTTPD if lshttpd binary is present on host.
 	if _, err := os.Stat("/usr/local/lsws/bin/lshttpd"); err == nil {
 		if out, err := exec.CommandContext(ctx, "/usr/local/lsws/bin/lshttpd", "-t").CombinedOutput(); err != nil {
-			_ = root.Remove("vhconf.conf")
-			_ = root.Remove("main.conf")
-			return nil, fmt.Errorf("lshttpd -t failed (rolled back): %w: %s", err, strings.TrimSpace(string(out)))
+			restoreOrRemove(root, "vhconf.conf", prevVH, hadVH)
+			restoreOrRemove(root, "main.conf", prevMain, hadMain)
+			return nil, fmt.Errorf("lshttpd -t failed (restored previous config): %w: %s", err, strings.TrimSpace(string(out)))
 		}
-		_, _ = exec.CommandContext(ctx, "/usr/bin/systemctl", "reload-or-restart", "lshttpd").CombinedOutput()
+		if out, err := exec.CommandContext(ctx, "/usr/bin/systemctl", "reload-or-restart", "lshttpd").CombinedOutput(); err != nil {
+			restoreOrRemove(root, "vhconf.conf", prevVH, hadVH)
+			restoreOrRemove(root, "main.conf", prevMain, hadMain)
+			return nil, fmt.Errorf("lshttpd reload failed (restored previous config): %w: %s", err, strings.TrimSpace(string(out)))
+		}
 	}
 
 	return map[string]any{
@@ -129,6 +164,19 @@ func runPanelVhostRemove(ctx context.Context, cfg *runtimeCfg, _ json.RawMessage
 	return map[string]any{"removed": true}, nil
 }
 
+func renderPanelMainConf(domain, acmeRoot, olsConfDir, certPath, keyPath string, httpsOn bool) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "virtualHost %s {\n  vhRoot                   %s/\n  configFile               %s/vhosts/%s/vhconf.conf\n  allowSymbolLink          0\n  enableScript             0\n  restrained               1\n}\n\n",
+		panelVhostID, acmeRoot, olsConfDir, panelVhostID)
+	fmt.Fprintf(&b, "listener HTTP {\n  address                  *:80\n  secure                   0\n  map                      %s %s\n}\n",
+		panelVhostID, domain)
+	if httpsOn && certPath != "" && keyPath != "" {
+		fmt.Fprintf(&b, "\nlistener HTTPS {\n  address                  *:443\n  secure                   1\n  keyFile                  %s\n  certFile                 %s\n  certChain                1\n  sslProtocol              24\n  enableECDHE              1\n  renegProtection          1\n  map                      %s %s\n}\n",
+			keyPath, certPath, panelVhostID, domain)
+	}
+	return b.String()
+}
+
 func renderPanelVhostConf(domain string, panelPort int, acmeWebroot, certPath, keyPath string, httpsOn, hstsOn bool) string {
 	var b strings.Builder
 	b.WriteString("# Managed by LLStack Panel — protected internal console reverse proxy vhost.\n")
@@ -144,13 +192,17 @@ func renderPanelVhostConf(domain string, panelPort int, acmeWebroot, certPath, k
 	fmt.Fprintf(&b, "context /.well-known/acme-challenge/ {\n  type                    NULL\n  location                %s/\n  allowBrowse             1\n}\n\n", acmeWebroot)
 
 	b.WriteString("context / {\n  type                    proxy\n  handler                 llstack_panel_backend\n  addDefaultCharset       off\n")
+	b.WriteString("  extraHeaders            <<<END_headers\n")
+	b.WriteString("set X-Forwarded-For $remote_addr\n")
 	if httpsOn {
-		b.WriteString("  extraHeaders            <<<END_headers\nset X-Forwarded-Proto https\n")
+		b.WriteString("set X-Forwarded-Proto https\n")
 		if hstsOn {
 			b.WriteString("set Strict-Transport-Security max-age=31536000\n")
 		}
-		b.WriteString("END_headers\n")
+	} else {
+		b.WriteString("set X-Forwarded-Proto http\n")
 	}
+	b.WriteString("END_headers\n")
 	b.WriteString("}\n\n")
 
 	fmt.Fprintf(&b, "vhWebsocket llstack_panel_ws {\n  uri                     /api/v1/sites/\n  address                 127.0.0.1:%d\n}\n", panelPort)

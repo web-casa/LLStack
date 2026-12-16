@@ -395,7 +395,7 @@ func (s *Server) handlePATCreate(w http.ResponseWriter, r *http.Request) {
 		req.Name = "token"
 	}
 	scopes := strings.TrimSpace(req.Scopes)
-	if scopes == "" {
+	if scopes == "" || scopes == "*" {
 		scopes = "api:full"
 	}
 	validScopes := map[string]bool{"api:full": true, "mcp:read": true, "mcp:read,mcp:write": true}

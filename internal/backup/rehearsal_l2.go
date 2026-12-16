@@ -3,6 +3,7 @@ package backup
 import (
 	"archive/tar"
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -149,6 +150,9 @@ func extractBackupIntoSandbox(ctx context.Context, kind string, r io.Reader, san
 		if n == 0 {
 			return 0, 0, errors.New("empty SQL backup stream")
 		}
+		if head, rErr := os.ReadFile(outPath); rErr == nil && bytes.IndexByte(head, 0) >= 0 {
+			return 0, n, errors.New("SQL backup stream contains NUL bytes")
+		}
 		return 1, n, nil
 	}
 
@@ -188,7 +192,7 @@ func extractBackupIntoSandbox(ctx context.Context, kind string, r io.Reader, san
 		if clean == "." || clean == "" {
 			continue
 		}
-		if strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "..") || strings.Contains(clean, "/../") {
+		if strings.HasPrefix(clean, "/") || clean == ".." || strings.HasPrefix(clean, "../") || strings.Contains(clean, "/../") {
 			return files, totalBytes, fmt.Errorf("unsafe archive entry path: %q", hdr.Name)
 		}
 		switch hdr.Typeflag {

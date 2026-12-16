@@ -36,6 +36,9 @@ var blockedIPPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("240.0.0.0/4"),     // Reserved / broadcast
 	netip.MustParsePrefix("64:ff9b::/96"),    // NAT64 well-known
 	netip.MustParsePrefix("64:ff9b:1::/48"),  // NAT64 local-use
+	netip.MustParsePrefix("2001::/32"),       // Teredo tunneling
+	netip.MustParsePrefix("2001:10::/28"),    // ORCHID (deprecated)
+	netip.MustParsePrefix("2001:20::/28"),    // ORCHIDv2
 	netip.MustParsePrefix("2002::/16"),       // 6to4
 	netip.MustParsePrefix("2001:db8::/32"),   // Documentation
 	netip.MustParsePrefix("100::/64"),        // Discard-only

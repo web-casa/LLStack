@@ -24,8 +24,10 @@ import (
 )
 
 var (
-	reDirAuthUser = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,64}$`)
-	reRemoteHost  = regexp.MustCompile(`^[a-zA-Z0-9.%:/_-]{1,128}$`)
+	reDirAuthUser  = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,64}$`)
+	reRemoteHost   = regexp.MustCompile(`^[a-zA-Z0-9.:/-]{1,128}$`)
+	reRealmSafeAPI = regexp.MustCompile(`^[a-zA-Z0-9 _.:-]{1,64}$`)
+	reRedirSrcAPI  = regexp.MustCompile(`^/[a-zA-Z0-9._/~-]{0,255}$`)
 )
 
 func (s *Server) reconcileSiteVhost(ctx context.Context, siteID string) error {
@@ -43,13 +45,16 @@ func (s *Server) syncSiteHtpasswd(ctx context.Context, siteID string) error {
 	if err != nil {
 		return err
 	}
-	entries := make([]map[string]string, 0, len(rows))
+	// Group credentials strictly by protected path_prefix so credentials for /private-a
+	// can NEVER unlock /private-b!
+	files := map[string][]map[string]string{}
 	for _, r := range rows {
-		entries = append(entries, map[string]string{"username": r.Username, "hash": r.PasswordHash})
+		fname := ols.DirAuthFilename(r.PathPrefix)
+		files[fname] = append(files[fname], map[string]string{"username": r.Username, "hash": r.PasswordHash})
 	}
 	_, err = s.deps.Priv.Call(ctx, "site.htpasswd_sync", map[string]any{
-		"site":    siteID,
-		"entries": entries,
+		"site":  siteID,
+		"files": files,
 	})
 	return err
 }
@@ -160,17 +165,35 @@ func (s *Server) handleSiteDomainSetPrimary(w http.ResponseWriter, r *http.Reque
 		writeErr(w, http.StatusBadRequest, "invalid domain id")
 		return
 	}
+	var prevPrimaryID int64
+	var prevPrimaryHadSSL bool
+	if curDoms, lErr := s.deps.Store.ListDomainsBySite(r.Context(), siteID); lErr == nil {
+		for _, d := range curDoms {
+			if d.Kind == "main" {
+				prevPrimaryID = d.ID
+				prevPrimaryHadSSL = d.SSLenabled == 1
+				break
+			}
+		}
+	}
 	newPrimary, err := s.deps.Store.SwapPrimaryDomain(r.Context(), siteID, domID)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if err := s.reconcileSiteVhost(r.Context(), siteID); err != nil {
-		writeErr(w, http.StatusBadGateway, "vhost reconcile failed: "+err.Error())
+		if prevPrimaryID > 0 {
+			_, _ = s.deps.Store.SwapPrimaryDomain(r.Context(), siteID, prevPrimaryID)
+		}
+		writeErr(w, http.StatusBadGateway, "vhost reconcile failed (primary domain rolled back): "+err.Error())
 		return
 	}
 	s.auditAction(r.Context(), u.Username, "site.domain.primary", siteID, map[string]any{"domain": newPrimary})
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "primary_domain": newPrimary})
+	resp := map[string]any{"status": "ok", "primary_domain": newPrimary}
+	if prevPrimaryHadSSL {
+		resp["ssl_notice"] = "verify or re-issue TLS certificate for the new primary domain"
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // --- 2. Site Hosting Governance (doc_root_rel, maintenance_mode, force_https, suspend/resume) ---
@@ -234,7 +257,7 @@ func (s *Server) handleSiteHostingPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.ForceHTTPS != nil {
-		flags := map[string]bool{}
+		flags := map[string]any{}
 		if st.FeatureFlags != "" {
 			_ = json.Unmarshal([]byte(st.FeatureFlags), &flags)
 		}
@@ -271,8 +294,19 @@ func (s *Server) handleSiteResume(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) setSiteSuspension(w http.ResponseWriter, r *http.Request, suspend bool) {
 	siteID := r.PathValue("id")
-	u, ok := s.canAccessSite(w, r, siteID)
+	// Administrative governance: ONLY strict admin may suspend or resume a site
+	// so a suspended tenant cannot self-unsuspend!
+	u, ok := s.requireStrictAdmin(w, r)
 	if !ok {
+		return
+	}
+	curSite, err := s.deps.Store.GetSite(r.Context(), siteID)
+	if err != nil || curSite == nil {
+		writeErr(w, http.StatusNotFound, "site not found")
+		return
+	}
+	if curSite.Status != "active" && curSite.Status != "suspended" {
+		writeErr(w, http.StatusConflict, "cannot suspend or resume site in status "+curSite.Status)
 		return
 	}
 	targetStatus := "active"
@@ -281,10 +315,7 @@ func (s *Server) setSiteSuspension(w http.ResponseWriter, r *http.Request, suspe
 		targetStatus = "suspended"
 		action = "site.suspend"
 	}
-	prevStatus := "active"
-	if curSite, gErr := s.deps.Store.GetSite(r.Context(), siteID); gErr == nil && curSite != nil && curSite.Status != "" {
-		prevStatus = curSite.Status
-	}
+	prevStatus := curSite.Status
 	if err := s.deps.Store.SetSiteStatus(r.Context(), siteID, targetStatus); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -337,7 +368,7 @@ func (s *Server) handleRedirectCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	src := strings.TrimSpace(req.SourcePath)
 	tgt := strings.TrimSpace(req.TargetURL)
-	if !strings.HasPrefix(src, "/") || strings.Contains(src, "..") || ols.HasTemplateInjectionChars(src) {
+	if !reRedirSrcAPI.MatchString(src) || strings.Contains(src, "..") || ols.HasTemplateInjectionChars(src) {
 		writeErr(w, http.StatusBadRequest, "invalid source_path")
 		return
 	}
@@ -441,8 +472,8 @@ func (s *Server) handleDirPrivacyCreate(w http.ResponseWriter, r *http.Request) 
 	if realm == "" {
 		realm = "Restricted Area"
 	}
-	if ols.HasTemplateInjectionChars(realm) || len(realm) > 64 {
-		writeErr(w, http.StatusBadRequest, "invalid realm")
+	if !reRealmSafeAPI.MatchString(realm) || ols.HasTemplateInjectionChars(realm) {
+		writeErr(w, http.StatusBadRequest, "invalid realm (allowed: ASCII letters, digits, spaces, _ . : -, max 64)")
 		return
 	}
 	if !reDirAuthUser.MatchString(req.Username) {
@@ -458,6 +489,16 @@ func (s *Server) handleDirPrivacyCreate(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusInternalServerError, "password hash failed")
 		return
 	}
+	var prevEntry *store.SiteDirAuth
+	if existingRows, lErr := s.deps.Store.ListSiteDirAuth(r.Context(), siteID); lErr == nil {
+		for i := range existingRows {
+			if existingRows[i].PathPrefix == prefix && existingRows[i].Username == req.Username {
+				cp := existingRows[i]
+				prevEntry = &cp
+				break
+			}
+		}
+	}
 	id, err := s.deps.Store.UpsertSiteDirAuth(r.Context(), store.SiteDirAuth{
 		SiteID:       siteID,
 		PathPrefix:   prefix,
@@ -469,14 +510,21 @@ func (s *Server) handleDirPrivacyCreate(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	rollbackDirAuth := func() {
+		if prevEntry != nil {
+			_, _ = s.deps.Store.UpsertSiteDirAuth(r.Context(), *prevEntry)
+		} else {
+			_, _ = s.deps.Store.DeleteSiteDirAuth(r.Context(), siteID, id)
+		}
+		_ = s.syncSiteHtpasswd(r.Context(), siteID)
+	}
 	if err := s.syncSiteHtpasswd(r.Context(), siteID); err != nil {
-		_, _ = s.deps.Store.DeleteSiteDirAuth(r.Context(), siteID, id)
+		rollbackDirAuth()
 		writeErr(w, http.StatusBadGateway, "htpasswd sync failed: "+err.Error())
 		return
 	}
 	if err := s.reconcileSiteVhost(r.Context(), siteID); err != nil {
-		_, _ = s.deps.Store.DeleteSiteDirAuth(r.Context(), siteID, id)
-		_ = s.syncSiteHtpasswd(r.Context(), siteID)
+		rollbackDirAuth()
 		writeErr(w, http.StatusBadGateway, "vhost reconcile failed: "+err.Error())
 		return
 	}
@@ -1026,16 +1074,30 @@ func (s *Server) handleDBExport(w http.ResponseWriter, r *http.Request) {
 	if s.deps.Cfg != nil {
 		pgDSN = s.deps.Cfg.Postgres.DSN
 	}
-	var buf bytes.Buffer
-	if err := db.StreamExportGzip(r.Context(), rec.Engine, dbName, maria, pgDSN, &buf); err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	s.auditAction(r.Context(), u.Username, "db.export", siteID, map[string]any{"database": dbName, "bytes": buf.Len()})
 	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.sql.gz"`, dbName))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(buf.Bytes())
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	cw := &countingWriter{w: w}
+	if err := db.StreamExportGzip(r.Context(), rec.Engine, dbName, maria, pgDSN, cw); err != nil {
+		if cw.n == 0 {
+			w.Header().Del("Content-Disposition")
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			writeErr(w, http.StatusBadGateway, err.Error())
+		}
+		return
+	}
+	s.auditAction(r.Context(), u.Username, "db.export", siteID, map[string]any{"database": dbName, "bytes": cw.n})
+}
+
+type countingWriter struct {
+	w http.ResponseWriter
+	n int64
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
 }
 
 func (s *Server) handleDBImport(w http.ResponseWriter, r *http.Request) {
@@ -1155,8 +1217,8 @@ func (s *Server) handleDBRemoteHostCreate(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusBadRequest, "invalid db_user")
 		return
 	}
-	if pat == "" || pat == "%" || !reRemoteHost.MatchString(pat) {
-		writeErr(w, http.StatusBadRequest, "host_pattern must be a specific IP/CIDR/hostname (wildcard '%' alone is forbidden)")
+	if pat == "" || strings.ContainsAny(pat, "%_*?") || !reRemoteHost.MatchString(pat) {
+		writeErr(w, http.StatusBadRequest, "host_pattern must be a specific IP/CIDR/hostname (SQL wildcards '%' and '_' are forbidden)")
 		return
 	}
 	id, err := s.deps.Store.InsertSiteDBRemoteHost(r.Context(), store.SiteDBRemoteHost{
@@ -1229,6 +1291,10 @@ func (s *Server) handleSiteClone(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "target_domain already exists")
 		return
 	}
+	if panelDom, found, _ := s.deps.Store.GetSetting(r.Context(), "panel.domain"); found && panelDom != "" && strings.EqualFold(panelDom, dom) {
+		writeErr(w, http.StatusConflict, "target_domain is reserved by the panel console")
+		return
+	}
 
 	phpVer := "8.5"
 	if src.PHPVersionID.Valid {
@@ -1236,12 +1302,20 @@ func (s *Server) handleSiteClone(w http.ResponseWriter, r *http.Request) {
 			phpVer = v
 		}
 	}
-	newID, err := s.deps.Sites.Create(r.Context(), site.CreateRequest{
+	createReq := site.CreateRequest{
 		Domain:     dom,
 		AppType:    src.AppType,
 		PHPVersion: phpVer,
 		UserID:     u.ID,
-	})
+	}
+	roleName, _ := s.deps.Store.GetRoleName(r.Context(), u.RoleID)
+	if roleName != "admin" {
+		if err := s.enforcePlanForSiteCreate(r.Context(), u, &createReq); err != nil {
+			writeErr(w, http.StatusForbidden, err.Error())
+			return
+		}
+	}
+	newID, err := s.deps.Sites.Create(r.Context(), createReq)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "create clone target failed: "+err.Error())
 		return

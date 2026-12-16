@@ -2,10 +2,21 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"strings"
 )
+
+func hashMCPProposalToken(tok string) string {
+	t := strings.TrimSpace(tok)
+	if strings.HasPrefix(t, "sha256:") {
+		return t
+	}
+	sum := sha256.Sum256([]byte(t))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
 
 // MCPProposal represents a single two-phase Propose-then-Confirm MCP write operation.
 type MCPProposal struct {
@@ -36,17 +47,19 @@ type PanelDomainConfig struct {
 // --- MCP Proposals (Atomic Claim — Hard Constraint #10) ---
 
 func (s *Store) InsertMCPProposal(ctx context.Context, p MCPProposal) error {
+	tokHash := hashMCPProposalToken(p.Token)
 	_, err := s.db.ExecContext(ctx, `INSERT INTO mcp_proposals
 		(token, user_id, pat_id, tool, args_json, args_sha256, summary, state, expires_at_unix)
 		VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
-		p.Token, p.UserID, p.PATID, p.Tool, p.ArgsJSON, p.ArgsSHA256, p.Summary, p.ExpiresAtUnix)
+		tokHash, p.UserID, p.PATID, p.Tool, p.ArgsJSON, p.ArgsSHA256, p.Summary, p.ExpiresAtUnix)
 	return err
 }
 
 func (s *Store) GetMCPProposal(ctx context.Context, token string) (*MCPProposal, error) {
+	tokHash := hashMCPProposalToken(token)
 	var p MCPProposal
 	err := s.db.QueryRowContext(ctx, `SELECT token, user_id, pat_id, tool, args_json, args_sha256, summary, state, expires_at_unix, consumed_at_unix, created_at
-		FROM mcp_proposals WHERE token = ?`, token).Scan(
+		FROM mcp_proposals WHERE token = ?`, tokHash).Scan(
 		&p.Token, &p.UserID, &p.PATID, &p.Tool, &p.ArgsJSON, &p.ArgsSHA256, &p.Summary, &p.State, &p.ExpiresAtUnix, &p.ConsumedAtUnix, &p.CreatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -61,10 +74,11 @@ func (s *Store) GetMCPProposal(ctx context.Context, token string) (*MCPProposal,
 // token, user_id, pat_id, tool, args_sha256, state='pending', and expires_at_unix > nowUnix ALL match.
 // Returns (proposal, true, nil) to EXACTLY ONE caller even under concurrent replay attacks.
 func (s *Store) ClaimMCPProposal(ctx context.Context, token string, userID, patID int64, tool, argsSHA256 string, nowUnix int64) (*MCPProposal, bool, error) {
+	tokHash := hashMCPProposalToken(token)
 	res, err := s.db.ExecContext(ctx, `UPDATE mcp_proposals
 		SET state = 'claimed', consumed_at_unix = ?
 		WHERE token = ? AND user_id = ? AND pat_id = ? AND tool = ? AND args_sha256 = ? AND state = 'pending' AND expires_at_unix > ?`,
-		nowUnix, token, userID, patID, tool, argsSHA256, nowUnix)
+		nowUnix, tokHash, userID, patID, tool, argsSHA256, nowUnix)
 	if err != nil {
 		return nil, false, err
 	}
@@ -72,7 +86,7 @@ func (s *Store) ClaimMCPProposal(ctx context.Context, token string, userID, patI
 	if n != 1 {
 		return nil, false, nil
 	}
-	prop, err := s.GetMCPProposal(ctx, token)
+	prop, err := s.GetMCPProposal(ctx, tokHash)
 	if err != nil {
 		return nil, false, err
 	}
@@ -83,7 +97,8 @@ func (s *Store) FinalizeMCPProposal(ctx context.Context, token, finalState strin
 	if finalState != "executed" && finalState != "failed" && finalState != "revoked" {
 		return fmt.Errorf("invalid final MCP proposal state %q", finalState)
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE mcp_proposals SET state = ? WHERE token = ?`, finalState, token)
+	tokHash := hashMCPProposalToken(token)
+	_, err := s.db.ExecContext(ctx, `UPDATE mcp_proposals SET state = ? WHERE token = ?`, finalState, tokHash)
 	return err
 }
 
@@ -115,6 +130,10 @@ func (s *Store) ListMCPProposals(ctx context.Context, userID int64, limit int) (
 		var p MCPProposal
 		if err := rows.Scan(&p.Token, &p.UserID, &p.PATID, &p.Tool, &p.ArgsJSON, &p.ArgsSHA256, &p.Summary, &p.State, &p.ExpiresAtUnix, &p.ConsumedAtUnix, &p.CreatedAt); err != nil {
 			return nil, err
+		}
+		// Never expose raw or full token hashes via listing APIs.
+		if len(p.Token) > 16 {
+			p.Token = p.Token[:16] + "…"
 		}
 		out = append(out, p)
 	}

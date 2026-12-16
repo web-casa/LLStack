@@ -118,8 +118,8 @@ func ValidateOctalMode(modeStr string) (os.FileMode, error) {
 	return os.FileMode(val), nil
 }
 
-// ChmodLocal changes file permissions on the local backend (for non-priv tests);
-// production handlers prefer priv file.chmod when Priv is configured.
+// ChmodLocal changes file permissions on the local backend (for non-priv tests) using os.OpenRoot
+// to eliminate Lstat->Chmod TOCTOU; production handlers prefer priv file.chmod when Priv is configured.
 func (s *FileService) ChmodLocal(ctx context.Context, siteID, relPath, modeStr string) error {
 	if err := s.allow("write"); err != nil {
 		return err
@@ -128,18 +128,27 @@ func (s *FileService) ChmodLocal(ctx context.Context, siteID, relPath, modeStr s
 	if err != nil {
 		return err
 	}
-	abs, err := s.resolveAbs(ctx, siteID, relPath)
+	homeAbs, err := s.resolveAbs(ctx, siteID, "")
 	if err != nil {
 		return err
 	}
-	fi, err := os.Lstat(abs)
+	rel := strings.TrimPrefix(path.Clean("/"+strings.TrimSpace(relPath)), "/")
+	if rel == "" || rel == "." || strings.Contains(rel, "..") {
+		return fmt.Errorf("invalid target path %q", relPath)
+	}
+	root, err := os.OpenRoot(homeAbs)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	fi, err := root.Lstat(rel)
 	if err != nil {
 		return err
 	}
 	if fi.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("refusing to chmod symlink")
 	}
-	if err := os.Chmod(abs, mode); err != nil {
+	if err := root.Chmod(rel, mode); err != nil {
 		return err
 	}
 	s.auditEvent(ctx, siteID, "chmod", relPath, "success", map[string]any{"mode": fmt.Sprintf("%04o", mode)})

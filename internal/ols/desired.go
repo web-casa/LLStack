@@ -2,16 +2,33 @@ package ols
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/web-casa/llstack-panel/internal/store"
 )
+
+// DirAuthFilename returns the deterministic per-path htpasswd filename under site auth/
+// so credentials for one protected directory can never unlock another directory.
+func DirAuthFilename(pathPrefix string) string {
+	norm := strings.TrimSpace(pathPrefix)
+	if norm == "" {
+		norm = "/"
+	}
+	if norm != "/" {
+		norm = strings.TrimRight(norm, "/")
+	}
+	sum := sha256.Sum256([]byte(norm))
+	return "htpasswd_" + hex.EncodeToString(sum[:8])
+}
 
 // DefaultFallbackPHPVersion is used when rendering vhosts for non-PHP sites (e.g. Node.js-only)
 // whose DB record has no php_version_id set, keeping Vhost.Validate satisfied cleanly.
@@ -42,7 +59,7 @@ func BuildDesiredVhost(
 	sslOn := false
 	mainDomain := st.Name
 	for _, d := range domains {
-		if d.Kind == "alias" {
+		if d.Kind == "alias" || d.Kind == "sub" {
 			aliases = append(aliases, d.Domain)
 		}
 		if d.Kind == "main" {
@@ -146,26 +163,31 @@ func BuildDesiredVhostFromStore(ctx context.Context, db *store.Store, st *store.
 	}
 	v := BuildDesiredVhost(st, domains, phpVersion, nodeApps, opts)
 
-	if redirects, err := db.ListSiteRedirects(ctx, st.ID); err == nil {
-		for _, r := range redirects {
-			if !r.Enabled {
-				continue
-			}
-			v.Redirects = append(v.Redirects, RedirectRule{
-				SourcePath:    r.SourcePath,
-				TargetURL:     r.TargetURL,
-				StatusCode:    r.StatusCode,
-				PreserveQuery: r.PreserveQuery,
-			})
+	redirects, err := db.ListSiteRedirects(ctx, st.ID)
+	if err != nil {
+		return Vhost{}, fmt.Errorf("load site %s redirects: %w", st.ID, err)
+	}
+	for _, r := range redirects {
+		if !r.Enabled {
+			continue
 		}
+		v.Redirects = append(v.Redirects, RedirectRule{
+			SourcePath:    r.SourcePath,
+			TargetURL:     r.TargetURL,
+			StatusCode:    r.StatusCode,
+			PreserveQuery: r.PreserveQuery,
+		})
 	}
 
-	if authEntries, err := db.ListSiteDirAuth(ctx, st.ID); err == nil && len(authEntries) > 0 {
+	authEntries, err := db.ListSiteDirAuth(ctx, st.ID)
+	if err != nil {
+		return Vhost{}, fmt.Errorf("load site %s dir_auth: %w", st.ID, err)
+	}
+	if len(authEntries) > 0 {
 		sitesRoot := opts.SitesRoot
 		if sitesRoot == "" {
 			sitesRoot = "/srv/llstack/sites"
 		}
-		userDB := path.Join(sitesRoot, st.ID, "auth", ".htpasswd")
 		seenPrefix := map[string]bool{}
 		idx := 0
 		for _, a := range authEntries {
@@ -178,42 +200,53 @@ func BuildDesiredVhostFromStore(ctx context.Context, db *store.Store, st *store.
 				Name:       fmt.Sprintf("auth_%s_%d", st.ID, idx),
 				PathPrefix: a.PathPrefix,
 				Realm:      a.Realm,
-				UserDBPath: userDB,
+				UserDBPath: path.Join(sitesRoot, st.ID, "auth", DirAuthFilename(a.PathPrefix)),
 			})
 		}
 	}
 
-	if ipRules, err := db.ListSiteIPRules(ctx, st.ID); err == nil {
-		for _, r := range ipRules {
-			v.IPRules = append(v.IPRules, IPRule{Mode: r.Mode, CIDR: r.CIDR})
-		}
+	ipRules, err := db.ListSiteIPRules(ctx, st.ID)
+	if err != nil {
+		return Vhost{}, fmt.Errorf("load site %s ip_rules: %w", st.ID, err)
+	}
+	for _, r := range ipRules {
+		v.IPRules = append(v.IPRules, IPRule{Mode: r.Mode, CIDR: r.CIDR})
 	}
 
-	if errPages, err := db.ListSiteErrorPages(ctx, st.ID); err == nil {
-		for _, ep := range errPages {
-			v.ErrorPages = append(v.ErrorPages, ErrorPage{StatusCode: ep.StatusCode, TargetPath: ep.TargetPath})
-		}
+	errPages, err := db.ListSiteErrorPages(ctx, st.ID)
+	if err != nil {
+		return Vhost{}, fmt.Errorf("load site %s error_pages: %w", st.ID, err)
+	}
+	for _, ep := range errPages {
+		v.ErrorPages = append(v.ErrorPages, ErrorPage{StatusCode: ep.StatusCode, TargetPath: ep.TargetPath})
 	}
 
-	if proxies, err := db.ListSiteProxies(ctx, st.ID); err == nil {
-		for _, p := range proxies {
-			if !p.Enabled {
-				continue
-			}
-			var hdrMap map[string]string
-			if p.ExtraHeadersJSON != "" && p.ExtraHeadersJSON != "{}" {
-				_ = json.Unmarshal([]byte(p.ExtraHeadersJSON), &hdrMap)
-			}
-			hdrs, _ := ValidateExtraHeaders(hdrMap)
-			sort.Slice(hdrs, func(i, j int) bool { return hdrs[i].Name < hdrs[j].Name })
-			v.GenericProxies = append(v.GenericProxies, GenericProxy{
-				Name:         p.Name,
-				PathPrefix:   p.PathPrefix,
-				UpstreamAddr: p.UpstreamAddr,
-				WebSocket:    p.WebSocket,
-				ExtraHeaders: hdrs,
-			})
+	proxies, err := db.ListSiteProxies(ctx, st.ID)
+	if err != nil {
+		return Vhost{}, fmt.Errorf("load site %s proxies: %w", st.ID, err)
+	}
+	for _, p := range proxies {
+		if !p.Enabled {
+			continue
 		}
+		var hdrMap map[string]string
+		if p.ExtraHeadersJSON != "" && p.ExtraHeadersJSON != "{}" {
+			if err := json.Unmarshal([]byte(p.ExtraHeadersJSON), &hdrMap); err != nil {
+				return Vhost{}, fmt.Errorf("decode site %s proxy %q headers: %w", st.ID, p.Name, err)
+			}
+		}
+		hdrs, err := ValidateExtraHeaders(hdrMap)
+		if err != nil {
+			return Vhost{}, fmt.Errorf("validate site %s proxy %q headers: %w", st.ID, p.Name, err)
+		}
+		sort.Slice(hdrs, func(i, j int) bool { return hdrs[i].Name < hdrs[j].Name })
+		v.GenericProxies = append(v.GenericProxies, GenericProxy{
+			Name:         p.Name,
+			PathPrefix:   p.PathPrefix,
+			UpstreamAddr: p.UpstreamAddr,
+			WebSocket:    p.WebSocket,
+			ExtraHeaders: hdrs,
+		})
 	}
 
 	return v, nil

@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/web-casa/llstack-panel/internal/advisor"
@@ -32,6 +33,8 @@ const (
 	maxMCPBodyBytes        = 1 << 20 // 1 MiB
 	proposalTTL            = 5 * time.Minute
 	maxProposalsPerPATMin  = 20
+	maxMCPSessions         = 512
+	maxMCPSSEStreams       = 64
 	SettingEnabledKey      = "mcp.enabled"
 	SettingAllowWriteKey   = "mcp.allow_write"
 )
@@ -71,8 +74,9 @@ type authPrincipal struct {
 type Server struct {
 	deps Deps
 
-	mu       sync.Mutex
-	sessions map[string]*mcpSession
+	mu        sync.Mutex
+	sessions  map[string]*mcpSession
+	sseActive atomic.Int32
 }
 
 func New(deps Deps) *Server {
@@ -168,6 +172,12 @@ func (s *Server) HandleEndpoint(w http.ResponseWriter, r *http.Request) {
 			writeMCPJSON(w, http.StatusNotFound, map[string]string{"error": "invalid or expired Mcp-Session-Id"})
 			return
 		}
+		if s.sseActive.Add(1) > maxMCPSSEStreams {
+			s.sseActive.Add(-1)
+			writeMCPJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many concurrent MCP SSE streams"})
+			return
+		}
+		defer s.sseActive.Add(-1)
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Connection", "keep-alive")
@@ -176,7 +186,12 @@ func (s *Server) HandleEndpoint(w http.ResponseWriter, r *http.Request) {
 			_, _ = fmt.Fprintf(w, ": llstack-mcp %s connected\n\n", ProtocolVersion)
 			f.Flush()
 		}
-		<-r.Context().Done()
+		timer := time.NewTimer(10 * time.Minute)
+		defer timer.Stop()
+		select {
+		case <-r.Context().Done():
+		case <-timer.C:
+		}
 		return
 
 	case http.MethodPost:
@@ -247,7 +262,16 @@ func (s *Server) handleJSONRPC(w http.ResponseWriter, r *http.Request, p *authPr
 	// Session binding validation (initialize creates a new session; subsequent methods validate if header sent).
 	sid := strings.TrimSpace(r.Header.Get("Mcp-Session-Id"))
 	if req.Method == "initialize" {
-		sid = s.createSession(p.User.ID, p.PATID)
+		var err error
+		sid, err = s.createSession(p.User.ID, p.PATID)
+		if err != nil {
+			writeMCPJSON(w, http.StatusInternalServerError, rpcResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Error:   &rpcError{Code: -32000, Message: "failed to allocate MCP session"},
+			})
+			return
+		}
 		w.Header().Set("Mcp-Session-Id", sid)
 	} else if sid != "" {
 		if !s.validateSession(sid, p.User.ID, p.PATID) {
@@ -364,9 +388,11 @@ func checkOrigin(r *http.Request) bool {
 	return strings.EqualFold(u.Host, r.Host)
 }
 
-func (s *Server) createSession(userID, patID int64) string {
+func (s *Server) createSession(userID, patID int64) (string, error) {
 	var b [16]byte
-	_, _ = rand.Read(b[:])
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("entropy unavailable")
+	}
 	id := "mcp_" + hex.EncodeToString(b[:])
 	now := time.Now().UTC()
 	s.mu.Lock()
@@ -377,8 +403,23 @@ func (s *Server) createSession(userID, patID int64) string {
 			delete(s.sessions, k)
 		}
 	}
+	// Cap total in-memory sessions to bound memory under repeated initialize calls.
+	for len(s.sessions) >= maxMCPSessions {
+		var oldestKey string
+		var oldestTime time.Time
+		for k, se := range s.sessions {
+			if oldestKey == "" || se.LastSeen.Before(oldestTime) {
+				oldestKey = k
+				oldestTime = se.LastSeen
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		delete(s.sessions, oldestKey)
+	}
 	s.sessions[id] = &mcpSession{ID: id, UserID: userID, PATID: patID, CreatedAt: now, LastSeen: now}
-	return id
+	return id, nil
 }
 
 func (s *Server) validateSession(sid string, userID, patID int64) bool {
@@ -410,9 +451,13 @@ func (s *Server) createProposal(ctx context.Context, p *authPrincipal, tool stri
 	if !store.HasScope(p.Scopes, "mcp:write") {
 		return nil, errors.New("PAT lacks mcp:write scope")
 	}
-	sinceISO := time.Now().UTC().Add(-1 * time.Minute).Format(time.RFC3339)
+	// Match SQLite strftime('%Y-%m-%dT%H:%M:%fZ','now') millisecond format exactly and fail-closed on DB errors.
+	sinceISO := time.Now().UTC().Add(-1 * time.Minute).Format("2006-01-02T15:04:05.000Z")
 	recent, err := s.deps.Store.CountRecentMCPProposalsByPAT(ctx, p.PATID, sinceISO)
-	if err == nil && recent >= maxProposalsPerPATMin {
+	if err != nil {
+		return nil, fmt.Errorf("proposal rate limit check failed: %w", err)
+	}
+	if recent >= maxProposalsPerPATMin {
 		return nil, fmt.Errorf("proposal rate limit exceeded (%d/min per PAT)", maxProposalsPerPATMin)
 	}
 

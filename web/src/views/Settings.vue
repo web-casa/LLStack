@@ -266,7 +266,7 @@
             <div class="row" style="gap: 8px; flex-wrap: wrap">
               <input v-model="patName" :placeholder="$t('settings.token_name')" style="flex: 1; min-width: 140px" />
               <select v-model="patScopes" style="width: 190px">
-                <option value="*">* (Full API)</option>
+                <option value="api:full">api:full (Full API)</option>
                 <option value="mcp:read">mcp:read</option>
                 <option value="mcp:read,mcp:write">mcp:read,mcp:write</option>
               </select>
@@ -341,7 +341,7 @@ const mfaCode = ref('')
 const mfaDisablePw = ref('')
 const mfaDisableCode = ref('')
 const patName = ref('')
-const patScopes = ref('*')
+const patScopes = ref('api:full')
 const pats = ref([])
 const sessions = ref([])
 const panelDomain = ref({ domain: '', https_enabled: false, hsts_enabled: false, acme_email: '', status: 'unbound' })
@@ -514,7 +514,14 @@ async function saveS3Settings() {
   try {
     await api('/settings/s3', {
       method: 'POST',
-      body: s3Form.value,
+      body: {
+        endpoint: s3Form.value.endpoint,
+        bucket: s3Form.value.bucket,
+        region: s3Form.value.region,
+        access_key: s3Form.value.access_key,
+        secret_key: s3Form.value.secret_key,
+        enabled: s3Form.value.enabled,
+      },
     })
     notice.value = t('settings.s3_saved_success')
     await loadS3Settings()
@@ -530,7 +537,13 @@ async function testS3Connection() {
   try {
     await api('/backups/s3/test', {
       method: 'POST',
-      body: s3Form.value,
+      body: {
+        endpoint: s3Form.value.endpoint,
+        bucket: s3Form.value.bucket,
+        region: s3Form.value.region,
+        access_key: s3Form.value.access_key,
+        secret_key: s3Form.value.secret_key,
+      },
     })
     notice.value = t('settings.s3_test_success')
   } catch (e) {
