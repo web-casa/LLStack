@@ -155,7 +155,7 @@ func (s *Store) UpdateUserAdmin(ctx context.Context, id, roleID int64, status st
 	return nil
 }
 
-// RevokeAllUserAuth removes all sessions and PAT tokens for a disabled/revoked user.
+// RevokeAllUserAuth removes all sessions, PAT tokens, and pending MCP proposals for a disabled/revoked user.
 func (s *Store) RevokeAllUserAuth(ctx context.Context, userID int64) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, userID); err != nil {
 		return err
@@ -163,6 +163,7 @@ func (s *Store) RevokeAllUserAuth(ctx context.Context, userID int64) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM pat_tokens WHERE user_id = ?`, userID); err != nil {
 		return err
 	}
+	_ = s.RevokePendingMCPProposalsByUser(ctx, userID)
 	return nil
 }
 

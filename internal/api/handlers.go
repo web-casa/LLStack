@@ -386,12 +386,22 @@ func (s *Server) handlePATCreate(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name        string `json:"name"`
 		ExpiresDays int    `json:"expires_days"`
+		Scopes      string `json:"scopes"`
 	}
 	if !decodeBody(w, r, &req) {
 		return
 	}
 	if req.Name == "" {
 		req.Name = "token"
+	}
+	scopes := strings.TrimSpace(req.Scopes)
+	if scopes == "" {
+		scopes = "api:full"
+	}
+	validScopes := map[string]bool{"api:full": true, "mcp:read": true, "mcp:read,mcp:write": true}
+	if !validScopes[scopes] {
+		writeErr(w, http.StatusBadRequest, "invalid scopes (allowed: api:full, mcp:read, mcp:read,mcp:write)")
+		return
 	}
 	expDays := req.ExpiresDays
 	if expDays <= 0 {
@@ -411,14 +421,15 @@ func (s *Server) handlePATCreate(w http.ResponseWriter, r *http.Request) {
 		UserID:    u.ID,
 		Name:      req.Name,
 		TokenHash: auth.HashPAT(token),
+		Scopes:    scopes,
 		ExpiresAt: sql.NullString{String: expiresAt, Valid: true},
 	}); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.deps.Audit.Write(r.Context(), audit.Event{User: u.Username, IP: clientIP(r), Action: "auth.pat.create", Target: u.Username, Result: "success"})
+	s.deps.Audit.Write(r.Context(), audit.Event{User: u.Username, IP: clientIP(r), Action: "auth.pat.create", Target: u.Username, Result: "success", Extra: map[string]any{"scopes": scopes}})
 	// Ham token yalnızca BİR KEZ döner.
-	writeJSON(w, http.StatusCreated, map[string]string{"token": token, "name": req.Name, "expires_at": expiresAt})
+	writeJSON(w, http.StatusCreated, map[string]string{"token": token, "name": req.Name, "scopes": scopes, "expires_at": expiresAt})
 }
 
 func (s *Server) handlePATList(w http.ResponseWriter, r *http.Request) {
@@ -435,7 +446,7 @@ func (s *Server) handlePATList(w http.ResponseWriter, r *http.Request) {
 	out := []map[string]any{}
 	for _, t := range tokens {
 		out = append(out, map[string]any{
-			"id": t.ID, "name": t.Name, "created_at": t.CreatedAt,
+			"id": t.ID, "name": t.Name, "scopes": t.Scopes, "created_at": t.CreatedAt,
 			"expires_at": t.ExpiresAt, "last_used_at": t.LastUsedAt,
 		})
 	}

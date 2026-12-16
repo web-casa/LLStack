@@ -243,6 +243,7 @@ type PATToken struct {
 	UserID     int64
 	Name       string
 	TokenHash  string
+	Scopes     string
 	CreatedAt  string
 	ExpiresAt  sql.NullString
 	LastUsedAt sql.NullString
@@ -250,8 +251,11 @@ type PATToken struct {
 
 // InsertPATToken, yeni PAT ekler.
 func (s *Store) InsertPATToken(ctx context.Context, p PATToken) (int64, error) {
-	res, err := s.db.ExecContext(ctx, `INSERT INTO pat_tokens (user_id, name, token_hash, expires_at)
-		VALUES (?, ?, ?, ?)`, p.UserID, p.Name, p.TokenHash, p.ExpiresAt)
+	if p.Scopes == "" {
+		p.Scopes = "api:full"
+	}
+	res, err := s.db.ExecContext(ctx, `INSERT INTO pat_tokens (user_id, name, token_hash, scopes, expires_at)
+		VALUES (?, ?, ?, ?, ?)`, p.UserID, p.Name, p.TokenHash, p.Scopes, p.ExpiresAt)
 	if err != nil {
 		return 0, fmt.Errorf("pat insert: %w", err)
 	}
@@ -261,9 +265,9 @@ func (s *Store) InsertPATToken(ctx context.Context, p PATToken) (int64, error) {
 // GetPATTokenByHash, PAT'yi hash'e göre döndürür (yoksa nil).
 func (s *Store) GetPATTokenByHash(ctx context.Context, tokenHash string) (*PATToken, error) {
 	var p PATToken
-	err := s.db.QueryRowContext(ctx, `SELECT id, user_id, name, token_hash, created_at, expires_at, last_used_at
+	err := s.db.QueryRowContext(ctx, `SELECT id, user_id, name, token_hash, scopes, created_at, expires_at, last_used_at
 		FROM pat_tokens WHERE token_hash = ?`, tokenHash).Scan(
-		&p.ID, &p.UserID, &p.Name, &p.TokenHash, &p.CreatedAt, &p.ExpiresAt, &p.LastUsedAt)
+		&p.ID, &p.UserID, &p.Name, &p.TokenHash, &p.Scopes, &p.CreatedAt, &p.ExpiresAt, &p.LastUsedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -275,7 +279,7 @@ func (s *Store) GetPATTokenByHash(ctx context.Context, tokenHash string) (*PATTo
 
 // ListPATTokensByUser, kullanıcının PAT'lerini döndürür.
 func (s *Store) ListPATTokensByUser(ctx context.Context, userID int64) ([]PATToken, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, user_id, name, token_hash, created_at, expires_at, last_used_at
+	rows, err := s.db.QueryContext(ctx, `SELECT id, user_id, name, token_hash, scopes, created_at, expires_at, last_used_at
 		FROM pat_tokens WHERE user_id = ? ORDER BY id`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("pat list: %w", err)
@@ -285,7 +289,7 @@ func (s *Store) ListPATTokensByUser(ctx context.Context, userID int64) ([]PATTok
 	out := []PATToken{}
 	for rows.Next() {
 		var p PATToken
-		if err := rows.Scan(&p.ID, &p.UserID, &p.Name, &p.TokenHash, &p.CreatedAt, &p.ExpiresAt, &p.LastUsedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.UserID, &p.Name, &p.TokenHash, &p.Scopes, &p.CreatedAt, &p.ExpiresAt, &p.LastUsedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, p)

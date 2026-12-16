@@ -112,6 +112,54 @@
             </div>
             <button class="btn primary" style="margin-top: 14px" @click="saveOlsSettings">{{ $t('settings.save_settings') }}</button>
           </div>
+
+          <!-- Panel Own Domain & Auto-HTTPS (M7-a, Admin Only) -->
+          <div class="card" v-if="isAdmin">
+            <div class="row" style="justify-content: space-between; align-items: center; margin-bottom: 8px">
+              <h2 style="margin: 0">{{ $t('settings.panel_domain_title') }}</h2>
+              <span class="badge" :class="panelDomain.status === 'https_active' ? 'ok' : (panelDomain.domain ? 'warn' : '')">
+                {{ panelDomain.status || 'unbound' }}
+              </span>
+            </div>
+            <p class="muted text-sm" style="margin: 0 0 10px">{{ $t('settings.panel_domain_desc') }}</p>
+            <div class="alert warn text-sm mono" style="margin-bottom: 10px">
+              {{ $t('settings.panel_domain_emergency') }}: {{ panelEmergencyUrl }}
+            </div>
+            <div style="margin-top: 8px">
+              <label>{{ $t('settings.panel_domain_label') }}</label>
+              <div class="row" style="gap: 8px">
+                <input v-model="panelDomain.domain" placeholder="panel.example.com" style="flex: 1" />
+                <button type="button" class="btn" :disabled="panelDomainBusy || !panelDomain.domain" @click="precheckPanelDomain">
+                  {{ $t('settings.panel_domain_precheck') }}
+                </button>
+              </div>
+              <small v-if="panelDnsResult" class="muted mono" style="display: block; margin-top: 4px">
+                DNS: {{ panelDnsResult.resolved ? (panelDnsResult.ips || []).join(', ') : 'unresolved' }}
+              </small>
+            </div>
+            <div style="margin-top: 10px">
+              <label>ACME Email</label>
+              <input v-model="panelDomain.acme_email" type="email" placeholder="admin@example.com" />
+            </div>
+            <div class="row" style="gap: 16px; margin-top: 10px; flex-wrap: wrap">
+              <label style="margin: 0; display: inline-flex; align-items: center; gap: 6px; cursor: pointer">
+                <input type="checkbox" v-model="panelDomain.https_enabled" style="width: auto" />
+                <span>{{ $t('settings.panel_domain_https') }}</span>
+              </label>
+              <label style="margin: 0; display: inline-flex; align-items: center; gap: 6px; cursor: pointer">
+                <input type="checkbox" v-model="panelDomain.hsts_enabled" style="width: auto" />
+                <span>HSTS (Strict-Transport-Security)</span>
+              </label>
+            </div>
+            <div class="row" style="gap: 8px; margin-top: 14px">
+              <button type="button" class="btn primary" :disabled="panelDomainBusy || !panelDomain.domain" @click="savePanelDomain">
+                {{ $t('settings.panel_domain_bind_btn') }}
+              </button>
+              <button v-if="panelDomain.status && panelDomain.status !== 'unbound'" type="button" class="btn danger" :disabled="panelDomainBusy" @click="unbindPanelDomain">
+                {{ $t('settings.unbind_btn') }}
+              </button>
+            </div>
+          </div>
         </div>
 
         <!-- Right Column: Remote Storage & API -->
@@ -215,23 +263,29 @@
           <!-- Personal Access Tokens (PAT) -->
           <div class="card">
             <h2>{{ $t('settings.pat') }}</h2>
-            <div class="row">
-              <input v-model="patName" :placeholder="$t('settings.token_name')" style="flex: 1" />
+            <div class="row" style="gap: 8px; flex-wrap: wrap">
+              <input v-model="patName" :placeholder="$t('settings.token_name')" style="flex: 1; min-width: 140px" />
+              <select v-model="patScopes" style="width: 190px">
+                <option value="*">* (Full API)</option>
+                <option value="mcp:read">mcp:read</option>
+                <option value="mcp:read,mcp:write">mcp:read,mcp:write</option>
+              </select>
               <button class="btn primary" @click="patCreate">{{ $t('settings.create') }}</button>
             </div>
-            <div v-if="newToken" class="alert warn mono" style="margin-top: 10px">
+            <div v-if="newToken" class="alert warn mono" style="margin-top: 10px; word-break: break-all">
               {{ $t('settings.new_token_warning') }} {{ newToken }}
             </div>
             <table style="margin-top: 12px">
-              <thead><tr><th>{{ $t('settings.name') }}</th><th>{{ $t('settings.created_at') }}</th><th>{{ $t('settings.last_used') }}</th><th></th></tr></thead>
+              <thead><tr><th>{{ $t('settings.name') }}</th><th>Scopes</th><th>{{ $t('settings.created_at') }}</th><th>{{ $t('settings.last_used') }}</th><th></th></tr></thead>
               <tbody>
                 <tr v-for="p in pats" :key="p.id">
                   <td><strong>{{ p.name }}</strong></td>
+                  <td class="mono text-sm"><span class="badge">{{ p.scopes || '*' }}</span></td>
                   <td class="muted">{{ p.created_at }}</td>
                   <td class="muted">{{ p.last_used_at || '—' }}</td>
                   <td style="text-align: right"><button class="btn danger btn-sm" @click="patDelete(p.id)">{{ $t('common.delete') }}</button></td>
                 </tr>
-                <tr v-if="!pats.length"><td colspan="4" class="muted">{{ $t('settings.no_pats') }}</td></tr>
+                <tr v-if="!pats.length"><td colspan="5" class="muted">{{ $t('settings.no_pats') }}</td></tr>
               </tbody>
             </table>
           </div>
@@ -287,8 +341,13 @@ const mfaCode = ref('')
 const mfaDisablePw = ref('')
 const mfaDisableCode = ref('')
 const patName = ref('')
+const patScopes = ref('*')
 const pats = ref([])
 const sessions = ref([])
+const panelDomain = ref({ domain: '', https_enabled: false, hsts_enabled: false, acme_email: '', status: 'unbound' })
+const panelEmergencyUrl = ref('http://127.0.0.1:8080')
+const panelDnsResult = ref(null)
+const panelDomainBusy = ref(false)
 const newToken = ref('')
 const error = ref('')
 const notice = ref('')
@@ -483,11 +542,88 @@ async function testS3Connection() {
 
 async function patCreate() {
   try {
-    const out = await api('/auth/pat', { method: 'POST', body: { name: patName.value } })
+    const out = await api('/auth/pat', { method: 'POST', body: { name: patName.value, scopes: patScopes.value } })
     newToken.value = out.token
+    patName.value = ''
     await loadPats()
   } catch (e) {
     error.value = e.message
+  }
+}
+
+async function loadPanelDomain() {
+  if (!isAdmin.value) return
+  try {
+    const res = await api('/panel/domain')
+    if (res?.config) {
+      panelDomain.value = {
+        domain: res.config.domain || '',
+        https_enabled: Boolean(res.config.https_enabled),
+        hsts_enabled: Boolean(res.config.hsts_enabled),
+        acme_email: res.config.acme_email || '',
+        status: res.config.status || 'unbound',
+      }
+    }
+    if (res?.emergency_loopback) {
+      panelEmergencyUrl.value = res.emergency_loopback
+    }
+  } catch {
+    // ignore
+  }
+}
+
+async function precheckPanelDomain() {
+  error.value = ''
+  notice.value = ''
+  panelDomainBusy.value = true
+  try {
+    panelDnsResult.value = await api('/panel/domain/precheck', {
+      method: 'POST',
+      body: { domain: panelDomain.value.domain },
+    })
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    panelDomainBusy.value = false
+  }
+}
+
+async function savePanelDomain() {
+  error.value = ''
+  notice.value = ''
+  panelDomainBusy.value = true
+  try {
+    const res = await api('/panel/domain', {
+      method: 'PUT',
+      body: {
+        domain: panelDomain.value.domain,
+        https_enabled: panelDomain.value.https_enabled,
+        hsts_enabled: panelDomain.value.hsts_enabled,
+        acme_email: panelDomain.value.acme_email,
+      },
+    })
+    if (res?.config) panelDomain.value = res.config
+    notice.value = t('settings.panel_domain_saved')
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    panelDomainBusy.value = false
+  }
+}
+
+async function unbindPanelDomain() {
+  error.value = ''
+  notice.value = ''
+  panelDomainBusy.value = true
+  try {
+    await api('/panel/domain', { method: 'DELETE' })
+    panelDomain.value = { domain: '', https_enabled: false, hsts_enabled: false, acme_email: '', status: 'unbound' }
+    panelDnsResult.value = null
+    notice.value = t('settings.panel_domain_unbound')
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    panelDomainBusy.value = false
   }
 }
 
@@ -519,7 +655,7 @@ async function saveGlobalBackup() {
         backup_global_kind: globalBackup.value.kind,
       },
     })
-    notice.value = 'Global yedekleme ayarları kaydedildi.'
+    notice.value = t('settings.settings_saved')
   } catch (e) { error.value = e.message }
 }
 
@@ -568,7 +704,7 @@ onMounted(async () => {
     } catch (e) {
       console.error('Settings read error', e)
     }
-    await loadS3Settings()
+    await Promise.all([loadS3Settings(), loadPanelDomain()])
   }
   await Promise.all([loadPats(), loadSessions()])
 })

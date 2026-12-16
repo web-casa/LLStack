@@ -64,6 +64,8 @@ func runCtl(args []string, stdout, stderr io.Writer) int {
 		return ctlPolicyUnlock(rest, stdout, stderr)
 	case "dr-restore":
 		return ctlDRRestore(rest, stdout, stderr)
+	case "mcp":
+		return ctlMCP(rest, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "llstack ctl: unknown subcommand %q\n", sub)
 		printCtlUsage(stderr)
@@ -86,6 +88,7 @@ func printCtlUsage(w io.Writer) {
 	fmt.Fprintln(w, "  migrate-v1     Standalone LLStack v1 migration pipeline (inspect|dry-run|apply)")
 	fmt.Fprintln(w, "  policy-unlock  Emergency CLI unlock for Ed25519 .htaccess policy signing")
 	fmt.Fprintln(w, "  dr-restore     L3 cross-node encrypted backup restore with Ed25519 verification & RTO metrics")
+	fmt.Fprintln(w, "  mcp            Manage native MCP Streamable HTTP server & export Agent Skill bundle")
 }
 
 func ctlDBBackup(args []string, stdout, stderr io.Writer) int {

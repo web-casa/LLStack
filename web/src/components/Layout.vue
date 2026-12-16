@@ -186,7 +186,7 @@ const sourceTitle = computed(() => {
 
 const isAdmin = computed(() => auth.user?.role === 'admin' || auth.user?.role_id === 1)
 
-const WHM_ROUTE_PREFIXES = ['/whm', '/server/', '/advisor', '/plans', '/alerts', '/optimizer', '/terminal', '/drift', '/audit', '/cloudflare', '/users', '/settings']
+const WHM_ROUTE_PREFIXES = ['/whm', '/server/', '/advisor', '/plans', '/alerts', '/mcp-hub', '/migrate', '/optimizer', '/terminal', '/drift', '/audit', '/cloudflare', '/users', '/settings']
 
 function isWhmPath(path) {
   return WHM_ROUTE_PREFIXES.some((p) => path === p || path.startsWith(p))
@@ -246,11 +246,13 @@ const sitesTabs = computed(() => [
 ])
 
 const whmTabs = computed(() => [
-  { to: '/whm', labelKey: 'a03.tab_whm_directory', exact: true, count: 22 },
+  { to: '/whm', labelKey: 'a03.tab_whm_directory', exact: true, count: 24 },
   { to: '/advisor', labelKey: 'a03.tab_advisor' },
   { to: '/server/dashboard', labelKey: 'menu.server' },
   { to: '/plans', labelKey: 'a03.tab_plans' },
   { to: '/alerts', labelKey: 'a03.tab_alerts' },
+  { to: '/mcp-hub', labelKey: 'a03.tab_mcp' },
+  { to: '/migrate', labelKey: 'a03.tab_migrate' },
   { to: '/optimizer', labelKey: 'menu.optimizer' },
   { to: '/terminal', labelKey: 'menu.terminal' },
   { to: '/drift', labelKey: 'a03.tab_drift' },
@@ -290,6 +292,8 @@ const flatMenuItems = computed(() => {
       { to: '/advisor', label: 'advisor' },
       { to: '/plans', label: 'plans' },
       { to: '/alerts', label: 'alerts' },
+      { to: '/mcp-hub', label: 'mcp' },
+      { to: '/migrate', label: 'migrate' },
       { to: '/server/dashboard', label: 'server' },
       { to: '/optimizer', label: 'optimizer' },
       { to: '/terminal', label: 'terminal' },

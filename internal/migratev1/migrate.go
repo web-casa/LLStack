@@ -27,9 +27,10 @@ type Options struct {
 	SourceDBPath    string
 	TargetDBPath    string
 	TargetMasterKey []byte // v2 master key for re-encrypting decrypted v1 secrets
-	V1Secret        string
-	V1SecretFile    string
-	SnapshotDir     string // optional directory to retain v1 snapshot; temp dir is auto-cleaned if empty
+	V1Secret               string
+	V1SecretFile           string
+	DisableDiskSecretProbe bool // when true (Web UI), never probe host files or env vars for .llstack_jwt_secret
+	SnapshotDir            string // optional directory to retain v1 snapshot; temp dir is auto-cleaned if empty
 	SkipConflicts   bool   // when true during apply, skip conflicting domains instead of blocking
 	Actor           string
 }
@@ -530,7 +531,18 @@ func Run(ctx context.Context, mode string, opts Options) (*Report, error) {
 	}
 	rep.EncryptedFieldsTotal = len(slots)
 
-	secret, secretSrc, secErr := ResolveV1Secret(opts.SourceDBPath, opts.V1Secret, opts.V1SecretFile)
+	var secret, secretSrc string
+	var secErr error
+	if opts.DisableDiskSecretProbe {
+		if strings.TrimSpace(opts.V1Secret) != "" {
+			secret = strings.TrimSpace(opts.V1Secret)
+			secretSrc = "web-memory-slot"
+		} else {
+			secErr = ErrMissingV1Secret
+		}
+	} else {
+		secret, secretSrc, secErr = ResolveV1Secret(opts.SourceDBPath, opts.V1Secret, opts.V1SecretFile)
+	}
 	if secErr == nil {
 		rep.SecretSource = secretSrc
 	}

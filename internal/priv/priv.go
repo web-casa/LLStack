@@ -373,7 +373,8 @@ func handleConn(cfg *runtimeCfg, reg map[string]opFunc, pl *privLog, conn net.Co
 		req.Op == "litehttpd.firewalld_unban" || req.Op == "litehttpd.firewalld_flush" ||
 		req.Op == "lscache.purge" || req.Op == "upgrade.check" ||
 		req.Op == "site.htpasswd_sync" || req.Op == "file.chmod" ||
-		req.Op == "php.extensions" || req.Op == "php.opcache_reset" {
+		req.Op == "php.extensions" || req.Op == "php.opcache_reset" ||
+		req.Op == "panel.vhost_apply" || req.Op == "panel.vhost_remove" {
 		opCtx, cancel := context.WithTimeout(context.Background(), cfg.opTimeout)
 		var data map[string]any
 		switch req.Op {
@@ -435,6 +436,10 @@ func handleConn(cfg *runtimeCfg, reg map[string]opFunc, pl *privLog, conn net.Co
 			data, err = runPHPExtensions(opCtx, cfg, req.Args)
 		case "php.opcache_reset":
 			data, err = runPHPOpcacheReset(opCtx, cfg, req.Args)
+		case "panel.vhost_apply":
+			data, err = runPanelVhostApply(opCtx, cfg, req.Args)
+		case "panel.vhost_remove":
+			data, err = runPanelVhostRemove(opCtx, cfg, req.Args)
 		}
 		cancel()
 		if err != nil {

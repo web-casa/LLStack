@@ -604,7 +604,9 @@
     "audit": "稽核與任務",
     "advisor": "安全顧問",
     "plans": "資源方案",
-    "alerts": "告警與中繼"
+    "alerts": "告警與中繼",
+    "mcp": "MCP 與 Skills 中心",
+    "migrate": "v1 遷移精靈"
   },
   "nodejs": {
     "app_name_label": "應用程式名稱",
@@ -827,7 +829,17 @@
     "session_agent": "用戶端 / 瀏覽器",
     "session_current": "目前工作階段",
     "revoke_btn": "登出裝置",
-    "session_revoked": "工作階段已撤銷。"
+    "session_revoked": "工作階段已撤銷。",
+    "panel_domain_title": "面板網域與自動 HTTPS",
+    "panel_domain_desc": "透過受保護的 LiteHTTPD 內部虛擬主機為面板綁定專屬 HTTPS 網域；緊急本機環回入口始終保留。",
+    "panel_domain_emergency": "緊急本機保底入口",
+    "panel_domain_label": "面板網域 (FQDN)",
+    "panel_domain_precheck": "DNS 預檢",
+    "panel_domain_https": "啟用 HTTPS (TLS 1.3)",
+    "panel_domain_bind_btn": "綁定網域",
+    "panel_domain_saved": "面板網域設定已儲存。",
+    "panel_domain_unbound": "已解除面板網域綁定，本機保底入口仍保持可用。",
+    "unbind_btn": "解除綁定"
   },
   "sftp": {
     "account_name": "帳號名稱",
@@ -1187,7 +1199,11 @@
     "tab_alerts": "告警與中繼",
     "tool_advisor_desc": "0–100 即時安全與可靠性健檢評分及安全一鍵修復",
     "tool_plans_desc": "多租戶 CPU、記憶體、磁碟、站點數與資料庫配額範本",
-    "tool_alerts_desc": "防 SSRF 的 Webhook/Telegram/SMTP 中繼及 SPF/DKIM/DMARC 診斷"
+    "tool_alerts_desc": "防 SSRF 的 Webhook/Telegram/SMTP 中繼及 SPF/DKIM/DMARC 診斷",
+    "tab_mcp": "MCP / Skills",
+    "tab_migrate": "v1 遷移",
+    "tool_mcp_desc": "內建 Streamable HTTP MCP 服務端，供 Claude Code / Codex 直連調度並下載 Agent Skill 技能包。",
+    "tool_migrate_desc": "視覺化 v1 → v2 SQLite 遷移精靈，支援唯讀衝突預檢與不可變快照原子匯入。"
   },
   "site_dashboard": {
     "multiphp_title": "MultiPHP 執行環境",
@@ -1328,5 +1344,43 @@
     "mail_dns_desc": "無需安裝重量級 Postfix/Dovecot，直接檢測網域寄信合規性。",
     "check_dns_btn": "檢測 DNS",
     "deliveries_title": "近期投遞紀錄"
+  },
+  "mcp_hub": {
+    "title": "MCP 與 Agent Skills 調度中心",
+    "subtitle": "透過原生 Streamable HTTP MCP (2025-03-26) 讓 Claude Code、Codex 與 Cursor 安全調度 LLStack。",
+    "download_skill_btn": "下載 Skill 技能包 (.tar.gz)",
+    "server_state_title": "原生 MCP 服務端",
+    "enable_mcp": "啟用 MCP 端點",
+    "allow_write": "允許寫入工具（兩階段提議確認機制）",
+    "pat_title": "快速簽發受限 MCP 權杖",
+    "pat_desc": "MCP 端點僅接受明確攜帶 mcp:read 或 mcp:write 權限範圍的個人存取權杖 (PAT)。",
+    "mint_btn": "簽發 MCP 權杖",
+    "pat_minted": "受限 MCP 權杖已建立，請立即複製，重新整理後不再顯示。",
+    "snippets_title": "用戶端整合設定片段",
+    "copy_btn": "複製",
+    "copied": "已複製到剪貼簿。",
+    "proposals_title": "最近兩階段提議與確認紀錄",
+    "no_proposals": "尚無 MCP 寫入操作提議紀錄。",
+    "config_saved": "MCP 服務設定已儲存。"
+  },
+  "migrate": {
+    "title": "LLStack v1 → v2 遷移精靈",
+    "subtitle": "上傳 v1 SQLite 資料庫快照，執行唯讀衝突預檢，並以固定雜湊快照原子匯入至 v2。",
+    "step1_title": "上傳 v1 SQLite 資料庫",
+    "step1_desc": "選擇 v1 的 llstack.db 檔案（最大 128 MiB），服務端將驗證 SQLite 魔數標頭與 SHA-256 摘要。",
+    "uploaded_ok": "v1 資料庫快照上傳並驗證完成。",
+    "step2_title": "唯讀衝突預檢 (Dry-Run)",
+    "step2_desc": "選填的 v1 JWT 金鑰僅暫存在行程記憶體中用於解密 enc: 憑證，執行完成或過期後立即清零。",
+    "jwt_secret_label": "v1 JWT 金鑰（選填，用於解密 v1 加密憑證）",
+    "jwt_secret_placeholder": "如需解密歷史加密憑證請貼上 v1 jwt_secret",
+    "skip_conflicts": "安全略過衝突項目",
+    "dryrun_btn": "執行唯讀預檢",
+    "dryrun_ok": "衝突預檢已完成。",
+    "ready_badge": "可安全執行匯入",
+    "conflicts_badge": "偵測到衝突項目",
+    "step3_title": "原子執行匯入",
+    "step3_desc": "輸入 APPLY-MIGRATE-V1 以按已驗證的計畫雜湊提交匯入至目前 v2 執行個體。",
+    "apply_btn": "確認執行遷移",
+    "applied_ok": "v1 遷移已成功匯入。"
   }
 }

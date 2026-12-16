@@ -30,6 +30,7 @@ import (
 	"github.com/web-casa/llstack-panel/internal/health"
 	"github.com/web-casa/llstack-panel/internal/jobs"
 	"github.com/web-casa/llstack-panel/internal/litehttpd"
+	"github.com/web-casa/llstack-panel/internal/mcp"
 	"github.com/web-casa/llstack-panel/internal/nodejs"
 	"github.com/web-casa/llstack-panel/internal/optimizer"
 	"github.com/web-casa/llstack-panel/internal/php"
@@ -60,9 +61,10 @@ type Deps struct {
 	Store    *store.Store
 	Audit    *audit.Service
 	Sessions *auth.SessionStore
-	Priv     *privclient.Client // priv helper (OLS WebAdmin senkronu vb.)
-	Cipher   *crypto.Cipher
-	Cfg      *config.Config
+	Priv      *privclient.Client // priv helper (OLS WebAdmin senkronu vb.)
+	Cipher    *crypto.Cipher
+	MasterKey []byte // optional raw 32-byte master key for v1 -> v2 secret re-encryption
+	Cfg       *config.Config
 	Log      *slog.Logger
 	Web      http.Handler // gömülü SPA (webui.Handler)
 
@@ -102,12 +104,17 @@ type Deps struct {
 type Server struct {
 	deps           Deps
 	mux            *http.ServeMux
+	mcp            *mcp.Server
 	throttle       *loginThrottle
 	trustedProxies []netip.Prefix
 
 	webhookMu        sync.Mutex
 	webhookLastRun   map[string]time.Time
 	webhookSeenDeliv map[string]time.Time
+
+	migrateMu      sync.Mutex
+	migrateUploads map[string]*migrateUploadSlot
+	migratePlans   map[string]*migratePlanSlot
 }
 
 // New, Server oluşturur ve rotaları kaydeder.
@@ -119,7 +126,16 @@ func New(deps Deps) *Server {
 		trustedProxies:   parseTrustedProxies(deps.Cfg, deps.Log),
 		webhookLastRun:   make(map[string]time.Time),
 		webhookSeenDeliv: make(map[string]time.Time),
+		migrateUploads:   make(map[string]*migrateUploadSlot),
+		migratePlans:     make(map[string]*migratePlanSlot),
 	}
+	s.mcp = mcp.New(mcp.Deps{
+		Store:   deps.Store,
+		Audit:   deps.Audit,
+		Sites:   deps.Sites,
+		Priv:    deps.Priv,
+		Version: deps.Version,
+	})
 	s.routes()
 	return s
 }
@@ -180,7 +196,14 @@ func (s *Server) routes() {
 	m := s.mux
 	m.HandleFunc("GET /healthz", s.handleHealthz)
 
-	// Gömülü SPA: "/" catch-all (API rotaları daha spesifik — kazanır).
+	// M7-c Native MCP Streamable HTTP (2025-03-26) — registered BEFORE SPA catch-all
+	// so disabled state ALWAYS returns explicit 404 JSON (never 200 SPA HTML).
+	m.HandleFunc("GET /mcp", s.mcp.HandleEndpoint)
+	m.HandleFunc("POST /mcp", s.mcp.HandleEndpoint)
+	m.HandleFunc("DELETE /mcp", s.mcp.HandleEndpoint)
+	m.HandleFunc("GET /mcp/tools", s.mcp.HandleToolsList)
+
+	// Gömülü SPA: "/" catch-all (API & MCP rotaları daha spesifik — kazanır).
 	if s.deps.Web != nil {
 		m.Handle("GET /", s.deps.Web)
 	}
@@ -277,6 +300,19 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/alerts/channels/{id}/test", s.handleAlertChannelTest)
 	m.HandleFunc("GET /api/v1/alerts/deliveries", s.handleAlertDeliveriesList)
 	m.HandleFunc("GET /api/v1/alerts/mail-dns", s.handleMailDNSCheck)
+
+	// M7: Panel Own Auto-HTTPS, v1 -> v2 Migration Web UI & MCP Hub
+	m.HandleFunc("GET /api/v1/panel-domain", s.handlePanelDomainGet)
+	m.HandleFunc("POST /api/v1/panel-domain/precheck", s.handlePanelDomainPrecheck)
+	m.HandleFunc("PUT /api/v1/panel-domain", s.handlePanelDomainPut)
+	m.HandleFunc("DELETE /api/v1/panel-domain", s.handlePanelDomainDelete)
+	m.HandleFunc("POST /api/v1/migrate-v1/upload", s.handleMigrateV1Upload)
+	m.HandleFunc("POST /api/v1/migrate-v1/dry-run", s.handleMigrateV1DryRun)
+	m.HandleFunc("POST /api/v1/migrate-v1/apply", s.handleMigrateV1Apply)
+	m.HandleFunc("GET /api/v1/mcp/status", s.handleMCPStatus)
+	m.HandleFunc("PUT /api/v1/mcp/config", s.handleMCPConfigPut)
+	m.HandleFunc("GET /api/v1/mcp/proposals", s.handleMCPProposalsList)
+	m.HandleFunc("GET /api/v1/mcp/skill.tar.gz", s.handleMCPSkillDownload)
 
 	// PHP.
 	m.HandleFunc("GET /api/v1/php/versions", s.handlePHPVersions)

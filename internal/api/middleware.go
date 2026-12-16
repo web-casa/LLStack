@@ -24,6 +24,8 @@ const (
 	ctxUser      ctxKey = "user"
 	ctxSessionID ctxKey = "session_id"
 	ctxIsPAT     ctxKey = "is_pat"
+	ctxPATID     ctxKey = "pat_id"
+	ctxPATScopes ctxKey = "pat_scopes"
 )
 
 const sessionCookie = "llstack_session"
@@ -112,7 +114,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		}
 
 		ctx := r.Context()
-		user, sessionID, isPAT, err := s.authenticate(r)
+		user, sessionID, patID, patScopes, isPAT, err := s.authenticate(r)
 		if err != nil {
 			writeErr(w, http.StatusUnauthorized, err.Error())
 			return
@@ -120,8 +122,28 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		ctx = context.WithValue(ctx, ctxUser, user)
 		ctx = context.WithValue(ctx, ctxSessionID, sessionID)
 		ctx = context.WithValue(ctx, ctxIsPAT, isPAT)
+		ctx = context.WithValue(ctx, ctxPATID, patID)
+		ctx = context.WithValue(ctx, ctxPATScopes, patScopes)
 		if !isPAT && sessionID != "" {
 			_ = s.deps.Store.TouchSession(ctx, sessionID)
+		}
+
+		// Hard Constraint #10: PAT scope isolation on REST API.
+		// 1. No PAT (of any scope) may self-mint new PATs via POST /api/v1/auth/pat.
+		if isPAT && r.Method == http.MethodPost && r.URL.Path == "/api/v1/auth/pat" {
+			writeErr(w, http.StatusForbidden, "PAT tokens cannot mint new PAT tokens; use interactive web session")
+			return
+		}
+		// 2. Restricted MCP PATs (without api:full) may NEVER access Web Terminal or state-changing REST mutations.
+		if isPAT && !store.HasScope(patScopes, "api:full") {
+			if strings.Contains(r.URL.Path, "/terminal") {
+				writeErr(w, http.StatusForbidden, "MCP-scoped PAT cannot access Web Terminal")
+				return
+			}
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				writeErr(w, http.StatusForbidden, "MCP-scoped PAT cannot invoke state-changing REST endpoints; use /mcp Propose-then-Confirm")
+				return
+			}
 		}
 
 		// CSRF: enforce constant-time X-CSRF-Token on ALL session-authenticated state-changing requests
@@ -146,44 +168,44 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 }
 
 // authenticate, session cookie veya Authorization PAT ile kimlik doğrular.
-func (s *Server) authenticate(r *http.Request) (user *store.User, sessionID string, isPAT bool, err error) {
+func (s *Server) authenticate(r *http.Request) (user *store.User, sessionID string, patID int64, patScopes string, isPAT bool, err error) {
 	// PAT öncelikli: Authorization: Bearer ap_...
 	if ah := r.Header.Get("Authorization"); strings.HasPrefix(ah, "Bearer ap_") {
 		hash := auth.HashPAT(strings.TrimPrefix(ah, "Bearer "))
 		tok, err := s.deps.Store.GetPATTokenByHash(r.Context(), hash)
 		if err != nil {
-			return nil, "", false, fmt.Errorf("authentication error")
+			return nil, "", 0, "", false, fmt.Errorf("authentication error")
 		}
 		if tok == nil {
-			return nil, "", false, fmt.Errorf("invalid token")
+			return nil, "", 0, "", false, fmt.Errorf("invalid token")
 		}
 		if tok.ExpiresAt.Valid && strings.TrimSpace(tok.ExpiresAt.String) != "" {
 			exp, parseErr := time.Parse(time.RFC3339, tok.ExpiresAt.String)
 			if parseErr != nil || !exp.After(time.Now().UTC()) {
-				return nil, "", false, fmt.Errorf("token expired")
+				return nil, "", 0, "", false, fmt.Errorf("token expired")
 			}
 		}
 		u, err := s.deps.Store.GetUserByID(r.Context(), tok.UserID)
 		if err != nil || u == nil {
-			return nil, "", false, fmt.Errorf("invalid token")
+			return nil, "", 0, "", false, fmt.Errorf("invalid token")
 		}
 		if u.Status != "active" {
-			return nil, "", false, fmt.Errorf("user account disabled")
+			return nil, "", 0, "", false, fmt.Errorf("user account disabled")
 		}
-		s.deps.Store.TouchPATToken(r.Context(), tok.ID)
-		return u, "", true, nil
+		_ = s.deps.Store.TouchPATToken(r.Context(), tok.ID)
+		return u, "", tok.ID, tok.Scopes, true, nil
 	}
 
 	// Session cookie.
 	c, err := r.Cookie(sessionCookie)
 	if err != nil {
-		return nil, "", false, fmt.Errorf("no session")
+		return nil, "", 0, "", false, fmt.Errorf("no session")
 	}
 	u, err := s.deps.Sessions.Validate(r.Context(), c.Value)
 	if err != nil {
-		return nil, "", false, fmt.Errorf("invalid session")
+		return nil, "", 0, "", false, fmt.Errorf("invalid session")
 	}
-	return u, c.Value, false, nil
+	return u, c.Value, 0, "", false, nil
 }
 
 // userFromCtx, bağlamdaki kullanıcıyı döndürür.
