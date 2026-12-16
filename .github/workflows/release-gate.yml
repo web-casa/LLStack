@@ -137,25 +137,25 @@ jobs:
         include:
           - distro: el9
             el: "9"
-            image: rockylinux:9
+            image: quay.io/rockylinux/rockylinux:9
             runner: ubuntu-latest
             arch: x86_64
             goarch: amd64
           - distro: el10
             el: "10"
-            image: almalinux:10
+            image: quay.io/almalinuxorg/almalinux:10
             runner: ubuntu-latest
             arch: x86_64
             goarch: amd64
           - distro: el9
             el: "9"
-            image: rockylinux:9
+            image: quay.io/rockylinux/rockylinux:9
             runner: ubuntu-24.04-arm
             arch: aarch64
             goarch: arm64
           - distro: el10
             el: "10"
-            image: almalinux:10
+            image: quay.io/almalinuxorg/almalinux:10
             runner: ubuntu-24.04-arm
             arch: aarch64
             goarch: arm64
@@ -197,7 +197,7 @@ jobs:
     needs: [preflight-and-gates, rpm-build-matrix]
     runs-on: ubuntu-latest
     container:
-      image: almalinux:10
+      image: quay.io/almalinuxorg/almalinux:10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -269,7 +269,7 @@ jobs:
     permissions:
       contents: write
     container:
-      image: almalinux:10
+      image: quay.io/almalinuxorg/almalinux:10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4

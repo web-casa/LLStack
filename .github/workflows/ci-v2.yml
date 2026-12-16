@@ -153,25 +153,25 @@ jobs:
         include:
           - distro: el9
             el: "9"
-            image: rockylinux:9
+            image: quay.io/rockylinux/rockylinux:9
             runner: ubuntu-latest
             arch: x86_64
             goarch: amd64
           - distro: el10
             el: "10"
-            image: almalinux:10
+            image: quay.io/almalinuxorg/almalinux:10
             runner: ubuntu-latest
             arch: x86_64
             goarch: amd64
           - distro: el9
             el: "9"
-            image: rockylinux:9
+            image: quay.io/rockylinux/rockylinux:9
             runner: ubuntu-24.04-arm
             arch: aarch64
             goarch: arm64
           - distro: el10
             el: "10"
-            image: almalinux:10
+            image: quay.io/almalinuxorg/almalinux:10
             runner: ubuntu-24.04-arm
             arch: aarch64
             goarch: arm64
