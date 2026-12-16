@@ -6,65 +6,97 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/acme"
 )
 
-// Solver, ACME HTTP-01 challenge'larını çözer (üretim uygulaması OLS
-// entegrasyonuyla birlikte gelir — sunucu entegrasyon fazında bağlanır).
+// Solver serves ACME HTTP-01 challenge responses under /.well-known/acme-challenge/<token>.
 type Solver interface {
-	// Serve, /.well-known/acme-challenge/<token> için keyAuth'u servis etmeye
-	// başlar (ve kaldırır).
 	Present(ctx context.Context, domain, token, keyAuth string) error
 	CleanUp(ctx context.Context, domain, token, keyAuth string) error
 }
 
-// LocalSolver, yerel sunucuda acme-challenge dosyalarını yönetir.
+// LocalSolver writes ACME HTTP-01 tokens into a dedicated webroot (default /srv/llstack/acme,
+// 0755 llstack:llstack, SELinux llstack_acme_t) readable by LiteHTTPD workers.
 type LocalSolver struct {
 	AcmeDir string
 }
 
-// NewLocalSolver oluşturur.
-func NewLocalSolver(acmeDir string) *LocalSolver {
-	// Dizinin var olduğundan emin ol.
-	_ = os.MkdirAll(acmeDir, 0o755)
-	return &LocalSolver{AcmeDir: acmeDir}
-}
-
-// Present, token dosyasını acme dizinine yazar.
-func (s *LocalSolver) Present(ctx context.Context, domain, token, keyAuth string) error {
-	filePath := path.Join(s.AcmeDir, token)
-	// Dosya yolunun dışarı çıkmasını engelle (gerçi token güvenlidir ama yine de)
-	if !strings.HasPrefix(filePath, path.Clean(s.AcmeDir)+string(os.PathSeparator)) {
-		return fmt.Errorf("geçersiz token: %s", token)
+// NewLocalSolver creates a LocalSolver and ensures acmeDir exists with 0755 permissions.
+func NewLocalSolver(acmeDir string) (*LocalSolver, error) {
+	if strings.TrimSpace(acmeDir) == "" {
+		return nil, errors.New("acme webroot directory must not be empty")
 	}
-	return os.WriteFile(filePath, []byte(keyAuth), 0o644)
+	if err := os.MkdirAll(acmeDir, 0o755); err != nil {
+		return nil, fmt.Errorf("create acme webroot %s: %w", acmeDir, err)
+	}
+	// Explicitly override strict daemon umask (0027) so LiteHTTPD nobody workers can traverse acmeDir.
+	if err := os.Chmod(acmeDir, 0o755); err != nil {
+		return nil, fmt.Errorf("chmod acme webroot %s: %w", acmeDir, err)
+	}
+	return &LocalSolver{AcmeDir: acmeDir}, nil
 }
 
-// CleanUp, token dosyasını siler.
+// Present writes the HTTP-01 token response with explicit 0644 permissions (immune to daemon UMask=0027).
+func (s *LocalSolver) Present(ctx context.Context, domain, token, keyAuth string) error {
+	if token == "" || strings.ContainsAny(token, "/\\\x00") || strings.Contains(token, "..") {
+		return fmt.Errorf("invalid acme challenge token: %q", token)
+	}
+	cleanDir := path.Clean(s.AcmeDir)
+	filePath := path.Join(cleanDir, token)
+	if !strings.HasPrefix(filePath, cleanDir+string(os.PathSeparator)) {
+		return fmt.Errorf("invalid acme challenge token path: %q", token)
+	}
+	if err := os.WriteFile(filePath, []byte(keyAuth), 0o644); err != nil {
+		return fmt.Errorf("write acme challenge token: %w", err)
+	}
+	if err := os.Chmod(filePath, 0o644); err != nil {
+		_ = os.Remove(filePath)
+		return fmt.Errorf("chmod acme challenge token: %w", err)
+	}
+	return nil
+}
+
+// CleanUp removes the HTTP-01 token file after authorization completes.
 func (s *LocalSolver) CleanUp(ctx context.Context, domain, token, keyAuth string) error {
-	filePath := path.Join(s.AcmeDir, token)
-	if !strings.HasPrefix(filePath, path.Clean(s.AcmeDir)+string(os.PathSeparator)) {
+	if token == "" || strings.ContainsAny(token, "/\\\x00") || strings.Contains(token, "..") {
 		return nil
 	}
-	return os.Remove(filePath)
+	cleanDir := path.Clean(s.AcmeDir)
+	filePath := path.Join(cleanDir, token)
+	if !strings.HasPrefix(filePath, cleanDir+string(os.PathSeparator)) {
+		return nil
+	}
+	if err := os.Remove(filePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
-// LetsEncryptClient, ACME üzerinden sertifika edinir (Let's Encrypt).
+// LetsEncryptClient obtains and renews TLS certificates via ACME HTTP-01.
+// Supports Let's Encrypt production by default or private ACME CAs (e.g. StepCA / Pebble)
+// via DirectoryURL + root-owned CABundlePath (never disables TLS certificate verification).
+// Note: persistent ACME account key reuse is tracked for a subsequent release.
 type LetsEncryptClient struct {
-	DirectoryURL string // varsayılan: Let's Encrypt production
-	Contact      string // kayıt e-postası
+	DirectoryURL string
+	Contact      string
+	CABundlePath string
+	HTTPClient   *http.Client
 	Solver       Solver
 }
 
-// NewLetsEncryptClient, production ACME istemcisini oluşturur.
+// NewLetsEncryptClient creates an ACME client targeting Let's Encrypt production by default.
 func NewLetsEncryptClient(contact string, solver Solver) *LetsEncryptClient {
 	return &LetsEncryptClient{
 		DirectoryURL: acme.LetsEncryptURL,
@@ -73,48 +105,80 @@ func NewLetsEncryptClient(contact string, solver Solver) *LetsEncryptClient {
 	}
 }
 
-func (c *LetsEncryptClient) createClient() (*acme.Client, error) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return nil, fmt.Errorf("account key üretilemedi: %w", err)
+func (c *LetsEncryptClient) resolveHTTPClient() (*http.Client, error) {
+	if c.HTTPClient != nil {
+		return c.HTTPClient, nil
 	}
-	return &acme.Client{
-		Key:          key,
-		DirectoryURL: c.DirectoryURL,
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.TLSHandshakeTimeout = 15 * time.Second
+	if strings.TrimSpace(c.CABundlePath) != "" {
+		pemBytes, err := os.ReadFile(c.CABundlePath)
+		if err != nil {
+			return nil, fmt.Errorf("read acme ca bundle %s: %w", c.CABundlePath, err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pemBytes) {
+			return nil, fmt.Errorf("no valid PEM certificates in acme ca bundle %s", c.CABundlePath)
+		}
+		tr.TLSClientConfig = &tls.Config{
+			MinVersion: tls.VersionTLS12,
+			RootCAs:    pool,
+		}
+	}
+	return &http.Client{
+		Transport: tr,
+		Timeout:   30 * time.Second,
 	}, nil
 }
 
-// Obtain, yeni sertifika + anahtar edinir (HTTP-01).
+func (c *LetsEncryptClient) createClient() (*acme.Client, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("generate acme account key: %w", err)
+	}
+	httpClient, err := c.resolveHTTPClient()
+	if err != nil {
+		return nil, err
+	}
+	dirURL := strings.TrimSpace(c.DirectoryURL)
+	if dirURL == "" {
+		dirURL = acme.LetsEncryptURL
+	}
+	return &acme.Client{
+		Key:          key,
+		DirectoryURL: dirURL,
+		HTTPClient:   httpClient,
+	}, nil
+}
+
+// Obtain requests a new certificate and ECDSA P-256 private key via ACME HTTP-01.
 func (c *LetsEncryptClient) Obtain(ctx context.Context, domain string) (certPEM, keyPEM []byte, err error) {
 	if c.Solver == nil {
-		return nil, nil, fmt.Errorf("acme solver bağlı değil")
+		return nil, nil, errors.New("acme solver is not configured")
 	}
 
 	client, err := c.createClient()
 	if err != nil {
 		return nil, nil, err
 	}
-	
-	// 1. Hesap oluştur veya getir. (MVP: her seferinde yeni geçici hesap oluşturuyoruz, ileride e-posta tabanlı kalıcı hesap yapılabilir).
-	account, err := client.Register(ctx, &acme.Account{
-		Contact: []string{"mailto:" + c.Contact},
-	}, acme.AcceptTOS)
-	if err != nil && err != acme.ErrAccountAlreadyExists {
-		return nil, nil, fmt.Errorf("acme register hatası: %w", err)
-	}
-	_ = account
 
-	// 2. Order oluştur.
+	acct := &acme.Account{}
+	if strings.TrimSpace(c.Contact) != "" {
+		acct.Contact = []string{"mailto:" + strings.TrimSpace(c.Contact)}
+	}
+	if _, err := client.Register(ctx, acct, acme.AcceptTOS); err != nil && err != acme.ErrAccountAlreadyExists {
+		return nil, nil, fmt.Errorf("acme register: %w", err)
+	}
+
 	order, err := client.AuthorizeOrder(ctx, acme.DomainIDs(domain))
 	if err != nil {
-		return nil, nil, fmt.Errorf("acme authorize order hatası: %w", err)
+		return nil, nil, fmt.Errorf("acme authorize order: %w", err)
 	}
 
-	// 3. Challenge'ları çöz.
 	for _, authzURL := range order.AuthzURLs {
 		authz, err := client.GetAuthorization(ctx, authzURL)
 		if err != nil {
-			return nil, nil, fmt.Errorf("acme authz fetch hatası: %w", err)
+			return nil, nil, fmt.Errorf("acme fetch authorization: %w", err)
 		}
 		if authz.Status == acme.StatusValid {
 			continue
@@ -127,29 +191,26 @@ func (c *LetsEncryptClient) Obtain(ctx context.Context, domain string) (certPEM,
 			}
 		}
 		if challenge == nil {
-			return nil, nil, fmt.Errorf("http-01 challenge bulunamadı: %s", domain)
+			return nil, nil, fmt.Errorf("acme http-01 challenge not offered for %s", domain)
 		}
 
 		keyAuth, err := client.HTTP01ChallengeResponse(challenge.Token)
 		if err != nil {
-			return nil, nil, fmt.Errorf("keyauth üretilemedi: %w", err)
+			return nil, nil, fmt.Errorf("compute acme http-01 keyAuth: %w", err)
 		}
 
 		// Present and immediately clean up at the end of this authorization iteration.
 		if err := func() error {
 			if err := c.Solver.Present(ctx, domain, challenge.Token, keyAuth); err != nil {
-				return fmt.Errorf("solver present hatası: %w", err)
+				return fmt.Errorf("acme solver present: %w", err)
 			}
 			defer c.Solver.CleanUp(context.Background(), domain, challenge.Token, keyAuth)
 
-			// Challenge'ı doğrula
 			if _, err := client.Accept(ctx, challenge); err != nil {
-				return fmt.Errorf("challenge accept hatası: %w", err)
+				return fmt.Errorf("acme challenge accept: %w", err)
 			}
-
-			// Authz durumunu bekle
 			if _, err := client.WaitAuthorization(ctx, authzURL); err != nil {
-				return fmt.Errorf("authz wait hatası: %w", err)
+				return fmt.Errorf("acme wait authorization: %w", err)
 			}
 			return nil
 		}(); err != nil {
@@ -157,30 +218,38 @@ func (c *LetsEncryptClient) Obtain(ctx context.Context, domain string) (certPEM,
 		}
 	}
 
-	// 4. CSR oluştur ve sertifikayı al.
+	order, err = client.WaitOrder(ctx, order.URI)
+	if err != nil {
+		return nil, nil, fmt.Errorf("acme wait order: %w", err)
+	}
+
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return nil, nil, fmt.Errorf("key üretilemedi: %w", err)
+		return nil, nil, fmt.Errorf("generate certificate key: %w", err)
 	}
 	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
-		Subject: pkix.Name{CommonName: domain},
+		Subject:  pkix.Name{CommonName: domain},
 		DNSNames: []string{domain},
 	}, key)
 	if err != nil {
-		return nil, nil, fmt.Errorf("csr üretilemedi: %w", err)
-	}
-	
-	der, _, err := client.CreateOrderCert(ctx, order.FinalizeURL, csr, true)
-	if err != nil {
-		return nil, nil, fmt.Errorf("cert alınamadı: %w", err)
+		return nil, nil, fmt.Errorf("create certificate request: %w", err)
 	}
 
-	// PEM formatına çevir
+	var der [][]byte
+	if order.Status == acme.StatusValid && order.CertURL != "" {
+		der, err = client.FetchCert(ctx, order.CertURL, true)
+	} else {
+		der, _, err = client.CreateCertFromOrder(ctx, order, csr, true)
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("acme finalize certificate: %w", err)
+	}
+
 	var certBuf bytes.Buffer
 	for _, b := range der {
 		pem.Encode(&certBuf, &pem.Block{Type: "CERTIFICATE", Bytes: b})
 	}
-	
+
 	keyDer, err := x509.MarshalECPrivateKey(key)
 	if err != nil {
 		return nil, nil, err

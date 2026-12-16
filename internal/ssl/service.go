@@ -31,6 +31,7 @@ type Service struct {
 	audit       *audit.Service
 	sitesRoot   string
 	certsRoot   string
+	acmeWebroot string
 	renewBefore time.Duration
 }
 
@@ -40,7 +41,14 @@ func NewService(st *store.Store, certs *CertStore, acme ACMEClient, v vhostAppli
 		renewBefore = 30 * 24 * time.Hour
 	}
 	return &Service{store: st, certs: certs, acme: acme, vhost: v, audit: au,
-		sitesRoot: sitesRoot, certsRoot: certsRoot, renewBefore: renewBefore}
+		sitesRoot: sitesRoot, certsRoot: certsRoot, acmeWebroot: ols.DefaultACMEWebroot, renewBefore: renewBefore}
+}
+
+// SetACMEWebroot configures the HTTP-01 challenge webroot embedded in vhost renders.
+func (s *Service) SetACMEWebroot(dir string) {
+	if dir != "" {
+		s.acmeWebroot = dir
+	}
 }
 
 // EnableLetsEncrypt, sitenin ana domaini için LE sertifikası edinir ve kurar.
@@ -168,6 +176,42 @@ func (s *Service) DisableSSL(ctx context.Context, siteID string) error {
 		return err
 	}
 	s.audit.Write(ctx, audit.Event{Action: "ssl.disable", Target: st.ID, Result: "success"})
+	return nil
+}
+
+// RenewSite triggers an immediate, audited ACME certificate renewal for siteID's primary domain.
+func (s *Service) RenewSite(ctx context.Context, siteID string) error {
+	if _, err := s.requireSite(ctx, siteID); err != nil {
+		return err
+	}
+	domain, err := s.mainDomain(ctx, siteID)
+	if err != nil {
+		return err
+	}
+	d, err := s.store.GetDomainByName(ctx, domain)
+	if err != nil {
+		return err
+	}
+	if d == nil {
+		return fmt.Errorf("domain record not found: %s", domain)
+	}
+	rec, err := s.store.GetSSLCertByDomain(ctx, d.ID)
+	if err != nil {
+		return err
+	}
+	if rec == nil || rec.SiteID != siteID {
+		return fmt.Errorf("no active SSL certificate found for site %s", siteID)
+	}
+	if rec.Issuer != "letsencrypt" {
+		return fmt.Errorf("certificate issuer %q does not support ACME renewal", rec.Issuer)
+	}
+	if err := s.renewOne(ctx, rec); err != nil {
+		s.audit.Write(ctx, audit.Event{
+			Action: "ssl.renew", Target: siteID, Result: "failed",
+			Extra: map[string]any{"domain": domain, "error": err.Error()},
+		})
+		return err
+	}
 	return nil
 }
 
@@ -336,11 +380,12 @@ func (s *Service) buildVhost(ctx context.Context, st *store.Site) (ols.Vhost, er
 		}
 	}
 	v := ols.Vhost{
-		SiteID:     st.ID,
-		Domain:     st.Name,
-		Aliases:    aliases,
-		PHPVersion: phpVersion,
-		IndexFiles: []string{"index.php", "index.html"},
+		SiteID:      st.ID,
+		Domain:      st.Name,
+		Aliases:     aliases,
+		PHPVersion:  phpVersion,
+		IndexFiles:  []string{"index.php", "index.html"},
+		ACMEWebroot: s.acmeWebroot,
 	}
 	if sslOn && mainDomain != "" {
 		v.SSL = &ols.SSLConfig{

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -15,12 +17,21 @@ import (
 type Config struct {
 	Listen   Listen       `yaml:"listen"`
 	SFTP     SFTPConfig   `yaml:"sftp"`
+	SSL      SSLConfig    `yaml:"ssl"`
 	Backup   BackupConfig `yaml:"backup"`
 	Database Database     `yaml:"database"`
 	MariaDB  MariaDB      `yaml:"mariadb"`
 	Postgres Postgres     `yaml:"postgres"`
 	Log      Log          `yaml:"log"`
 	Paths    Paths        `yaml:"paths"`
+}
+
+// SSLConfig configures ACME certificate issuance (Let's Encrypt production by default,
+// or private ACME CAs such as StepCA / Pebble via HTTPS directory URL + root-owned CA bundle).
+type SSLConfig struct {
+	ACMEDirectoryURL string `yaml:"acme_directory_url"`
+	ACMECABundle     string `yaml:"acme_ca_bundle"`
+	ACMEWebroot      string `yaml:"acme_webroot"`
 }
 
 // BackupConfig configures backup rehearsal safety limits so large WordPress/WooCommerce
@@ -98,6 +109,9 @@ func Default() *Config {
 			Address:     "0.0.0.0:2222",
 			HostKeyPath: "/var/lib/llstack/sftp_host_ed25519_key",
 		},
+		SSL: SSLConfig{
+			ACMEWebroot: "/srv/llstack/acme",
+		},
 		Backup: BackupConfig{
 			RehearsalMaxPlainGB: 16,
 			RehearsalMaxFiles:   500000,
@@ -171,6 +185,9 @@ func (c *Config) Validate() error {
 	if c.Backup.RehearsalTimeoutSec < 30 || c.Backup.RehearsalTimeoutSec > 3600 {
 		return fmt.Errorf("backup.rehearsal_timeout_sec out of range (30..3600): %d", c.Backup.RehearsalTimeoutSec)
 	}
+	if err := validateSSLConfig(c.SSL); err != nil {
+		return err
+	}
 	for _, tp := range c.Listen.TrustedProxies {
 		s := strings.TrimSpace(tp)
 		if s == "" {
@@ -182,6 +199,26 @@ func (c *Config) Validate() error {
 			}
 		} else if _, err := netip.ParseAddr(s); err != nil {
 			return fmt.Errorf("listen.trusted_proxies invalid IP %q: %w", s, err)
+		}
+	}
+	return nil
+}
+
+func validateSSLConfig(sslCfg SSLConfig) error {
+	if raw := strings.TrimSpace(sslCfg.ACMEDirectoryURL); raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || u.Scheme != "https" || u.Host == "" {
+			return fmt.Errorf("ssl.acme_directory_url must be a valid https:// URL: %q", raw)
+		}
+	}
+	if wr := strings.TrimSpace(sslCfg.ACMEWebroot); wr != "" {
+		if !filepath.IsAbs(wr) || strings.Contains(wr, "..") || strings.ContainsAny(wr, " \t\r\n\x00;\"'") {
+			return fmt.Errorf("ssl.acme_webroot must be a clean absolute path: %q", wr)
+		}
+	}
+	if ca := strings.TrimSpace(sslCfg.ACMECABundle); ca != "" {
+		if err := validateRootOwnedCABundle(ca); err != nil {
+			return fmt.Errorf("ssl.acme_ca_bundle: %w", err)
 		}
 	}
 	return nil

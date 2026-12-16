@@ -374,3 +374,30 @@ func TestScanNoAutoRepairByDefault(t *testing.T) {
 		t.Fatal("politika kapalıyken repair yapıldı")
 	}
 }
+
+func TestScannerCustomACMEWebrootZeroDrift(t *testing.T) {
+	st := testStore(t)
+	s, php := seedSite(t, st)
+	domains, _ := st.ListDomainsBySite(context.Background(), s.ID)
+
+	customWebroot := "/srv/custom-acme/challenges"
+	d, err := desiredFor(s, domains, php, nil, tSitesRoot, tCertsRoot, customWebroot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(d.VhostContent, "location                "+customWebroot+"/") {
+		t.Fatalf("desired vhost missing custom ACME webroot: %s", d.VhostContent)
+	}
+	fc := newFakeCollector()
+	fc.sync(d)
+
+	sc := NewScanner(st, fc, tSitesRoot, tCertsRoot, audit.New(st), nil)
+	sc.SetACMEWebroot(customWebroot)
+	n, err := sc.Scan(context.Background())
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("expected 0 drift with aligned custom ACME webroot, got %d", n)
+	}
+}

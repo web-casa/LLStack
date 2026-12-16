@@ -14,6 +14,10 @@ import (
 	"strings"
 )
 
+// DefaultACMEWebroot is the dedicated least-privilege HTTP-01 ACME challenge root
+// (0755 llstack:llstack, SELinux llstack_acme_t) separated from 0750 /var/lib/llstack.
+const DefaultACMEWebroot = "/srv/llstack/acme"
+
 // Vhost, bir sitenin OLS vhost istek hâli (desired state).
 type Vhost struct {
 	SiteID      string
@@ -26,6 +30,7 @@ type Vhost struct {
 	WAF         bool
 	SSL         *SSLConfig
 	ProxyApps   []ProxyApp
+	ACMEWebroot string
 }
 
 type ProxyApp struct {
@@ -121,6 +126,11 @@ func (v *Vhost) Validate(sitesRoot, certsRoot string) error {
 		}
 		if app.Port < 1024 || app.Port > 65535 {
 			return fmt.Errorf("proxy app portu aralık dışı (1024..65535): %d", app.Port)
+		}
+	}
+	if v.ACMEWebroot != "" {
+		if !path.IsAbs(v.ACMEWebroot) || strings.Contains(v.ACMEWebroot, "..") || strings.ContainsAny(v.ACMEWebroot, " \t\r\n\x00;\"'") {
+			return fmt.Errorf("invalid ACME webroot path: %q", v.ACMEWebroot)
 		}
 	}
 	return nil

@@ -19,7 +19,7 @@ const (
 
 // buildDesiredVhost is the single source of truth shared by Scanner (desiredFor)
 // and Repairer (Repair) so drift detection and repair always converge cleanly.
-func buildDesiredVhost(st *store.Site, domains []store.Domain, phpVersion string, nodeApps []store.NodeApp, certsRoot string) ols.Vhost {
+func buildDesiredVhost(st *store.Site, domains []store.Domain, phpVersion string, nodeApps []store.NodeApp, certsRoot, acmeWebroot string) ols.Vhost {
 	aliases := []string{}
 	sslOn := false
 	mainDomain := st.Name
@@ -43,13 +43,14 @@ func buildDesiredVhost(st *store.Site, domains []store.Domain, phpVersion string
 		_ = json.Unmarshal([]byte(st.FeatureFlags), &flags)
 	}
 	v := ols.Vhost{
-		SiteID:     st.ID,
-		Domain:     mainDomain,
-		Aliases:    aliases,
-		PHPVersion: phpVersion,
-		IndexFiles: []string{"index.php", "index.html"},
-		WAF:        flags.WAFEnabled,
-		EnableGzip: flags.EnableGzip,
+		SiteID:      st.ID,
+		Domain:      mainDomain,
+		Aliases:     aliases,
+		PHPVersion:  phpVersion,
+		IndexFiles:  []string{"index.php", "index.html"},
+		WAF:         flags.WAFEnabled,
+		EnableGzip:  flags.EnableGzip,
+		ACMEWebroot: acmeWebroot,
 	}
 	for _, app := range nodeApps {
 		if app.Status == "active" && app.Port > 0 {
@@ -98,8 +99,12 @@ func normalizedCPUMax(raw string) string {
 
 // desiredFor, site kaydından istek hâlini üretir. Docroot ve diğer
 // türetilmiş değerler kullanıcıdan alınmaz — ols.RenderVhost üretir.
-func desiredFor(st *store.Site, domains []store.Domain, phpVersion string, nodeApps []store.NodeApp, sitesRoot, certsRoot string) (*desiredState, error) {
-	v := buildDesiredVhost(st, domains, phpVersion, nodeApps, certsRoot)
+func desiredFor(st *store.Site, domains []store.Domain, phpVersion string, nodeApps []store.NodeApp, sitesRoot, certsRoot string, acmeWebroot ...string) (*desiredState, error) {
+	wr := ""
+	if len(acmeWebroot) > 0 {
+		wr = acmeWebroot[0]
+	}
+	v := buildDesiredVhost(st, domains, phpVersion, nodeApps, certsRoot, wr)
 	artifacts, err := ols.RenderVhost(sitesRoot, certsRoot, v)
 	if err != nil {
 		return nil, fmt.Errorf("desired vhost: %w", err)

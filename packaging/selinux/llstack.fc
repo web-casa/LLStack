@@ -8,6 +8,7 @@
 /var/log/llstack-priv(/.*)?                        gen_context(system_u:object_r:llstack_priv_log_t,s0)
 
 /srv/llstack/backups(/.*)?                         gen_context(system_u:object_r:llstack_var_lib_t,s0)
+/srv/llstack/acme(/.*)?                            gen_context(system_u:object_r:llstack_acme_t,s0)
 /srv/llstack/sites(/.*)?                           gen_context(system_u:object_r:httpd_sys_rw_content_t,s0)
 /srv/llstack/sites/[^/]+/conf/redis\.conf      --  gen_context(system_u:object_r:llstack_redis_conf_t,s0)
 /srv/llstack/sites/[^/]+/redis(/.*)?               gen_context(system_u:object_r:llstack_redis_var_lib_t,s0)

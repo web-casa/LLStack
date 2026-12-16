@@ -77,7 +77,7 @@ context {{ .Path }} {
 
 context /.well-known/acme-challenge/ {
   type                    NULL
-  location                /var/lib/llstack/acme/
+  location                {{ .ACMEWebroot }}/
   allowBrowse             1
 }
 

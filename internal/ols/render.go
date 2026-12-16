@@ -40,6 +40,7 @@ type vhostTemplateData struct {
 	WAF           bool
 	SSL           *SSLConfig
 	ProxyApps     []ProxyApp
+	ACMEWebroot   string
 }
 
 // RenderVhost, desired state'ten OLS native vhost (vhconf.conf) üretir.
@@ -54,6 +55,10 @@ func RenderVhost(sitesRoot, certsRoot string, v Vhost) ([]Artifact, error) {
 		return nil, err
 	}
 
+	acmeWebroot := strings.TrimRight(v.ACMEWebroot, "/")
+	if acmeWebroot == "" {
+		acmeWebroot = DefaultACMEWebroot
+	}
 	phpDigits := strings.ReplaceAll(v.PHPVersion, ".", "")
 	data := vhostTemplateData{
 		SiteID:      v.SiteID,
@@ -72,6 +77,7 @@ func RenderVhost(sitesRoot, certsRoot string, v Vhost) ([]Artifact, error) {
 		WAF:         v.WAF,
 		SSL:         v.SSL,
 		ProxyApps:   v.ProxyApps,
+		ACMEWebroot: acmeWebroot,
 	}
 
 	vhTmpl, err := template.New("vhconf").Parse(vhconfTmpl)

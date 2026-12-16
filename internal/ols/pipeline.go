@@ -44,18 +44,28 @@ type SiteAuditor interface {
 //	1. render+validate → 2. snapshot → 3. install → 4. lshttpd -t + litehttpd-audit
 //	→ 5. reload → 6. loopback health check → (on any failure) automatic detached rollback.
 type Pipeline struct {
-	sitesRoot string
-	certsRoot string
-	installer Installer
-	prober    Prober
-	auditor   SiteAuditor
+	sitesRoot   string
+	certsRoot   string
+	acmeWebroot string
+	installer   Installer
+	prober      Prober
+	auditor     SiteAuditor
 
 	mu sync.Mutex // serializes mutations in-process
 }
 
 // NewPipeline creates a 6-step OLS/LiteHTTPD transaction pipeline.
 func NewPipeline(sitesRoot, certsRoot string, installer Installer, prober Prober) *Pipeline {
-	return &Pipeline{sitesRoot: sitesRoot, certsRoot: certsRoot, installer: installer, prober: prober}
+	return &Pipeline{sitesRoot: sitesRoot, certsRoot: certsRoot, acmeWebroot: DefaultACMEWebroot, installer: installer, prober: prober}
+}
+
+// SetACMEWebroot configures the default ACME HTTP-01 webroot injected into rendered vhosts.
+func (p *Pipeline) SetACMEWebroot(dir string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if dir != "" {
+		p.acmeWebroot = dir
+	}
 }
 
 // SetAuditor attaches an optional unprivileged litehttpd-audit validator.
@@ -72,6 +82,9 @@ func (p *Pipeline) Apply(ctx context.Context, v Vhost) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	if v.ACMEWebroot == "" && p.acmeWebroot != "" {
+		v.ACMEWebroot = p.acmeWebroot
+	}
 	artifacts, err := RenderVhost(p.sitesRoot, p.certsRoot, v)
 	if err != nil {
 		return fmt.Errorf("render/validate: %w", err)

@@ -15,17 +15,25 @@ const autoRepairSetting = "drift.auto_repair"
 // karşılaştırır (ARCHITECTURE §6). Sonuçlar drift_events tablosuna
 // yazılır; auto-repair açıksa sapma tespitinde Repair tetiklenir.
 type Scanner struct {
-	store     *store.Store
-	collect   actualCollector
-	sitesRoot string
-	certsRoot string
-	audit     *audit.Service
-	repairer  *Repairer
+	store       *store.Store
+	collect     actualCollector
+	sitesRoot   string
+	certsRoot   string
+	acmeWebroot string
+	audit       *audit.Service
+	repairer    *Repairer
 }
 
 // NewScanner, Scanner oluşturur. repairer nil ise auto-repair devre dışıdır.
 func NewScanner(st *store.Store, c actualCollector, sitesRoot, certsRoot string, au *audit.Service, repairer *Repairer) *Scanner {
 	return &Scanner{store: st, collect: c, sitesRoot: sitesRoot, certsRoot: certsRoot, audit: au, repairer: repairer}
+}
+
+// SetACMEWebroot aligns desired vhost ACME challenge webroot with configured ssl.acme_webroot.
+func (s *Scanner) SetACMEWebroot(dir string) {
+	if dir != "" {
+		s.acmeWebroot = dir
+	}
 }
 
 // Scan, tüm aktif siteleri bir kez tarar ve bulunan toplam sapma sayısını
@@ -81,7 +89,7 @@ func (s *Scanner) scanSite(ctx context.Context, st *store.Site) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	desired, err := desiredFor(st, domains, phpVersion, nodeApps, s.sitesRoot, s.certsRoot)
+	desired, err := desiredFor(st, domains, phpVersion, nodeApps, s.sitesRoot, s.certsRoot, s.acmeWebroot)
 	if err != nil {
 		return 0, err
 	}

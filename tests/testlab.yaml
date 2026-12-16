@@ -1,0 +1,31 @@
+project: llstack-v2
+default_pve: bendi
+ports:
+  panel: 8080
+  sftp: 2222
+  http: 80
+  https: 443
+rpm_services:
+  - llstack-priv.socket
+  - llstack-priv.service
+  - llstack.service
+probes:
+  doctor: "sudo -u llstack llstack-ctl doctor -config /etc/llstack/llstack.yaml"
+  audit-verify: "sudo -u llstack llstack-ctl audit-verify -config /etc/llstack/llstack.yaml"
+  rpm-list: "rpm -qa 'llstack*'"
+suites:
+  acceptance:
+    runner: pytest
+    path: tests/acceptance
+  compatibility:
+    runner: pytest
+    path: tests/compatibility
+  chaos:
+    runner: pytest
+    path: tests/chaos
+  lifecycle:
+    runner: pytest
+    path: tests/lifecycle
+  e2e:
+    runner: playwright
+    path: web/tests/e2e

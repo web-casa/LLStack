@@ -26,16 +26,58 @@ jobs:
           npm ci --no-fund
           npm audit --omit=dev
           npm audit --audit-level=high || echo "::warning::Dev-only high advisory detected (non-blocking)"
-      - name: Verify 3-locale i18n sync & production build
+      - name: Verify 3-locale i18n sync, Vitest unit tests & production build
         working-directory: web
         run: |
           npm run i18n:check
+          npm run test:unit
           npm run build
       - name: Upload built webui dist
         uses: actions/upload-artifact@v4
         with:
           name: webui-dist
           path: internal/webui/dist
+          retention-days: 3
+
+  web-e2e:
+    name: Web E2E (Playwright + Real LLStack Binary)
+    needs: web-quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: webui-dist
+          path: internal/webui/dist
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build real llstack binary with embedded Web UI
+        run: CGO_ENABLED=0 go build -trimpath -o /tmp/llstack-e2e ./cmd/llstack
+      - name: Install web deps & Playwright Chromium
+        working-directory: web
+        run: |
+          npm ci --no-fund
+          npx playwright install --with-deps chromium
+      - name: Run Playwright Mode A E2E against real llstack binary
+        working-directory: web
+        env:
+          LLSTACK_E2E_BIN: /tmp/llstack-e2e
+        run: npm run test:e2e
+      - name: Upload Playwright report & traces on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-e2e-report
+          path: |
+            web/playwright-report
+            web/test-results
           retention-days: 3
 
   go-quality:

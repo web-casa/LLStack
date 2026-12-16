@@ -13,7 +13,7 @@ LDFLAGS := -s -w \
 	-X main.built=$(BUILDTIME) \
 	-X main.sourceURL=$(SOURCE_URL)
 
-.PHONY: check-web build build-amd64 build-arm64 test test-race vet vuln run clean web
+.PHONY: check-web build build-amd64 build-arm64 test test-race test-failpoint test-web-unit test-web-e2e vet vuln run clean web
 
 check-web:
 	@test -f internal/webui/dist/index.html || { \
@@ -43,6 +43,12 @@ test-race:
 
 test-failpoint:
 	go test -tags failpoint -race -count=1 ./internal/failpoint ./internal/site ./internal/php ./internal/backup
+
+test-web-unit:
+	cd web && npm run test:unit
+
+test-web-e2e: check-web
+	cd web && npm run test:e2e
 
 vet:
 	CGO_ENABLED=0 go vet ./...

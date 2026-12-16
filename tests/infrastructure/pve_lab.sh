@@ -37,7 +37,7 @@ Options:
   --guest-user <user>       Guest SSH user (default: root)
   --guest-key <path>        Guest SSH private key path
   --evidence-dir <dir>      Output directory for JUnit/AVC/doctor logs (default: ~/.cache/qa-verify/...)
-  --suite <name>            Test suite for --action test/full: acceptance|compatibility|chaos (default: acceptance)
+  --suite <name>            Test suite for --action test/full: acceptance|compatibility|chaos|lifecycle|e2e (default: acceptance)
   --keep-running            Do not stop the VM at the end of --action full
   -h, --help                Show help
 EOF
@@ -314,20 +314,50 @@ EOF_RPM
 }
 
 run_test() {
+  case "$SUITE" in
+    acceptance|compatibility|chaos|lifecycle|e2e) ;;
+    *) die "Unknown --suite '${SUITE}' (expected acceptance|compatibility|chaos|lifecycle|e2e)" ;;
+  esac
+
+  local repo_root
+  repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
+  local testlab_bin="${repo_root}/tests/.venv/bin/webcasa-testlab"
+  [[ -x "$testlab_bin" ]] || testlab_bin="$(command -v webcasa-testlab || true)"
+
+  if [[ -n "$testlab_bin" && -f "${repo_root}/tests/testlab.yaml" ]]; then
+    log "Delegating suite '${SUITE}' to webcasa-testlab (${testlab_bin})..."
+    local extra_args=()
+    [[ -n "$GUEST_IP" ]] && extra_args+=(--guest-ip "$GUEST_IP")
+    [[ -n "$SSH_KEY_GUEST" ]] && extra_args+=(--guest-key "$SSH_KEY_GUEST")
+    "$testlab_bin" run \
+      --config "${repo_root}/tests/testlab.yaml" \
+      --pve "$PVE_TARGET" \
+      --vmid "$VMID" \
+      --proxy-gw "$PROXY_GW" \
+      --guest-user "$SSH_USER_GUEST" \
+      --evidence-dir "$EVIDENCE_DIR" \
+      --suite "$SUITE" \
+      "${extra_args[@]}"
+    return $?
+  fi
+
   discover_guest_ip
   local ssh_cfg
   ssh_cfg="$(build_guest_ssh_config)"
-  local repo_root
-  repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
+
+  log "Pre-warming SSH ControlMaster for ${GUEST_IP}..."
+  ssh -F "$ssh_cfg" -O check llstack-qa-guest >/dev/null 2>&1 || ssh -MNf -F "$ssh_cfg" llstack-qa-guest
+
+  if [[ "$SUITE" == "e2e" ]]; then
+    die "Suite 'e2e' requires webcasa-testlab (or invoke Playwright directly with LLSTACK_E2E_BASE_URL + LLSTACK_E2E_LIVE_VM=1)"
+  fi
+
   local pytest_bin="${repo_root}/tests/.venv/bin/pytest"
   [[ -x "$pytest_bin" ]] || pytest_bin="$(command -v pytest || true)"
   [[ -n "$pytest_bin" ]] || die "pytest not found (install via: python3 -m venv tests/.venv && tests/.venv/bin/pip install -r tests/requirements.txt)"
 
   local suite_dir="${repo_root}/tests/${SUITE}"
-  [[ -d "$suite_dir" ]] || die "Unknown --suite '${SUITE}' (expected acceptance|compatibility|chaos)"
-
-  log "Pre-warming SSH ControlMaster for ${GUEST_IP}..."
-  ssh -F "$ssh_cfg" -O check llstack-qa-guest >/dev/null 2>&1 || ssh -MNf -F "$ssh_cfg" llstack-qa-guest
+  [[ -d "$suite_dir" ]] || die "Suite directory not found: ${suite_dir}"
 
   log "Running pytest-testinfra suite '${SUITE}' against ${GUEST_IP} (evidence -> ${EVIDENCE_DIR})..."
   LLSTACK_SSH_HOST="llstack-qa-guest" \

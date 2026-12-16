@@ -106,6 +106,7 @@ install -d -m 0750 %{buildroot}%{_localstatedir}/log/llstack-priv
 install -d -m 0755 %{buildroot}/srv/llstack
 install -d -m 0755 %{buildroot}/srv/llstack/sites
 install -d -m 0750 %{buildroot}/srv/llstack/backups
+install -d -m 0755 %{buildroot}/srv/llstack/acme
 
 # Systemd units, slices, tmpfiles, sysusers
 install -D -m 0644 packaging/systemd/llstack.slice %{buildroot}%{_unitdir}/llstack.slice
@@ -135,7 +136,7 @@ if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
     for p in %{_bindir}/llstack %{_bindir}/llstack-priv %{_sysconfdir}/llstack \
              %{_sharedstatedir}/llstack %{_sharedstatedir}/llstack-priv \
              %{_localstatedir}/log/llstack %{_localstatedir}/log/llstack-priv \
-             /run/llstack; do
+             /srv/llstack/acme /run/llstack; do
         [ -e "$p" ] && restorecon -R "$p" || echo "WARNING: restorecon failed on $p" >&2
     done
     # Only relabel /srv/llstack recursively on fresh install to avoid blocking upgrades on large sites.
@@ -168,7 +169,7 @@ if selinuxenabled; then
     for p in %{_bindir}/llstack %{_bindir}/llstack-priv %{_sysconfdir}/llstack \
              %{_sharedstatedir}/llstack %{_sharedstatedir}/llstack-priv \
              %{_localstatedir}/log/llstack %{_localstatedir}/log/llstack-priv \
-             /run/llstack; do
+             /srv/llstack/acme /run/llstack; do
         [ -e "$p" ] && restorecon -R "$p" || echo "WARNING: restorecon failed on $p" >&2
     done
     if [ "$1" -eq 1 ] && [ -e /srv/llstack ]; then
@@ -195,6 +196,7 @@ if [ $1 -eq 0 ]; then
             %{_localstatedir}/log/llstack \
             %{_localstatedir}/log/llstack-priv \
             /srv/llstack/backups \
+            /srv/llstack/acme \
             /run/llstack || :
         if [ -d /srv/llstack/sites ]; then
             for p in /srv/llstack/sites/*/conf/redis.conf /srv/llstack/sites/*/redis; do
@@ -221,6 +223,7 @@ fi
 %dir %attr(0755,root,root) /srv/llstack
 %dir %attr(0755,root,root) /srv/llstack/sites
 %dir %attr(0750,llstack,llstack) /srv/llstack/backups
+%dir %attr(0755,llstack,llstack) /srv/llstack/acme
 %{_unitdir}/llstack.slice
 %{_unitdir}/llstack-site.slice
 %{_unitdir}/llstack.service

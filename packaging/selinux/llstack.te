@@ -1,4 +1,4 @@
-policy_module(llstack, 2.3.1)
+policy_module(llstack, 2.3.2)
 
 ########################################
 #
@@ -18,6 +18,9 @@ files_config_file(llstack_etc_t)
 
 type llstack_var_lib_t;
 files_type(llstack_var_lib_t)
+
+type llstack_acme_t;
+files_type(llstack_acme_t)
 
 type llstack_priv_var_lib_t;
 files_type(llstack_priv_var_lib_t)
@@ -108,6 +111,11 @@ files_search_var_lib(llstack_t)
 manage_dirs_pattern(llstack_t, llstack_var_lib_t, llstack_var_lib_t)
 manage_files_pattern(llstack_t, llstack_var_lib_t, llstack_var_lib_t)
 allow llstack_t llstack_var_lib_t:file map;
+
+# Dedicated ACME HTTP-01 webroot (/srv/llstack/acme, llstack_acme_t).
+# Strictly isolated from shared httpd_sys_content_t (never grants llstack_t write access to host web roots).
+manage_dirs_pattern(llstack_t, llstack_acme_t, llstack_acme_t)
+manage_files_pattern(llstack_t, llstack_acme_t, llstack_acme_t)
 
 # Logs (/var/log/llstack RW for panel; /var/log/llstack-priv RO for audit viewing only)
 logging_search_logs(llstack_t)
@@ -220,6 +228,8 @@ optional_policy(`
 	allow httpd_t llstack_redis_run_t:dir search_dir_perms;
 	allow httpd_t llstack_redis_run_t:sock_file { getattr write };
 	allow httpd_t unconfined_service_t:unix_stream_socket connectto;
+	list_dirs_pattern(httpd_t, llstack_acme_t, llstack_acme_t)
+	read_files_pattern(httpd_t, llstack_acme_t, llstack_acme_t)
 ')
 
 ########################################

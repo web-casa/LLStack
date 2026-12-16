@@ -23,15 +23,23 @@ type repairOps interface {
 // Repairer, bir sitenin desired state'ini yeniden uygular (Repair).
 // Adımlar idempotenttir: kısmi onarım sonrası Repair yeniden çağrılabilir.
 type Repairer struct {
-	store     *store.Store
-	ops       repairOps
-	sitesRoot string
-	certsRoot string
+	store       *store.Store
+	ops         repairOps
+	sitesRoot   string
+	certsRoot   string
+	acmeWebroot string
 }
 
 // NewRepairer, Repairer oluşturur.
 func NewRepairer(st *store.Store, ops repairOps, sitesRoot, certsRoot string) *Repairer {
 	return &Repairer{store: st, ops: ops, sitesRoot: sitesRoot, certsRoot: certsRoot}
+}
+
+// SetACMEWebroot aligns repaired vhost ACME challenge webroot with configured ssl.acme_webroot.
+func (r *Repairer) SetACMEWebroot(dir string) {
+	if dir != "" {
+		r.acmeWebroot = dir
+	}
 }
 
 // Repair, siteyi desired state'e döndürür: site.prepare → cgroup.limits →
@@ -63,7 +71,7 @@ func (r *Repairer) Repair(ctx context.Context, siteID string) error {
 		}
 	}
 	nodeApps, _ := r.store.ListNodeApps(ctx, siteID)
-	vhost := buildDesiredVhost(st, domains, phpVersion, nodeApps, r.certsRoot)
+	vhost := buildDesiredVhost(st, domains, phpVersion, nodeApps, r.certsRoot, r.acmeWebroot)
 
 	user := st.LinuxUser
 	steps := []struct {

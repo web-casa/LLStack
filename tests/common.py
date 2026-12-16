@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import secrets
 import socket
 import subprocess
@@ -13,6 +14,15 @@ from typing import Any
 import pytest
 import requests
 import testinfra
+
+try:
+    from webcasa_testlab import evidence as _testlab_evidence
+    from webcasa_testlab import ssh as _testlab_ssh
+except ImportError:
+    _testlab_evidence = None
+    _testlab_ssh = None
+
+_AVC_LINE_RE = re.compile(r"\btype=(?:AVC|USER_AVC)\b")
 
 
 def pick_free_port() -> int:
@@ -74,10 +84,14 @@ class PanelAPI:
 
 
 def open_ssh_tunnels(ssh_host_alias: str, ssh_config_path: str) -> tuple[subprocess.Popen, dict[str, Any]]:
-    """Open resilient auto-reconnecting local SSH port forwards for Panel (:8080), SFTP (:2222), and LiteHTTPD (:80)."""
+    """Open resilient auto-reconnecting local SSH port forwards for Panel (:8080), SFTP (:2222), HTTP (:80), and HTTPS (:443)."""
+    if _testlab_ssh is not None:
+        return _testlab_ssh.open_ssh_tunnels(ssh_host_alias, ssh_config_path)
+
     panel_port = pick_free_port()
     sftp_port = pick_free_port()
     http_port = pick_free_port()
+    https_port = pick_free_port()
 
     loop_script = (
         "trap 'exit 0' TERM INT; "
@@ -89,6 +103,7 @@ def open_ssh_tunnels(ssh_host_alias: str, ssh_config_path: str) -> tuple[subproc
         f"-L 127.0.0.1:{panel_port}:127.0.0.1:8080 "
         f"-L 127.0.0.1:{sftp_port}:127.0.0.1:2222 "
         f"-L 127.0.0.1:{http_port}:127.0.0.1:80 "
+        f"-L 127.0.0.1:{https_port}:127.0.0.1:443 "
         f"'{ssh_host_alias}' || true; "
         "sleep 1; "
         "done"
@@ -109,7 +124,7 @@ def open_ssh_tunnels(ssh_host_alias: str, ssh_config_path: str) -> tuple[subproc
             raise RuntimeError(f"SSH tunnel supervisor exited prematurely ({proc.returncode}): {err}")
         try:
             r = requests.get(f"http://127.0.0.1:{panel_port}/api/v1/health", timeout=2)
-            if r.status_code in (200, 401, 503):
+            if r.status_code in (200, 401, 403, 503):
                 ready = True
                 break
         except requests.RequestException:
@@ -122,12 +137,17 @@ def open_ssh_tunnels(ssh_host_alias: str, ssh_config_path: str) -> tuple[subproc
         "panel_port": panel_port,
         "sftp_port": sftp_port,
         "http_port": http_port,
+        "https_port": https_port,
         "panel_url": f"http://127.0.0.1:{panel_port}",
         "http_url": f"http://127.0.0.1:{http_port}",
+        "https_url": f"https://127.0.0.1:{https_port}",
     }
 
 
 def close_ssh_tunnels(proc: subprocess.Popen) -> None:
+    if _testlab_ssh is not None:
+        _testlab_ssh.close_ssh_tunnels(proc)
+        return
     import signal
 
     try:
@@ -203,30 +223,46 @@ def capture_avc_start_ts(host) -> str:
 
 
 def assert_zero_selinux_avcs(host, start_ts: str, label: str = "guest") -> None:
-    """Fail-closed SELinux AVC audit sweep using --input-logs and separate date/time arguments."""
-    avc = host.run(f"LC_TIME=en_US.UTF-8 ausearch --input-logs -m avc -ts {start_ts}")
+    """Strictly fail-closed SELinux AVC audit sweep (zero type=AVC or type=USER_AVC denials in session window)."""
+    if _testlab_evidence is not None:
+        _testlab_evidence.assert_zero_selinux_avcs(host, start_ts, label=label)
+        return
+    assert host.check_output("getenforce").strip() == "Enforcing", f"[{label}] SELinux is not Enforcing"
+    avc = host.run(f"LC_TIME=en_US.UTF-8 ausearch --input-logs -m avc,user_avc -ts {start_ts}")
     combined = (avc.stdout + "\n" + avc.stderr).strip()
-    assert avc.rc in (0, 1), f"[{label}] ausearch failed unexpectedly (rc={avc.rc}):\n{combined}"
-    assert "Invalid" not in combined and "Error" not in combined, f"[{label}] ausearch parse error:\n{combined}"
-    lines = [
-        ln
-        for ln in combined.splitlines()
-        if "type=AVC" in ln
-        and any(tok in ln for tok in ("llstack", "lshttpd", "httpd_t", "redis_t", "mysqld_t", "lsphp"))
-    ]
-    assert len(lines) == 0, f"[{label}] Unexpected SELinux AVC denials:\n" + "\n".join(lines[:20])
+    if avc.rc == 1 and "<no matches>" in combined:
+        return
+    assert avc.rc == 0, f"[{label}] ausearch failed fail-closed (rc={avc.rc}):\n{combined}"
+    lines = [ln for ln in avc.stdout.splitlines() if _AVC_LINE_RE.search(ln)]
+    assert len(lines) == 0, f"[{label}] Unexpected SELinux AVC denials ({len(lines)}):\n" + "\n".join(lines[:20])
 
 
 def collect_host_evidence(host, start_ts: str, out_dir: Path, prefix: str = "") -> None:
+    if _testlab_evidence is not None:
+        _testlab_evidence.collect_host_evidence(
+            host,
+            start_ts,
+            out_dir,
+            prefix=prefix,
+            probes={
+                "doctor": "sudo -u llstack llstack-ctl doctor -config /etc/llstack/llstack.yaml",
+                "audit-verify": "sudo -u llstack llstack-ctl audit-verify -config /etc/llstack/llstack.yaml",
+                "rpm-list": "rpm -qa 'llstack*'",
+            },
+        )
+        return
     out_dir.mkdir(parents=True, exist_ok=True)
+    os.chmod(out_dir, 0o700)
     for name, cmd in (
         (f"{prefix}doctor.txt", "sudo -u llstack llstack-ctl doctor -config /etc/llstack/llstack.yaml 2>&1 || true"),
         (f"{prefix}audit-verify.txt", "sudo -u llstack llstack-ctl audit-verify -config /etc/llstack/llstack.yaml 2>&1 || true"),
-        (f"{prefix}avc.txt", f"LC_TIME=en_US.UTF-8 ausearch --input-logs -m avc -ts {start_ts} 2>&1 || true"),
+        (f"{prefix}avc.txt", f"LC_TIME=en_US.UTF-8 ausearch --input-logs -m avc,user_avc -ts {start_ts} 2>&1 || true"),
         (f"{prefix}os-release.txt", "cat /etc/os-release; uname -a; getenforce; rpm -qa 'llstack*'"),
     ):
         res = host.run(cmd)
-        (out_dir / name).write_text(res.stdout + res.stderr, encoding="utf-8")
+        target = out_dir / name
+        target.write_text(res.stdout + res.stderr, encoding="utf-8")
+        os.chmod(target, 0o600)
 
 
 def create_php_site(admin_api: PanelAPI, domain: str, php_version: str = "8.5") -> str:

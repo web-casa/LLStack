@@ -209,6 +209,9 @@ type execSpec struct {
 	tolerateWarn bool
 	// ignoreErr: best-effort cleanup command (e.g. stopping a non-existent unit).
 	ignoreErr bool
+	// failOnOutput: fail-closed when a tool (notably xfs_quota -x -c "limit ...") prints
+	// error diagnostics to stdout/stderr while still returning exit code 0.
+	failOnOutput bool
 }
 
 type plan struct {
@@ -232,6 +235,9 @@ func (p *plan) exec(bin string, args ...string) {
 }
 func (p *plan) execBestEffort(bin string, args ...string) {
 	p.actions = append(p.actions, action{kind: actExec, exec: execSpec{bin: bin, args: args, ignoreErr: true}})
+}
+func (p *plan) execRequireEmptyOutput(bin string, args ...string) {
+	p.actions = append(p.actions, action{kind: actExec, exec: execSpec{bin: bin, args: args, failOnOutput: true}})
 }
 
 // siteSliceName maps a validated siteID (^[a-z0-9][a-z0-9-]{0,31}$) to its
@@ -751,7 +757,7 @@ func opQuotaSet(cfg *runtimeCfg, raw json.RawMessage) (*plan, any, error) {
 		xfsBin, _ := bin("xfs_quota")
 		cmd := fmt.Sprintf("limit -u bsoft=%dm bhard=%dm isoft=%d ihard=%d %s",
 			a.DiskMB, a.DiskMB, a.Inodes, a.Inodes, a.User)
-		p.exec(xfsBin, "-x", "-c", cmd, fsInfo.MountPoint)
+		p.execRequireEmptyOutput(xfsBin, "-x", "-c", cmd, fsInfo.MountPoint)
 		return p, map[string]any{
 			"user": a.User, "disk_mb": a.DiskMB, "inodes": a.Inodes,
 			"filesystem": fsInfo.MountPoint, "fs_type": fsInfo.FSType, "backend": "xfs_quota",

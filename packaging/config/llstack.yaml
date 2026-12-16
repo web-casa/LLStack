@@ -14,6 +14,13 @@ sftp:
   address: "0.0.0.0:2222"
   host_key_path: "/var/lib/llstack/sftp_host_ed25519_key"
 
+ssl:
+  # Optional custom HTTPS ACME directory (default: Let's Encrypt production) and root-owned 0644 CA bundle
+  # for private ACME CAs (e.g. StepCA / Pebble, stored under /etc/llstack/pki/*.pem).
+  acme_directory_url: ""
+  acme_ca_bundle: ""
+  acme_webroot: "/srv/llstack/acme"
+
 backup:
   # Configurable L1 integrity rehearsal upper bounds (prevent tar/gzip bombs while supporting large sites).
   rehearsal_max_plain_gb: 16

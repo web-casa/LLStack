@@ -170,6 +170,11 @@ func main() {
 	certsRoot := filepath.Join(cfg.Paths.DataDir, "state", "certs")
 	pipeline := ols.NewPipeline(sitesRoot, certsRoot, ols.NewPrivInstaller(privC),
 		&ols.HTTPProber{Timeout: 10 * time.Second})
+	acmeDir := cfg.SSL.ACMEWebroot
+	if acmeDir == "" {
+		acmeDir = ols.DefaultACMEWebroot
+	}
+	pipeline.SetACMEWebroot(acmeDir)
 
 	siteMgr := site.NewManager(st, site.NewPrivOps(privC), pipeline, au, sitesRoot)
 
@@ -282,16 +287,25 @@ func main() {
 			log.Info("startup php runtimes synced", "versions", vers)
 		}
 	}
-	// ACME
-	acmeDir := filepath.Join(cfg.Paths.DataDir, "acme")
-	acmeSolver := ssl.NewLocalSolver(acmeDir)
+	// ACME (dedicated 0755 webroot separated from 0750 DataDir, optional custom DirectoryURL + root-owned CA bundle)
+	acmeSolver, solverErr := ssl.NewLocalSolver(acmeDir)
+	if solverErr != nil {
+		log.Warn("acme webroot init failed; HTTP-01 issuance unavailable until directory is writable", "path", acmeDir, "error", solverErr)
+	}
 	acmeEmail, _, _ := st.GetSetting(ctx, "acme_email")
 	if acmeEmail == "" {
 		acmeEmail = "admin@localhost"
 	}
 	acmeClient := ssl.NewLetsEncryptClient(acmeEmail, acmeSolver)
+	if cfg.SSL.ACMEDirectoryURL != "" {
+		acmeClient.DirectoryURL = cfg.SSL.ACMEDirectoryURL
+	}
+	if cfg.SSL.ACMECABundle != "" {
+		acmeClient.CABundlePath = cfg.SSL.ACMECABundle
+	}
 
 	sslSvc := ssl.NewService(st, ssl.NewCertStore(certsRoot), acmeClient, pipeline, au, sitesRoot, certsRoot, 30*24*time.Hour)
+	sslSvc.SetACMEWebroot(acmeDir)
 
 	sftpSvc := sftp.NewService(st, au, sitesRoot)
 	var sftpSrv *sftp.Server
@@ -373,7 +387,9 @@ func main() {
 	dc := drift.NewPrivCollector(privC, sitesRoot, certsRoot)
 	dc.SetPipeline(pipeline)
 	repairer := drift.NewRepairer(st, dc, sitesRoot, certsRoot)
+	repairer.SetACMEWebroot(acmeDir)
 	scanner := drift.NewScanner(st, dc, sitesRoot, certsRoot, au, repairer)
+	scanner.SetACMEWebroot(acmeDir)
 
 	// Cron servisi
 	cronSvc := cron.NewService(st, privC)

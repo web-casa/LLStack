@@ -61,6 +61,15 @@ func TestRenderSSLAndFlags(t *testing.T) {
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
+	mainConf := string(artifacts[0].Content)
+	for _, want := range []string{"listener HTTPS", v.SSL.KeyPath, v.SSL.CertPath, "certChain                1"} {
+		if !strings.Contains(mainConf, want) {
+			t.Errorf("main.conf çıktısında bulunamadı: %q", want)
+		}
+	}
+	if strings.Contains(mainConf, "default.crt") || strings.Contains(mainConf, "default.key") {
+		t.Errorf("main.conf must not reference non-existent default.crt/default.key:\n%s", mainConf)
+	}
 	c := string(artifacts[1].Content)
 	for _, want := range []string{"vhssl", "keyFile", "certFile", "RewriteRule ^(.*)$ https://", "mod_security"} {
 		if !strings.Contains(c, want) {
@@ -107,5 +116,30 @@ func TestRenderPHPVersionSwitch(t *testing.T) {
 		if !strings.Contains(out, "uds://run/llstack/lsphp/site001/lsphp.sock") {
 			t.Errorf("%s için systemd lsphp soketi bulunamadı", ver)
 		}
+	}
+}
+
+func TestRenderACMEWebrootDefaultAndCustom(t *testing.T) {
+	v := validVhost()
+	a, err := RenderVhost(testSitesRoot, testCertsRoot, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(a[1].Content), "location                /srv/llstack/acme/") {
+		t.Fatalf("expected default ACME webroot /srv/llstack/acme/, got:\n%s", string(a[1].Content))
+	}
+
+	v.ACMEWebroot = "/srv/custom/acme"
+	a2, err := RenderVhost(testSitesRoot, testCertsRoot, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(a2[1].Content), "location                /srv/custom/acme/") {
+		t.Fatalf("expected custom ACME webroot /srv/custom/acme/, got:\n%s", string(a2[1].Content))
+	}
+
+	v.ACMEWebroot = "/srv/../etc"
+	if _, err := RenderVhost(testSitesRoot, testCertsRoot, v); err == nil {
+		t.Fatal("traversal ACMEWebroot must fail validation")
 	}
 }

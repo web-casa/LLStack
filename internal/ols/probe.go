@@ -37,7 +37,7 @@ func (h *HTTPProber) Probe(ctx context.Context, spec ProbeSpec) error {
 		timeout = 10 * time.Second
 	}
 
-	tr := &http.Transport{TLSClientConfig: &tls.Config{}}
+	tr := &http.Transport{TLSClientConfig: &tls.Config{ServerName: spec.Host}}
 	if spec.TLS && loopback {
 		tr.TLSClientConfig.InsecureSkipVerify = true
 	}

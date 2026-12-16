@@ -15,9 +15,11 @@ RestartSec=2s
 LimitNOFILE=65536
 UMask=0077
 
-# Baseline hardening compatible with host orchestration (useradd/systemctl/firewall-cmd/lswsctrl)
+# Baseline hardening compatible with host orchestration (useradd/systemctl/firewall-cmd/lswsctrl/quotactl).
+# PrivateDevices=yes is intentionally omitted because xfs_quota/setquota invoke quotactl() on host
+# block devices under /dev; all unprivileged services (llstack, llstack-lsphp@, Valkey, Web Terminal)
+# retain PrivateDevices=yes.
 ProtectHome=yes
-PrivateDevices=yes
 ProtectKernelModules=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes

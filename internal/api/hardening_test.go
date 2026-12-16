@@ -482,3 +482,42 @@ func TestZCodeP02LargeUploadChunkAndSettingsGuards(t *testing.T) {
 		t.Fatalf("signed site webhook expected 200, got %d", respSig.StatusCode)
 	}
 }
+
+func TestSSLRenewEndpointRBAC(t *testing.T) {
+	ts, st, _ := testServer(t)
+	ctx := context.Background()
+	createAdmin(t, st, "ssladmin", "AdminPass!123456")
+	tenantRoleID, err := st.GetRoleIDByName(ctx, "user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tHash, err := auth.HashPassword("TenantPass!123456")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.InsertUser(ctx, store.User{
+		Username: "ssltenant", PasswordHash: tHash, RoleID: tenantRoleID, Status: "active",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unauthenticated -> 401
+	anon := newClient(t, ts.URL)
+	if code, _ := anon.post("/api/v1/sites/site001/ssl/renew", nil, false); code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated ssl renew = %d, want 401", code)
+	}
+
+	// Non-admin tenant -> 403
+	tenant := newClient(t, ts.URL)
+	tenant.login("ssltenant", "TenantPass!123456")
+	if code, _ := tenant.post("/api/v1/sites/site001/ssl/renew", nil, true); code != http.StatusForbidden {
+		t.Fatalf("tenant ssl renew = %d, want 403", code)
+	}
+
+	// Admin on missing site -> 400 (or 503 if SSL service nil in minimal testServer)
+	admin := newClient(t, ts.URL)
+	admin.login("ssladmin", "AdminPass!123456")
+	if code, _ := admin.post("/api/v1/sites/nonexistent/ssl/renew", nil, true); code != http.StatusBadRequest && code != http.StatusServiceUnavailable {
+		t.Fatalf("admin ssl renew missing site = %d, want 400 or 503", code)
+	}
+}

@@ -72,6 +72,9 @@ func TestParseXFSQuotaOutputAndPlan(t *testing.T) {
 	if len(ex.args) != 4 || ex.args[2] != wantCmd || ex.args[3] != "/srv/llstack" {
 		t.Fatalf("unexpected xfs_quota args: %v", ex.args)
 	}
+	if !ex.failOnOutput {
+		t.Fatal("expected failOnOutput=true for xfs_quota to catch silent exit-0 errors")
+	}
 	if data.(map[string]any)["backend"] != "xfs_quota" {
 		t.Fatalf("unexpected data: %v", data)
 	}

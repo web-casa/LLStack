@@ -16,8 +16,12 @@ listener HTTP {
 listener HTTPS {
   address                  *:443
   secure                   1
-  keyFile                  /usr/local/lsws/conf/cert/default.key
-  certFile                 /usr/local/lsws/conf/cert/default.crt
+  keyFile                  {{ .SSL.KeyPath }}
+  certFile                 {{ .SSL.CertPath }}
+  certChain                1
+  sslProtocol              24
+  enableECDHE              1
+  renegProtection          1
   map                      {{ .SiteID }} {{ .Domain }}{{ if .AliasesLine }}, {{ .AliasesLine }}{{ end }}
 }
 {{ end }}

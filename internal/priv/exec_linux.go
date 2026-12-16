@@ -179,6 +179,14 @@ func executePlan(ctx context.Context, p *plan) error {
 				}
 				return &ExecError{Bin: a.exec.bin, Args: a.exec.args, Err: err, Output: truncateOutput(out)}
 			}
+			if a.exec.failOnOutput && len(bytes.TrimSpace(out)) > 0 {
+				return &ExecError{
+					Bin:    a.exec.bin,
+					Args:   a.exec.args,
+					Err:    errors.New("command exited 0 with error output"),
+					Output: truncateOutput(out),
+				}
+			}
 		default:
 			return errors.New("bilinmeyen eylem türü")
 		}
