@@ -85,7 +85,7 @@ def host(ssh_host_alias: str, ssh_config_path: str):
 @pytest.fixture(scope="session")
 def run_start_avc_ts(host) -> str:
     """Capture guest timestamp before tests run so final AVC sweep covers the entire session."""
-    res = host.run("date '+%m/%d/%Y %H:%M:%S'")
+    res = host.run("LC_TIME=en_US.UTF-8 date '+%m/%d/%Y %H:%M:%S'")
     assert res.rc == 0, f"failed to read guest date: {res.stderr}"
     return res.stdout.strip()
 
@@ -236,7 +236,7 @@ def collect_session_evidence(host, run_start_avc_ts: str):
     for name, cmd in (
         ("doctor.txt", "sudo -u llstack llstack-ctl doctor -config /etc/llstack/llstack.yaml 2>&1 || true"),
         ("audit-verify.txt", "sudo -u llstack llstack-ctl audit-verify -config /etc/llstack/llstack.yaml 2>&1 || true"),
-        ("avc.txt", f"ausearch -m avc -ts '{run_start_avc_ts}' 2>&1 || true"),
+        ("avc.txt", f"LC_TIME=en_US.UTF-8 ausearch --input-logs -m avc -ts {run_start_avc_ts} 2>&1 || true"),
         ("os-release.txt", "cat /etc/os-release; uname -a; getenforce; rpm -qa 'llstack*'"),
     ):
         res = host.run(cmd)

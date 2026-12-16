@@ -166,13 +166,16 @@ def test_encrypted_backup_l1_rehearsal_and_real_restore(host, admin_api: PanelAP
 
 def test_final_zero_selinux_avcs_and_valid_audit_chain(host, run_start_avc_ts: str):
     """Hard gate: zero SELinux AVC denials across the entire session + intact SHA-256 audit hash chain."""
-    avc = host.run(f"ausearch -m avc -ts '{run_start_avc_ts}' 2>&1 || true")
-    # ausearch prints '<no matches>' when 0 AVCs occurred.
+    # ausearch takes date and time as TWO separate arguments after -ts; rc=1 with '<no matches>' means 0 AVCs.
+    avc = host.run(f"LC_TIME=en_US.UTF-8 ausearch --input-logs -m avc -ts {run_start_avc_ts}")
+    combined = (avc.stdout + "\n" + avc.stderr).strip()
+    assert avc.rc in (0, 1), f"ausearch failed unexpectedly (rc={avc.rc}):\n{combined}"
+    assert "Invalid" not in combined and "Error" not in combined, f"ausearch parse error:\n{combined}"
     lines = [
-        ln for ln in avc.stdout.splitlines()
+        ln for ln in combined.splitlines()
         if "type=AVC" in ln and ("llstack" in ln or "lshttpd" in ln or "httpd_t" in ln or "redis_t" in ln)
     ]
-    assert len(lines) == 0, f"Unexpected SELinux AVC denials recorded during acceptance run:\n" + "\n".join(lines[:20])
+    assert len(lines) == 0, "Unexpected SELinux AVC denials recorded during acceptance run:\n" + "\n".join(lines[:20])
 
     av = host.run("sudo -u llstack llstack-ctl audit-verify -config /etc/llstack/llstack.yaml")
     assert av.rc == 0, f"Final audit-verify failed:\n{av.stdout}\n{av.stderr}"
