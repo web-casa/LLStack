@@ -3,8 +3,11 @@ package ols
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"sort"
 	"sync"
 
 	"github.com/web-casa/llstack-panel/internal/store"
@@ -17,8 +20,9 @@ const DefaultFallbackPHPVersion = "8.5"
 // DesiredVhostOptions configures the single source-of-truth vhost builder shared across
 // site.Manager, php.Service, ssl.Service, and drift.Scanner/Repairer.
 type DesiredVhostOptions struct {
-	CertsRoot         string
-	ACMEWebroot       string
+	SitesRoot          string
+	CertsRoot          string
+	ACMEWebroot        string
 	PHPVersionOverride string
 	// RequireCertFiles checks os.Stat on fullchain.pem & privkey.pem before enabling SSL
 	// (used by drift scanner/repair so missing files do not break repair loops).
@@ -83,15 +87,18 @@ func BuildDesiredVhost(
 	}
 
 	v := Vhost{
-		SiteID:      st.ID,
-		Domain:      mainDomain,
-		Aliases:     aliases,
-		PHPVersion:  ver,
-		IndexFiles:  []string{"index.php", "index.html"},
-		WAF:         flags.WAFEnabled,
-		EnableGzip:  flags.EnableGzip,
-		ProxyApps:   proxyApps,
-		ACMEWebroot: acmeRoot,
+		SiteID:          st.ID,
+		Domain:          mainDomain,
+		Aliases:         aliases,
+		PHPVersion:      ver,
+		IndexFiles:      []string{"index.php", "index.html"},
+		WAF:             flags.WAFEnabled,
+		EnableGzip:      flags.EnableGzip,
+		ProxyApps:       proxyApps,
+		ACMEWebroot:     acmeRoot,
+		DocRootRel:      st.DocRootRel,
+		MaintenanceMode: st.MaintenanceMode,
+		Suspended:       st.Status == "suspended",
 	}
 
 	if sslOn && mainDomain != "" && opts.CertsRoot != "" {
@@ -119,7 +126,8 @@ func BuildDesiredVhost(
 	return v
 }
 
-// BuildDesiredVhostFromStore loads all site metadata from SQLite and builds the complete ols.Vhost.
+// BuildDesiredVhostFromStore loads all site metadata from SQLite and builds the complete ols.Vhost,
+// including M6-3 redirects, directory auth, per-site IP rules, custom error pages, and generic loopback proxies.
 func BuildDesiredVhostFromStore(ctx context.Context, db *store.Store, st *store.Site, opts DesiredVhostOptions) (Vhost, error) {
 	domains, err := db.ListDomainsBySite(ctx, st.ID)
 	if err != nil {
@@ -136,7 +144,79 @@ func BuildDesiredVhostFromStore(ctx context.Context, db *store.Store, st *store.
 	if err != nil {
 		return Vhost{}, err
 	}
-	return BuildDesiredVhost(st, domains, phpVersion, nodeApps, opts), nil
+	v := BuildDesiredVhost(st, domains, phpVersion, nodeApps, opts)
+
+	if redirects, err := db.ListSiteRedirects(ctx, st.ID); err == nil {
+		for _, r := range redirects {
+			if !r.Enabled {
+				continue
+			}
+			v.Redirects = append(v.Redirects, RedirectRule{
+				SourcePath:    r.SourcePath,
+				TargetURL:     r.TargetURL,
+				StatusCode:    r.StatusCode,
+				PreserveQuery: r.PreserveQuery,
+			})
+		}
+	}
+
+	if authEntries, err := db.ListSiteDirAuth(ctx, st.ID); err == nil && len(authEntries) > 0 {
+		sitesRoot := opts.SitesRoot
+		if sitesRoot == "" {
+			sitesRoot = "/srv/llstack/sites"
+		}
+		userDB := path.Join(sitesRoot, st.ID, "auth", ".htpasswd")
+		seenPrefix := map[string]bool{}
+		idx := 0
+		for _, a := range authEntries {
+			if seenPrefix[a.PathPrefix] {
+				continue
+			}
+			seenPrefix[a.PathPrefix] = true
+			idx++
+			v.DirAuth = append(v.DirAuth, DirAuthRule{
+				Name:       fmt.Sprintf("auth_%s_%d", st.ID, idx),
+				PathPrefix: a.PathPrefix,
+				Realm:      a.Realm,
+				UserDBPath: userDB,
+			})
+		}
+	}
+
+	if ipRules, err := db.ListSiteIPRules(ctx, st.ID); err == nil {
+		for _, r := range ipRules {
+			v.IPRules = append(v.IPRules, IPRule{Mode: r.Mode, CIDR: r.CIDR})
+		}
+	}
+
+	if errPages, err := db.ListSiteErrorPages(ctx, st.ID); err == nil {
+		for _, ep := range errPages {
+			v.ErrorPages = append(v.ErrorPages, ErrorPage{StatusCode: ep.StatusCode, TargetPath: ep.TargetPath})
+		}
+	}
+
+	if proxies, err := db.ListSiteProxies(ctx, st.ID); err == nil {
+		for _, p := range proxies {
+			if !p.Enabled {
+				continue
+			}
+			var hdrMap map[string]string
+			if p.ExtraHeadersJSON != "" && p.ExtraHeadersJSON != "{}" {
+				_ = json.Unmarshal([]byte(p.ExtraHeadersJSON), &hdrMap)
+			}
+			hdrs, _ := ValidateExtraHeaders(hdrMap)
+			sort.Slice(hdrs, func(i, j int) bool { return hdrs[i].Name < hdrs[j].Name })
+			v.GenericProxies = append(v.GenericProxies, GenericProxy{
+				Name:         p.Name,
+				PathPrefix:   p.PathPrefix,
+				UpstreamAddr: p.UpstreamAddr,
+				WebSocket:    p.WebSocket,
+				ExtraHeaders: hdrs,
+			})
+		}
+	}
+
+	return v, nil
 }
 
 // SiteLockMap serializes read-build-apply vhost reconciliations per siteID across

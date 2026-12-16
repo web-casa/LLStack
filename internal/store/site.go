@@ -21,12 +21,14 @@ type Site struct {
 	PHPVersionID      sql.NullInt64 `json:"php_version_id"`
 	SecurityProfileID sql.NullInt64 `json:"security_profile_id"`
 	UserID            sql.NullInt64 `json:"user_id"`
+	DocRootRel        string        `json:"doc_root_rel"`
+	MaintenanceMode   bool          `json:"maintenance_mode"`
 	CreatedAt         string        `json:"created_at"`
 	UpdatedAt         string        `json:"updated_at"`
 }
 
 const siteColumns = `id, name, linux_user, home_dir, status, app_type, feature_flags, limits,
-	php_version_id, security_profile_id, user_id, created_at, updated_at`
+	php_version_id, security_profile_id, user_id, doc_root_rel, maintenance_mode, created_at, updated_at`
 
 // GenerateSiteID, domain adına dayalı benzersiz bir site kimliği üretir ("mkoyazilim", "example" gibi).
 func (s *Store) GenerateSiteID(ctx context.Context, domain string) (string, error) {
@@ -86,15 +88,17 @@ func (s *Store) InsertSite(ctx context.Context, st Site) error {
 // GetSite, site kaydını döndürür.
 func (s *Store) GetSite(ctx context.Context, id string) (*Site, error) {
 	var st Site
+	var maint int
 	err := s.db.QueryRowContext(ctx, `SELECT `+siteColumns+` FROM sites WHERE id = ?`, id).Scan(
 		&st.ID, &st.Name, &st.LinuxUser, &st.HomeDir, &st.Status, &st.AppType, &st.FeatureFlags, &st.Limits,
-		&st.PHPVersionID, &st.SecurityProfileID, &st.UserID, &st.CreatedAt, &st.UpdatedAt)
+		&st.PHPVersionID, &st.SecurityProfileID, &st.UserID, &st.DocRootRel, &maint, &st.CreatedAt, &st.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("site get: %w", err)
 	}
+	st.MaintenanceMode = maint == 1
 	return &st, nil
 }
 
@@ -176,10 +180,12 @@ func (s *Store) ListSitesByUserID(ctx context.Context, userID int64) ([]Site, er
 	out := []Site{}
 	for rows.Next() {
 		var st Site
+		var maint int
 		if err := rows.Scan(&st.ID, &st.Name, &st.LinuxUser, &st.HomeDir, &st.Status, &st.AppType, &st.FeatureFlags,
-			&st.Limits, &st.PHPVersionID, &st.SecurityProfileID, &st.UserID, &st.CreatedAt, &st.UpdatedAt); err != nil {
+			&st.Limits, &st.PHPVersionID, &st.SecurityProfileID, &st.UserID, &st.DocRootRel, &maint, &st.CreatedAt, &st.UpdatedAt); err != nil {
 			return nil, err
 		}
+		st.MaintenanceMode = maint == 1
 		out = append(out, st)
 	}
 	return out, rows.Err()

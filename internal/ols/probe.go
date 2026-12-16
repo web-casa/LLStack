@@ -68,6 +68,12 @@ func (h *HTTPProber) Probe(ctx context.Context, spec ProbeSpec) error {
 	io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 
 	if resp.StatusCode >= 500 {
+		if spec.AllowMaintenance503 && resp.StatusCode == http.StatusServiceUnavailable {
+			return nil
+		}
+		if spec.SkipUpstream502 && (resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusGatewayTimeout) {
+			return nil
+		}
 		return fmt.Errorf("probe %s: HTTP %d", spec.Host, resp.StatusCode)
 	}
 	return nil

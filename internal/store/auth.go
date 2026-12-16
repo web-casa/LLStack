@@ -184,13 +184,14 @@ func (s *Store) SetUserLastLogin(ctx context.Context, id int64) error {
 
 // Session, sessions kaydı.
 type Session struct {
-	ID        string
-	UserID    int64
-	IP        string
-	UserAgent string
-	CSRFToken string
-	ExpiresAt string
-	CreatedAt string
+	ID         string `json:"id"`
+	UserID     int64  `json:"user_id"`
+	IP         string `json:"ip"`
+	UserAgent  string `json:"user_agent"`
+	CSRFToken  string `json:"-"`
+	ExpiresAt  string `json:"expires_at"`
+	CreatedAt  string `json:"created_at"`
+	LastSeenAt string `json:"last_seen_at"`
 }
 
 // InsertSession, yeni oturum ekler.
@@ -206,9 +207,9 @@ func (s *Store) InsertSession(ctx context.Context, se Session) error {
 // GetSession, oturumu döndürür (yoksa nil). Süresi dolmuşsa silinir.
 func (s *Store) GetSession(ctx context.Context, id string) (*Session, error) {
 	var se Session
-	err := s.db.QueryRowContext(ctx, `SELECT id, user_id, ip, user_agent, csrf_token, expires_at, created_at
+	err := s.db.QueryRowContext(ctx, `SELECT id, user_id, ip, user_agent, csrf_token, expires_at, created_at, last_seen_at
 		FROM sessions WHERE id = ?`, id).Scan(
-		&se.ID, &se.UserID, &se.IP, &se.UserAgent, &se.CSRFToken, &se.ExpiresAt, &se.CreatedAt)
+		&se.ID, &se.UserID, &se.IP, &se.UserAgent, &se.CSRFToken, &se.ExpiresAt, &se.CreatedAt, &se.LastSeenAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}

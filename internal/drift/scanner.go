@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/web-casa/llstack-panel/internal/audit"
+	"github.com/web-casa/llstack-panel/internal/ols"
 	"github.com/web-casa/llstack-panel/internal/store"
 )
 
@@ -71,25 +72,19 @@ func (s *Scanner) Scan(ctx context.Context) (int, error) {
 }
 
 // scanSite, tek siteyi tarar: bulunan sapmaları kaydeder ve gerekirse
-// auto-repair'i tetikler.
+// auto-repair'i tetikler. Uses ols.BuildDesiredVhostFromStore as single source of truth
+// so M6-3 redirects/dir-auth/ip-rules/error-pages/proxies never cause false drift wipes.
 func (s *Scanner) scanSite(ctx context.Context, st *store.Site) (int, error) {
-	// Desired state: domainler + PHP sürümü store'dan.
-	domains, err := s.store.ListDomainsBySite(ctx, st.ID)
+	v, err := ols.BuildDesiredVhostFromStore(ctx, s.store, st, ols.DesiredVhostOptions{
+		SitesRoot:        s.sitesRoot,
+		CertsRoot:        s.certsRoot,
+		ACMEWebroot:      s.acmeWebroot,
+		RequireCertFiles: true,
+	})
 	if err != nil {
 		return 0, err
 	}
-	var phpVersion string
-	if st.PHPVersionID.Valid {
-		phpVersion, err = s.store.GetPHPVersion(ctx, st.PHPVersionID.Int64)
-		if err != nil {
-			return 0, err
-		}
-	}
-	nodeApps, err := s.store.ListNodeApps(ctx, st.ID)
-	if err != nil {
-		return 0, err
-	}
-	desired, err := desiredFor(st, domains, phpVersion, nodeApps, s.sitesRoot, s.certsRoot, s.acmeWebroot)
+	desired, err := desiredFromVhost(st, v, s.sitesRoot, s.certsRoot)
 	if err != nil {
 		return 0, err
 	}

@@ -17,9 +17,17 @@
           <button class="btn primary" style="margin-top: 18px" @click="enableLE">
             {{ $t('ssl.install_le') }}
           </button>
+          <button class="btn" style="margin-top: 18px" :disabled="prechecking" @click="runPrecheck">
+            {{ prechecking ? $t('common.loading') : $t('ssl.dns_precheck_btn') }}
+          </button>
           <button class="btn danger" style="margin-top: 18px" @click="disable">
             {{ $t('ssl.disable_ssl') }}
           </button>
+        </div>
+        <div v-if="precheckResults.length" style="margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px">
+          <span v-for="c in precheckResults" :key="c.domain" class="badge mono" :class="c.resolved ? 'ok' : 'warn'">
+            {{ c.domain }}: {{ c.resolved ? (c.ips || []).join(', ') : 'unresolved' }}
+          </span>
         </div>
       </div>
 
@@ -87,6 +95,8 @@ const notice = ref('')
 const info = ref(null)
 const renewing = ref(false)
 const rotatingAcme = ref(false)
+const prechecking = ref(false)
+const precheckResults = ref([])
 
 let loadSeq = 0
 
@@ -160,6 +170,20 @@ async function renewNow() {
     error.value = e.message
   } finally {
     renewing.value = false
+  }
+}
+
+async function runPrecheck() {
+  if (!siteId.value) return
+  prechecking.value = true
+  error.value = ''
+  try {
+    const res = await api(`/sites/${siteId.value}/ssl/precheck`)
+    precheckResults.value = Array.isArray(res?.checks) ? res.checks : []
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    prechecking.value = false
   }
 }
 

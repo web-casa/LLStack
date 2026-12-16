@@ -25,6 +25,14 @@
       <div class="dashboard-grid">
         <!-- Left Column: Fluent Icon Site Workbench -->
         <div class="dashboard-tools">
+          <router-link :to="'/sites/' + site.id + '/hosting'" class="tool-card">
+            <FluentIcon name="domains" :size="32" :alt="$t('hosting.title')" />
+            <div class="tool-meta">
+              <h3>{{ $t('hosting.title') }}</h3>
+              <p class="muted text-sm">{{ $t('hosting.card_desc') }}</p>
+            </div>
+          </router-link>
+
           <router-link :to="'/files?site=' + site.id" class="tool-card">
             <FluentIcon name="files" :size="32" :alt="$t('menu.files')" />
             <div class="tool-meta">

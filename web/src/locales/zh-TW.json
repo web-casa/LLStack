@@ -299,7 +299,10 @@
     "sql_target_db": "目標資料庫",
     "sql_truncated": "結果已截斷至 200 列",
     "user": "使用者",
-    "user_created_notice": "使用者已建立。密碼：{password}"
+    "user_created_notice": "使用者已建立。密碼：{password}",
+    "export_btn": "匯出 .sql.gz",
+    "import_btn": "匯入 SQL",
+    "import_ok": "SQL 已安全匯入至 {db}。"
   },
   "drift": {
     "actual": "實際值",
@@ -369,7 +372,13 @@
     "trash_emptied": "站點垃圾桶已清空。",
     "abort_upload_btn": "中止上傳",
     "upload_aborted": "上傳已中止。",
-    "bulk_delete_confirm": "確認刪除已選取的 {n} 個項目？"
+    "bulk_delete_confirm": "確認刪除已選取的 {n} 個項目？",
+    "search_placeholder": "搜尋檔名…",
+    "search_btn": "搜尋",
+    "download_btn": "下載",
+    "chmod_btn": "修改權限 (chmod)",
+    "chmod_prompt": "輸入八進位權限（0000–0777，例如 0644 或 0755）：",
+    "chmod_ok": "權限已更新為 {mode}。"
   },
   "gitdeploy": {
     "active_title": "Git 自動部署已啟用",
@@ -407,7 +416,8 @@
     "update_config": "更新設定",
     "webhook_copied": "Webhook URL 已複製到剪貼簿",
     "webhook_desc": "於 Git 託管平台（GitHub、GitLab 等）設定此 URL 以觸發自動部署。",
-    "webhook_url": "Webhook URL"
+    "webhook_url": "Webhook URL",
+    "history_title": "Git 部署紀錄"
   },
   "litehttpd": {
     "audit_chain_desc": "逐筆驗證面板只增不改稽核日誌的 SHA-256 雜湊鏈連續性。",
@@ -808,7 +818,12 @@
     "freq_sunday": "星期日",
     "kind_full": "完整備份（檔案 + 資料庫）",
     "kind_files": "僅檔案",
-    "kind_db": "僅資料庫"
+    "kind_db": "僅資料庫",
+    "sessions_title": "使用中登入工作階段",
+    "session_agent": "用戶端 / 瀏覽器",
+    "session_current": "目前工作階段",
+    "revoke_btn": "登出裝置",
+    "session_revoked": "工作階段已撤銷。"
   },
   "sftp": {
     "account_name": "帳號名稱",
@@ -861,7 +876,8 @@
     "subdomains_empty": "尚未設定子網域。",
     "add_subdomain": "新增",
     "user_label": "使用者",
-    "runtime_label": "執行環境"
+    "runtime_label": "執行環境",
+    "dashboard": "站點工作台"
   },
   "ssl": {
     "active_cert": "目前生效憑證資訊",
@@ -889,7 +905,8 @@
     "acme_rotate_desc": "輪替全伺服器 Let's Encrypt ACME 帳戶私鑰（僅限管理員）。",
     "acme_rotate_btn": "輪替 ACME 金鑰",
     "acme_rotate_confirm": "確認輪替 ACME 帳戶金鑰？既有憑證仍維持有效。",
-    "acme_rotate_success": "ACME 帳戶金鑰已輪替。"
+    "acme_rotate_success": "ACME 帳戶金鑰已輪替。",
+    "dns_precheck_btn": "DNS 預檢"
   },
   "staging": {
     "active_staging": "已啟用的預發佈環境",
@@ -1200,5 +1217,50 @@
     "no_checkpoints": "尚未建立任何簽章錨點。",
     "no_jobs": "暫無任務記錄。",
     "checkpoint_created": "已產生新的 Ed25519 稽核錨點。"
+  },
+  "hosting": {
+    "title": "網域、託管與反代",
+    "subtitle": "管理別名網域、Document Root、503 維護模式、301/302 重新導向、目錄密碼、IP 規則、本機反代與 MultiPHP INI。",
+    "card_desc": "別名、目錄根、重新導向、目錄密碼、IP 規則、反代與 PHP INI",
+    "tab_domains": "網域與託管治理",
+    "tab_redirects": "重新導向與錯誤頁",
+    "tab_access": "目錄密碼與 IP 規則",
+    "tab_proxy": "本機反向代理",
+    "tab_php": "MultiPHP INI",
+    "domains_title": "站點網域與別名",
+    "add_alias": "新增別名",
+    "kind": "類型",
+    "make_primary": "設為主網域",
+    "governance_title": "Document Root 與執行狀態",
+    "doc_root_label": "站點文件根子目錄",
+    "doc_root_help": "留空代表預設 home/ 目錄，Laravel 可填 public。",
+    "maintenance_label": "開啟 503 維護模式（自動放行 ACME 憑證驗證）",
+    "force_https_label": "強制 HTTP → HTTPS 301 跳轉",
+    "suspend_btn": "暫停站點",
+    "resume_btn": "恢復執行",
+    "clone_title": "一鍵複製站點",
+    "clone_desc": "依據目前站點設定與執行環境快速建立獨立新站點。",
+    "clone_btn": "複製站點",
+    "redirects_title": "HTTP 301 / 302 重新導向規則",
+    "source_path": "來源路徑",
+    "target_url": "目標位址",
+    "add_rule": "新增規則",
+    "error_pages_title": "自訂 HTTP 錯誤頁",
+    "dir_auth_title": "目錄密碼保護（.htpasswd）",
+    "path_prefix": "路徑前綴",
+    "username": "使用者名稱",
+    "realm": "驗證域",
+    "ip_rules_title": "單站點 IP 允許 / 拒絕規則",
+    "proxy_title": "本機迴路反向代理",
+    "proxy_desc": "將站點路徑代理至 127.0.0.1 / [::1] 本機服務；系統保留埠與跨租戶埠自動攔截。",
+    "php_ini_title": "MultiPHP INI 結構化設定",
+    "php_ini_note": "自動保留 open_basedir、disable_functions、expose_php 等安全指令，寫入後自動驗證並於失敗時回滾。",
+    "opcache_reset_btn": "重置 OPcache",
+    "opcache_reset_ok": "站點 OPcache 已重置。",
+    "php_ext_title": "已載入 PHP 擴充套件",
+    "empty": "尚未設定規則。",
+    "saved": "設定已儲存並套用。",
+    "deleted": "規則已刪除。",
+    "cloned": "站點複製成功。"
   }
 }

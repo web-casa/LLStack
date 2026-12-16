@@ -36,6 +36,8 @@
           <button class="btn" @click="promptNewFile">+ {{ $t('filemanager.new_file') }}</button>
           <button class="btn" @click="promptSymlink">{{ $t('files.symlink_btn') }}</button>
           <button class="btn danger" @click="emptyTrash">{{ $t('files.empty_trash_btn') }}</button>
+          <input v-model="searchQuery" type="text" :placeholder="$t('files.search_placeholder')" style="max-width: 210px; height: 34px" @keyup.enter="runSearch" />
+          <button class="btn" @click="runSearch">{{ $t('files.search_btn') }}</button>
           <div class="spacer"></div>
           <button v-if="activeUploadId" class="btn danger" @click="abortUpload">{{ $t('files.abort_upload_btn') }}</button>
           <button class="btn primary" :disabled="Boolean(activeUploadId)" @click="uploadInput.click()">↑ {{ $t('files.upload') }}</button>
@@ -85,6 +87,8 @@
                   <button class="btn btn-sm">⋮</button>
                   <div class="dropdown-menu">
                     <a v-if="!e.IsDir" @click.prevent="openEditor(e.Path || e.path)">{{ $t('filemanager.edit') }}</a>
+                    <a v-if="!e.IsDir" @click.prevent="downloadFile(e.Path || e.path)">{{ $t('files.download_btn') }}</a>
+                    <a @click.prevent="promptChmod(e.Path || e.path)">{{ $t('files.chmod_btn') }}</a>
                     <a @click.prevent="promptRename(e.Path || e.path)">{{ $t('filemanager.rename') }}</a>
                     <a @click.prevent="promptCopy(e.Path || e.path)">{{ $t('filemanager.copy') }}</a>
                     <a @click.prevent="promptMove(e.Path || e.path)">{{ $t('filemanager.move') }}</a>
@@ -158,6 +162,7 @@ const loading = ref(false)
 const dragOver = ref(false)
 const uploadInput = ref(null)
 const activeUploadId = ref('')
+const searchQuery = ref('')
 let uploadAborted = false
 
 const editing = ref(null)
@@ -424,6 +429,42 @@ async function emptyTrash() {
   try {
     await api(`/sites/${siteId.value}/trash/empty`, { method: 'POST', body: {} })
     notice.value = t('files.trash_emptied')
+  } catch (e) {
+    error.value = e.message
+  }
+}
+
+async function runSearch() {
+  if (!siteId.value) return
+  if (!searchQuery.value.trim()) {
+    await loadDir()
+    return
+  }
+  loading.value = true
+  error.value = ''
+  try {
+    entries.value = await api(`/sites/${siteId.value}/files/search?path=${encodeURIComponent(path.value)}&q=${encodeURIComponent(searchQuery.value.trim())}`)
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    loading.value = false
+  }
+}
+
+function downloadFile(relPath) {
+  if (!siteId.value) return
+  window.open(`/api/v1/sites/${siteId.value}/files/download?path=${encodeURIComponent(relPath)}`, '_blank')
+}
+
+async function promptChmod(relPath) {
+  const mode = prompt(t('files.chmod_prompt'), '0644')
+  if (!mode) return
+  error.value = ''
+  notice.value = ''
+  try {
+    await api(`/sites/${siteId.value}/files/chmod`, { method: 'POST', body: { path: relPath, mode: mode.trim() } })
+    notice.value = t('files.chmod_ok', { mode: mode.trim() })
+    await loadDir()
   } catch (e) {
     error.value = e.message
   }

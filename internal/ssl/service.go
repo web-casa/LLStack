@@ -386,6 +386,7 @@ func (s *Service) Info(ctx context.Context, siteID string) (map[string]any, erro
 // never drops WAF, Gzip, or active Node.js ProxyApps.
 func (s *Service) buildVhost(ctx context.Context, st *store.Site) (ols.Vhost, error) {
 	return ols.BuildDesiredVhostFromStore(ctx, s.store, st, ols.DesiredVhostOptions{
+		SitesRoot:   s.sitesRoot,
 		CertsRoot:   s.certsRoot,
 		ACMEWebroot: s.acmeWebroot,
 	})

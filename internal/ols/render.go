@@ -24,23 +24,33 @@ var vhconfTmpl string
 var mainTmpl string
 
 type vhostTemplateData struct {
-	SiteID        string
-	Docroot       string
-	LogDir        string
-	IniPath       string
-	Domain        string
-	AliasesLine   string
-	IndexFiles    string
-		LSAPIName     string
-		LSAPISock     string
-		PHPBinDir     string
-	ExtUser       string
-	EnableGzip    int
-	TLSRedirect   bool
-	WAF           bool
-	SSL           *SSLConfig
-	ProxyApps     []ProxyApp
-	ACMEWebroot   string
+	SiteID          string
+	Docroot         string
+	LogDir          string
+	IniPath         string
+	Domain          string
+	AliasesLine     string
+	IndexFiles      string
+	LSAPIName       string
+	LSAPISock       string
+	PHPBinDir       string
+	ExtUser         string
+	EnableGzip      int
+	TLSRedirect     bool
+	WAF             bool
+	SSL             *SSLConfig
+	ProxyApps       []ProxyApp
+	ACMEWebroot     string
+	HasRewriteRules bool
+	MaintenanceMode bool
+	Suspended       bool
+	Redirects       []RedirectRule
+	DirAuth         []DirAuthRule
+	AllowIPs        string
+	DenyIPs         string
+	HasIPRules      bool
+	ErrorPages      []ErrorPage
+	GenericProxies  []GenericProxy
 }
 
 // RenderVhost, desired state'ten OLS native vhost (vhconf.conf) üretir.
@@ -60,24 +70,50 @@ func RenderVhost(sitesRoot, certsRoot string, v Vhost) ([]Artifact, error) {
 		acmeWebroot = DefaultACMEWebroot
 	}
 	phpDigits := strings.ReplaceAll(v.PHPVersion, ".", "")
+	docroot := path.Join(sitesRoot, v.SiteID, "home")
+	if v.DocRootRel != "" {
+		docroot = path.Join(docroot, v.DocRootRel)
+	}
+	var allowList, denyList []string
+	for _, r := range v.IPRules {
+		if r.Mode == "allow" {
+			allowList = append(allowList, r.CIDR)
+		} else if r.Mode == "deny" {
+			denyList = append(denyList, r.CIDR)
+		}
+	}
+	hasIP := len(allowList) > 0 || len(denyList) > 0
+	if hasIP && len(allowList) == 0 {
+		allowList = []string{"ALL"}
+	}
 	data := vhostTemplateData{
-		SiteID:      v.SiteID,
-		Docroot:     path.Join(sitesRoot, v.SiteID, "home"),
-		LogDir:      path.Join(sitesRoot, v.SiteID, "logs"),
-		IniPath:     path.Join(sitesRoot, v.SiteID, "conf", "php.ini"),
-		Domain:      v.Domain,
-		AliasesLine: strings.Join(v.Aliases, ", "),
-		IndexFiles:  strings.Join(v.IndexFiles, ", "),
-		LSAPIName:   "lsphp" + phpDigits + "_" + v.SiteID,
-		LSAPISock:   "uds://run/llstack/lsphp/" + v.SiteID + "/lsphp.sock",
-		PHPBinDir:   "lsphp" + phpDigits,
-		ExtUser:     "www-" + v.SiteID,
-		EnableGzip:  boolToInt(v.EnableGzip),
-		TLSRedirect: v.TLSRedirect,
-		WAF:         v.WAF,
-		SSL:         v.SSL,
-		ProxyApps:   v.ProxyApps,
-		ACMEWebroot: acmeWebroot,
+		SiteID:          v.SiteID,
+		Docroot:         docroot,
+		LogDir:          path.Join(sitesRoot, v.SiteID, "logs"),
+		IniPath:         path.Join(sitesRoot, v.SiteID, "conf", "php.ini"),
+		Domain:          v.Domain,
+		AliasesLine:     strings.Join(v.Aliases, ", "),
+		IndexFiles:      strings.Join(v.IndexFiles, ", "),
+		LSAPIName:       "lsphp" + phpDigits + "_" + v.SiteID,
+		LSAPISock:       "uds://run/llstack/lsphp/" + v.SiteID + "/lsphp.sock",
+		PHPBinDir:       "lsphp" + phpDigits,
+		ExtUser:         "www-" + v.SiteID,
+		EnableGzip:      boolToInt(v.EnableGzip),
+		TLSRedirect:     v.TLSRedirect,
+		WAF:             v.WAF,
+		SSL:             v.SSL,
+		ProxyApps:       v.ProxyApps,
+		ACMEWebroot:     acmeWebroot,
+		HasRewriteRules: v.TLSRedirect || v.MaintenanceMode || v.Suspended || len(v.Redirects) > 0,
+		MaintenanceMode: v.MaintenanceMode,
+		Suspended:       v.Suspended,
+		Redirects:       v.Redirects,
+		DirAuth:         v.DirAuth,
+		AllowIPs:        strings.Join(allowList, ", "),
+		DenyIPs:         strings.Join(denyList, ", "),
+		HasIPRules:      hasIP,
+		ErrorPages:      v.ErrorPages,
+		GenericProxies:  v.GenericProxies,
 	}
 
 	vhTmpl, err := template.New("vhconf").Parse(vhconfTmpl)

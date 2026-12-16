@@ -75,6 +75,8 @@
               <td><span class="badge">{{ d.engine || 'mariadb' }}</span></td>
               <td>{{ d.charset }}</td>
               <td style="display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap">
+                <button class="btn btn-sm" @click="exportDb(d)">{{ $t('databases.export_btn') }}</button>
+                <button class="btn btn-sm" @click="triggerImportDb(d)">{{ $t('databases.import_btn') }}</button>
                 <button class="btn btn-sm" @click="selectForQuery(d)">{{ $t('databases.query_btn') }}</button>
                 <button class="btn btn-sm" @click="openAdminer(d)">{{ $t('databases.open_adminer') }}</button>
                 <button class="btn btn-sm danger" @click="dropDb(d)">{{ $t('common.delete') }}</button>
@@ -112,6 +114,8 @@
           </tbody>
         </table>
       </div>
+
+      <input ref="importFileInput" type="file" accept=".sql,.gz" style="display: none" @change="onImportFileSelected" />
 
       <!-- Read-Only SQL Console -->
       <div class="card">
@@ -242,6 +246,8 @@ const newDb = ref('')
 const newUser = ref('')
 const error = ref('')
 const notice = ref('')
+const importFileInput = ref(null)
+const importTargetDb = ref('')
 
 // Read-only SQL console state
 const sqlDbName = ref('')
@@ -490,6 +496,38 @@ async function resetPw(u) {
     notice.value = t('databases.new_password_notice', { password: out.password })
   } catch (e) {
     error.value = e.message
+  }
+}
+
+function exportDb(d) {
+  if (!siteId.value) return
+  window.open(`/api/v1/sites/${siteId.value}/databases/${encodeURIComponent(d.name)}/export`, '_blank')
+}
+
+function triggerImportDb(d) {
+  importTargetDb.value = d.name
+  importFileInput.value?.click()
+}
+
+async function onImportFileSelected(e) {
+  const file = e.target.files?.[0]
+  e.target.value = ''
+  if (!file || !siteId.value || !importTargetDb.value) return
+  error.value = ''
+  notice.value = ''
+  try {
+    const csrf = document.cookie.match(/(?:^|;\s*)llstack_csrf=([^;]+)/)?.[1] || ''
+    const resp = await fetch(`/api/v1/sites/${siteId.value}/databases/${encodeURIComponent(importTargetDb.value)}/import`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'X-CSRF-Token': decodeURIComponent(csrf) },
+      body: file,
+    })
+    const out = await resp.json().catch(() => ({}))
+    if (!resp.ok) throw new Error(out.error || `HTTP ${resp.status}`)
+    notice.value = t('databases.import_ok', { db: importTargetDb.value })
+  } catch (err) {
+    error.value = err.message
   }
 }
 

@@ -51,6 +51,10 @@ func desiredFor(st *store.Site, domains []store.Domain, phpVersion string, nodeA
 		wr = acmeWebroot[0]
 	}
 	v := buildDesiredVhost(st, domains, phpVersion, nodeApps, certsRoot, wr)
+	return desiredFromVhost(st, v, sitesRoot, certsRoot)
+}
+
+func desiredFromVhost(st *store.Site, v ols.Vhost, sitesRoot, certsRoot string) (*desiredState, error) {
 	artifacts, err := ols.RenderVhost(sitesRoot, certsRoot, v)
 	if err != nil {
 		return nil, fmt.Errorf("desired vhost: %w", err)

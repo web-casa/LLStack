@@ -371,7 +371,9 @@ func handleConn(cfg *runtimeCfg, reg map[string]opFunc, pl *privLog, conn net.Co
 		req.Op == "litehttpd.policy_sign" || req.Op == "litehttpd.policy_verify" || req.Op == "litehttpd.policy_unlock" ||
 		req.Op == "litehttpd.firewalld_status" || req.Op == "litehttpd.firewalld_metrics" || req.Op == "litehttpd.firewalld_ban" ||
 		req.Op == "litehttpd.firewalld_unban" || req.Op == "litehttpd.firewalld_flush" ||
-		req.Op == "lscache.purge" || req.Op == "upgrade.check" {
+		req.Op == "lscache.purge" || req.Op == "upgrade.check" ||
+		req.Op == "site.htpasswd_sync" || req.Op == "file.chmod" ||
+		req.Op == "php.extensions" || req.Op == "php.opcache_reset" {
 		opCtx, cancel := context.WithTimeout(context.Background(), cfg.opTimeout)
 		var data map[string]any
 		switch req.Op {
@@ -425,6 +427,14 @@ func handleConn(cfg *runtimeCfg, reg map[string]opFunc, pl *privLog, conn net.Co
 			data, err = runLSCachePurge(opCtx, cfg, req.Args)
 		case "upgrade.check":
 			data, err = runUpgradeCheck(opCtx, cfg, req.Args)
+		case "site.htpasswd_sync":
+			data, err = runSiteHtpasswdSync(opCtx, cfg, req.Args)
+		case "file.chmod":
+			data, err = runFileChmod(opCtx, cfg, req.Args)
+		case "php.extensions":
+			data, err = runPHPExtensions(opCtx, cfg, req.Args)
+		case "php.opcache_reset":
+			data, err = runPHPOpcacheReset(opCtx, cfg, req.Args)
 		}
 		cancel()
 		if err != nil {

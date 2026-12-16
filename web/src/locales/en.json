@@ -299,7 +299,10 @@
     "sql_target_db": "Target Database",
     "sql_truncated": "Truncated at 200 rows",
     "user": "User",
-    "user_created_notice": "User created. Password: {password}"
+    "user_created_notice": "User created. Password: {password}",
+    "export_btn": "Export .sql.gz",
+    "import_btn": "Import SQL",
+    "import_ok": "SQL imported into {db}."
   },
   "drift": {
     "actual": "Actual",
@@ -369,7 +372,13 @@
     "trash_emptied": "Site trash emptied.",
     "abort_upload_btn": "Abort Upload",
     "upload_aborted": "Upload aborted.",
-    "bulk_delete_confirm": "Delete {n} selected items?"
+    "bulk_delete_confirm": "Delete {n} selected items?",
+    "search_placeholder": "Search filenames…",
+    "search_btn": "Search",
+    "download_btn": "Download",
+    "chmod_btn": "Permissions (chmod)",
+    "chmod_prompt": "Enter octal mode (0000–0777, e.g. 0644 or 0755):",
+    "chmod_ok": "Permissions updated to {mode}."
   },
   "gitdeploy": {
     "active_title": "Git Deployment Active",
@@ -407,7 +416,8 @@
     "update_config": "Update Configuration",
     "webhook_copied": "Webhook URL copied to clipboard",
     "webhook_desc": "Configure this URL in your Git provider (GitHub, GitLab, etc.) to trigger automatic deployments.",
-    "webhook_url": "Webhook URL"
+    "webhook_url": "Webhook URL",
+    "history_title": "Deployment History"
   },
   "litehttpd": {
     "audit_chain_desc": "Verify SHA-256 hash chain continuity across all append-only panel audit logs.",
@@ -808,7 +818,12 @@
     "freq_sunday": "Sunday",
     "kind_full": "Full (Files + DB)",
     "kind_files": "Files Only",
-    "kind_db": "Database Only"
+    "kind_db": "Database Only",
+    "sessions_title": "Active Login Sessions",
+    "session_agent": "Client / Browser",
+    "session_current": "Current",
+    "revoke_btn": "Revoke",
+    "session_revoked": "Session revoked."
   },
   "sftp": {
     "account_name": "Account Name",
@@ -861,7 +876,8 @@
     "subdomains_empty": "No subdomains configured yet.",
     "add_subdomain": "Add",
     "user_label": "User",
-    "runtime_label": "Runtime"
+    "runtime_label": "Runtime",
+    "dashboard": "Site Workbench"
   },
   "ssl": {
     "active_cert": "Active Certificate Info",
@@ -889,7 +905,8 @@
     "acme_rotate_desc": "Rotate the server-wide Let's Encrypt ACME account private key (admin only).",
     "acme_rotate_btn": "Rotate ACME Key",
     "acme_rotate_confirm": "Rotate the ACME account key? Existing certificates remain valid.",
-    "acme_rotate_success": "ACME account key rotated."
+    "acme_rotate_success": "ACME account key rotated.",
+    "dns_precheck_btn": "DNS Precheck"
   },
   "staging": {
     "active_staging": "Active Staging",
@@ -1200,5 +1217,50 @@
     "no_checkpoints": "No checkpoints anchored yet.",
     "no_jobs": "No jobs recorded.",
     "checkpoint_created": "Signed audit checkpoint anchored."
+  },
+  "hosting": {
+    "title": "Hosting, Domains & Proxy",
+    "subtitle": "Manage aliases, Document Root, 503 maintenance, redirects, directory privacy, IP rules, loopback proxy & PHP INI.",
+    "card_desc": "Aliases, docroot, redirects, .htpasswd, IP rules, proxy & PHP INI",
+    "tab_domains": "Domains & Governance",
+    "tab_redirects": "Redirects & Error Pages",
+    "tab_access": "Directory Privacy & IP Rules",
+    "tab_proxy": "Reverse Proxy",
+    "tab_php": "MultiPHP INI",
+    "domains_title": "Site Domains & Aliases",
+    "add_alias": "Add Alias",
+    "kind": "Kind",
+    "make_primary": "Set Primary",
+    "governance_title": "Document Root & Runtime State",
+    "doc_root_label": "Document Root Subdirectory",
+    "doc_root_help": "Leave blank for site home/, or set e.g. public for Laravel.",
+    "maintenance_label": "Enable 503 Maintenance Mode (preserves ACME challenge)",
+    "force_https_label": "Force HTTP → HTTPS 301 Redirect",
+    "suspend_btn": "Suspend Site",
+    "resume_btn": "Resume Site",
+    "clone_title": "One-Click Site Clone",
+    "clone_desc": "Create a new isolated site inheriting runtime and governance settings.",
+    "clone_btn": "Clone Site",
+    "redirects_title": "HTTP 301 / 302 Redirects",
+    "source_path": "Source Path",
+    "target_url": "Target URL",
+    "add_rule": "Add Rule",
+    "error_pages_title": "Custom HTTP Error Pages",
+    "dir_auth_title": "Directory Password Protection (.htpasswd)",
+    "path_prefix": "Path Prefix",
+    "username": "Username",
+    "realm": "Realm",
+    "ip_rules_title": "Per-Site IP Allow / Deny Rules",
+    "proxy_title": "Local Loopback Reverse Proxy",
+    "proxy_desc": "Route site paths to 127.0.0.1 / [::1] upstreams. System & cross-tenant ports are automatically blocked.",
+    "php_ini_title": "MultiPHP INI Configuration",
+    "php_ini_note": "Security directives (open_basedir, disable_functions, expose_php) are strictly preserved and verified before apply.",
+    "opcache_reset_btn": "Reset OPcache",
+    "opcache_reset_ok": "Site OPcache restarted.",
+    "php_ext_title": "Loaded PHP Extensions",
+    "empty": "No rules configured.",
+    "saved": "Configuration saved and reconciled.",
+    "deleted": "Rule removed.",
+    "cloned": "Site cloned successfully."
   }
 }

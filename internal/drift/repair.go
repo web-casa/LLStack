@@ -59,19 +59,15 @@ func (r *Repairer) Repair(ctx context.Context, siteID string) error {
 		return fmt.Errorf("limits: %w", err)
 	}
 
-	domains, err := r.store.ListDomainsBySite(ctx, siteID)
+	vhost, err := ols.BuildDesiredVhostFromStore(ctx, r.store, st, ols.DesiredVhostOptions{
+		SitesRoot:        r.sitesRoot,
+		CertsRoot:        r.certsRoot,
+		ACMEWebroot:      r.acmeWebroot,
+		RequireCertFiles: true,
+	})
 	if err != nil {
-		return err
+		return fmt.Errorf("desired vhost: %w", err)
 	}
-	var phpVersion string
-	if st.PHPVersionID.Valid {
-		phpVersion, err = r.store.GetPHPVersion(ctx, st.PHPVersionID.Int64)
-		if err != nil {
-			return err
-		}
-	}
-	nodeApps, _ := r.store.ListNodeApps(ctx, siteID)
-	vhost := buildDesiredVhost(st, domains, phpVersion, nodeApps, r.certsRoot, r.acmeWebroot)
 
 	user := st.LinuxUser
 	steps := []struct {

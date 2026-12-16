@@ -299,7 +299,10 @@
     "sql_target_db": "目标数据库",
     "sql_truncated": "结果已截断至 200 行",
     "user": "用户",
-    "user_created_notice": "用户已创建。密码：{password}"
+    "user_created_notice": "用户已创建。密码：{password}",
+    "export_btn": "导出 .sql.gz",
+    "import_btn": "导入 SQL",
+    "import_ok": "SQL 已安全导入至 {db}。"
   },
   "drift": {
     "actual": "实际值",
@@ -369,7 +372,13 @@
     "trash_emptied": "站点回收站已清空。",
     "abort_upload_btn": "中止上传",
     "upload_aborted": "上传已中止。",
-    "bulk_delete_confirm": "确认删除已选中的 {n} 个项目？"
+    "bulk_delete_confirm": "确认删除已选中的 {n} 个项目？",
+    "search_placeholder": "搜索文件名…",
+    "search_btn": "搜索",
+    "download_btn": "下载",
+    "chmod_btn": "修改权限 (chmod)",
+    "chmod_prompt": "输入八进制权限（0000–0777，例如 0644 或 0755）：",
+    "chmod_ok": "权限已更新为 {mode}。"
   },
   "gitdeploy": {
     "active_title": "Git 自动部署已启用",
@@ -407,7 +416,8 @@
     "update_config": "更新配置",
     "webhook_copied": "Webhook URL 已复制到剪贴板",
     "webhook_desc": "在 Git 托管平台（GitHub、GitLab 等）中配置此 URL 以触发自动部署。",
-    "webhook_url": "Webhook URL"
+    "webhook_url": "Webhook URL",
+    "history_title": "Git 部署历史"
   },
   "litehttpd": {
     "audit_chain_desc": "逐条校验面板只增不改审计日志的 SHA-256 哈希链连续性。",
@@ -808,7 +818,12 @@
     "freq_sunday": "星期日",
     "kind_full": "完整备份（文件 + 数据库）",
     "kind_files": "仅文件",
-    "kind_db": "仅数据库"
+    "kind_db": "仅数据库",
+    "sessions_title": "活跃登录会话",
+    "session_agent": "客户端 / 浏览器",
+    "session_current": "当前会话",
+    "revoke_btn": "踢下线",
+    "session_revoked": "会话已注销。"
   },
   "sftp": {
     "account_name": "账号名",
@@ -861,7 +876,8 @@
     "subdomains_empty": "尚未配置子域名。",
     "add_subdomain": "添加",
     "user_label": "用户",
-    "runtime_label": "运行环境"
+    "runtime_label": "运行环境",
+    "dashboard": "站点工作台"
   },
   "ssl": {
     "active_cert": "当前生效证书信息",
@@ -889,7 +905,8 @@
     "acme_rotate_desc": "轮换全服务器 Let's Encrypt ACME 账户私钥（仅限管理员）。",
     "acme_rotate_btn": "轮换 ACME 密钥",
     "acme_rotate_confirm": "确认轮换 ACME 账户密钥？已签发证书仍保持有效。",
-    "acme_rotate_success": "ACME 账户密钥已轮换。"
+    "acme_rotate_success": "ACME 账户密钥已轮换。",
+    "dns_precheck_btn": "DNS 预检"
   },
   "staging": {
     "active_staging": "已启用的预发布环境",
@@ -1200,5 +1217,50 @@
     "no_checkpoints": "尚未创建任何签名锚点。",
     "no_jobs": "暂无任务记录。",
     "checkpoint_created": "已生成新的 Ed25519 审计锚点。"
+  },
+  "hosting": {
+    "title": "域名、托管与反代",
+    "subtitle": "管理别名域名、Document Root、503 维护模式、301/302 重定向、目录密码、IP 规则、本地反代与 MultiPHP INI。",
+    "card_desc": "别名、目录根、重定向、目录密码、IP 规则、反代与 PHP INI",
+    "tab_domains": "域名与托管治理",
+    "tab_redirects": "重定向与错误页",
+    "tab_access": "目录密码与 IP 规则",
+    "tab_proxy": "本地反向代理",
+    "tab_php": "MultiPHP INI",
+    "domains_title": "站点域名与别名",
+    "add_alias": "添加别名",
+    "kind": "类型",
+    "make_primary": "设为主域名",
+    "governance_title": "Document Root 与运行状态",
+    "doc_root_label": "站点文档根子目录",
+    "doc_root_help": "留空代表默认 home/ 目录，Laravel 可填 public。",
+    "maintenance_label": "开启 503 维护模式（自动放行 ACME 证书验证）",
+    "force_https_label": "强制 HTTP → HTTPS 301 跳转",
+    "suspend_btn": "挂起站点",
+    "resume_btn": "恢复运行",
+    "clone_title": "一键克隆站点",
+    "clone_desc": "基于当前站点配置与运行时快速创建独立新站点。",
+    "clone_btn": "克隆站点",
+    "redirects_title": "HTTP 301 / 302 重定向规则",
+    "source_path": "源路径",
+    "target_url": "目标地址",
+    "add_rule": "添加规则",
+    "error_pages_title": "自定义 HTTP 错误页",
+    "dir_auth_title": "目录密码保护（.htpasswd）",
+    "path_prefix": "路径前缀",
+    "username": "用户名",
+    "realm": "认证域",
+    "ip_rules_title": "单站点 IP 允许 / 拒绝规则",
+    "proxy_title": "本地回环反向代理",
+    "proxy_desc": "将站点路径代理至 127.0.0.1 / [::1] 本地服务；系统保留端口与跨租户端口自动拦截。",
+    "php_ini_title": "MultiPHP INI 结构化配置",
+    "php_ini_note": "自动保留 open_basedir、disable_functions、expose_php 等安全指令，写入后自动校验并在失败时回滚。",
+    "opcache_reset_btn": "重置 OPcache",
+    "opcache_reset_ok": "站点 OPcache 已重置。",
+    "php_ext_title": "已加载 PHP 扩展",
+    "empty": "暂未配置规则。",
+    "saved": "配置已保存并应用。",
+    "deleted": "规则已删除。",
+    "cloned": "站点克隆成功。"
   }
 }

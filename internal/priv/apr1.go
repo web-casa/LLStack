@@ -84,6 +84,15 @@ func apr1Encode(b []byte) string {
 	return out
 }
 
+// HashAPR1 generates an OLS/LiteHTTPD-compatible Apache MD5 ($apr1$) htpasswd hash.
+func HashAPR1(password string) (string, error) {
+	salt, err := apr1Salt()
+	if err != nil {
+		return "", err
+	}
+	return apr1Crypt(password, salt), nil
+}
+
 // apr1Salt generates an 8-character cryptographic salt; returns an error if CSPRNG fails.
 func apr1Salt() (string, error) {
 	const allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789./"

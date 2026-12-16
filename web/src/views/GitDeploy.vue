@@ -73,6 +73,22 @@
           </div>
         </div>
       </div>
+
+      <!-- Deployment History (M6-3) -->
+      <div class="card" v-if="deployHistory.length">
+        <h2>{{ $t('gitdeploy.history_title') }}</h2>
+        <table>
+          <thead><tr><th>{{ $t('gitdeploy.branch') }}</th><th>Commit</th><th>Status</th><th>Time</th></tr></thead>
+          <tbody>
+            <tr v-for="h in deployHistory" :key="h.id">
+              <td class="mono">{{ h.branch || '-' }}</td>
+              <td class="mono">{{ (h.commit_sha || '-').slice(0, 10) }}</td>
+              <td><span class="badge" :class="h.status === 'success' ? 'ok' : 'warn'">{{ h.status }}</span></td>
+              <td class="mono text-sm muted">{{ (h.started_at || '').slice(0, 19).replace('T', ' ') }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
   </Layout>
 </template>
@@ -96,6 +112,7 @@ const gitConfigured = ref(false)
 const gitInfo = ref({})
 const latestWebhookSecret = ref('')
 const deploying = ref(false)
+const deployHistory = ref([])
 let pollInterval = null
 
 const defaultGitForm = () => ({
@@ -117,6 +134,7 @@ const webhookUrl = computed(() => {
 const fetchGitStatus = async () => {
   const target = siteId.value
   if (!target) return
+  api(`/sites/${target}/git/history`).then((h) => { deployHistory.value = Array.isArray(h) ? h : [] }).catch(() => {})
   try {
     error.value = ''
     const res = await api.get(`/sites/${target}/git`)

@@ -49,14 +49,91 @@ extprocessor {{ .LSAPIName }} {
 rewrite  {
   enable                  1
   autoLoadHtaccess        1
-{{- if .TLSRedirect }}
+{{- if .HasRewriteRules }}
   rules                   <<<END_rules
+{{- if .Suspended }}
+RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
+RewriteRule ^ - [R=503,L]
+{{- else if .MaintenanceMode }}
+RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
+RewriteRule ^ - [R=503,L]
+{{- end }}
+{{- if .TLSRedirect }}
 RewriteCond %{HTTPS} !=on
 RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
 RewriteRule ^(.*)$ https://%{HTTP_HOST}$1 [R=301,L]
+{{- end }}
+{{- range .Redirects }}
+RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
+RewriteRule ^{{ .SourcePath }}$ {{ .TargetURL }} [R={{ .StatusCode }},L{{ if .PreserveQuery }},QSA{{ end }}]
+{{- end }}
 END_rules
 {{- end }}
 }
+{{- if .HasIPRules }}
+
+accessControl  {
+{{- if .AllowIPs }}
+  allow                   {{ .AllowIPs }}
+{{- end }}
+{{- if .DenyIPs }}
+  deny                    {{ .DenyIPs }}
+{{- end }}
+}
+{{- end }}
+{{- range .ErrorPages }}
+
+errorpage {{ .StatusCode }} {
+  url                     {{ .TargetPath }}
+}
+{{- end }}
+{{- range .DirAuth }}
+
+realm {{ .Name }} {
+  userDB  {
+    location              {{ .UserDBPath }}
+  }
+}
+
+context {{ .PathPrefix }} {
+  allowBrowse             1
+  realm                   {{ .Name }}
+  accessControl  {
+    allow                 *
+  }
+}
+{{- end }}
+{{- range .GenericProxies }}
+
+extprocessor {{ .Name }} {
+  type                    proxy
+  address                 {{ .UpstreamAddr }}
+  maxConns                100
+  initTimeout             60
+  retryTimeout            0
+  respBuffer              0
+}
+
+context {{ .PathPrefix }} {
+  type                    proxy
+  handler                 {{ .Name }}
+  addDefaultCharset       off
+{{- if .ExtraHeaders }}
+  extraHeaders            <<<END_headers
+{{- range .ExtraHeaders }}
+set {{ .Name }} {{ .Value }}
+{{- end }}
+END_headers
+{{- end }}
+}
+{{- if .WebSocket }}
+
+vhWebsocket {{ .Name }}_ws {
+  uri                     {{ .PathPrefix }}
+  address                 {{ .UpstreamAddr }}
+}
+{{- end }}
+{{- end }}
 
 {{- range .ProxyApps }}
 extprocessor {{ .Name }} {

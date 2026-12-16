@@ -24,6 +24,7 @@ const routes = [
   { path: '/settings', component: () => import('./views/Settings.vue') },
   { path: '/server/dashboard', component: () => import('./views/ServerDashboard.vue'), meta: { admin: true } },
   { path: '/sites/:id/dashboard', component: () => import('./views/SiteDashboard.vue') },
+  { path: '/sites/:id/hosting', component: () => import('./views/SiteHosting.vue') },
   { path: '/sites/:id/git', component: () => import('./views/GitDeploy.vue') },
   { path: '/sites/:id/nodejs', component: () => import('./views/Nodejs.vue') },
   { path: '/sites/:id/staging', component: () => import('./views/Staging.vue') },

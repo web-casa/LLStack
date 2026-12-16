@@ -160,6 +160,7 @@ func (m *Manager) ReconcileVhost(ctx context.Context, siteID string) error {
 		return fmt.Errorf("site not found: %s", siteID)
 	}
 	v, err := ols.BuildDesiredVhostFromStore(ctx, m.store, st, ols.DesiredVhostOptions{
+		SitesRoot:        m.sitesRoot,
 		CertsRoot:        m.certsRoot,
 		ACMEWebroot:      m.acmeWebroot,
 		RequireCertFiles: true,

@@ -235,6 +235,31 @@
               </tbody>
             </table>
           </div>
+
+          <!-- Active Login Sessions (M6-3) -->
+          <div class="card">
+            <div class="row" style="justify-content: space-between; align-items: center; margin-bottom: 10px">
+              <h2 style="margin: 0">{{ $t('settings.sessions_title') }}</h2>
+              <button class="btn btn-sm" @click="loadSessions">{{ $t('common.refresh') }}</button>
+            </div>
+            <table>
+              <thead><tr><th>IP</th><th>{{ $t('settings.session_agent') }}</th><th>{{ $t('settings.last_used') }}</th><th></th></tr></thead>
+              <tbody>
+                <tr v-for="se in sessions" :key="se.id">
+                  <td class="mono text-sm">
+                    {{ se.ip || '-' }}
+                    <span v-if="se.is_current" class="badge ok" style="margin-left: 6px">{{ $t('settings.session_current') }}</span>
+                  </td>
+                  <td class="text-sm muted" style="max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ se.user_agent || '-' }}</td>
+                  <td class="mono text-sm muted">{{ (se.last_seen_at || se.created_at || '').slice(0, 19).replace('T', ' ') }}</td>
+                  <td style="text-align: right">
+                    <button v-if="!se.is_current" class="btn danger btn-sm" @click="revokeSession(se.id)">{{ $t('settings.revoke_btn') }}</button>
+                  </td>
+                </tr>
+                <tr v-if="!sessions.length"><td colspan="4" class="muted">—</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </div>
@@ -263,6 +288,7 @@ const mfaDisablePw = ref('')
 const mfaDisableCode = ref('')
 const patName = ref('')
 const pats = ref([])
+const sessions = ref([])
 const newToken = ref('')
 const error = ref('')
 const notice = ref('')
@@ -498,6 +524,26 @@ async function saveGlobalBackup() {
 }
 
 
+async function loadSessions() {
+  try {
+    const res = await api('/auth/sessions')
+    sessions.value = Array.isArray(res) ? res : []
+  } catch {
+    sessions.value = []
+  }
+}
+
+async function revokeSession(id) {
+  error.value = ''
+  try {
+    await api(`/auth/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' })
+    notice.value = t('settings.session_revoked')
+    await loadSessions()
+  } catch (e) {
+    error.value = e.message
+  }
+}
+
 onMounted(async () => {
   try {
     await auth.me()
@@ -524,7 +570,7 @@ onMounted(async () => {
     }
     await loadS3Settings()
   }
-  await loadPats()
+  await Promise.all([loadPats(), loadSessions()])
 })
 </script>
 

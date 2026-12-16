@@ -23,10 +23,12 @@ type Prober interface {
 
 // ProbeSpec, tek bir HTTP sağlık kontrolü.
 type ProbeSpec struct {
-	Addr string // 127.0.0.1:443
-	TLS  bool
-	Host string
-	Path string
+	Addr                string // 127.0.0.1:443
+	TLS                 bool
+	Host                string
+	Path                string
+	AllowMaintenance503 bool
+	SkipUpstream502     bool
 }
 
 // bundleFileNames, bir site bundle'ında bulunabilecek dosya adları
@@ -120,7 +122,14 @@ func (p *Pipeline) Apply(ctx context.Context, v Vhost) error {
 
 // probeFor, vhost için loopback sağlık probunu üretir.
 func (p *Pipeline) probeFor(v Vhost) ProbeSpec {
-	spec := ProbeSpec{Addr: "127.0.0.1:80", TLS: false, Host: v.Domain, Path: "/"}
+	spec := ProbeSpec{
+		Addr:                "127.0.0.1:80",
+		TLS:                 false,
+		Host:                v.Domain,
+		Path:                "/",
+		AllowMaintenance503: v.MaintenanceMode || v.Suspended,
+		SkipUpstream502:     len(v.GenericProxies) > 0 || len(v.ProxyApps) > 0,
+	}
 	if v.SSL != nil {
 		spec.Addr = "127.0.0.1:443"
 		spec.TLS = true

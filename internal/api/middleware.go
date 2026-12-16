@@ -120,6 +120,9 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		ctx = context.WithValue(ctx, ctxUser, user)
 		ctx = context.WithValue(ctx, ctxSessionID, sessionID)
 		ctx = context.WithValue(ctx, ctxIsPAT, isPAT)
+		if !isPAT && sessionID != "" {
+			_ = s.deps.Store.TouchSession(ctx, sessionID)
+		}
 
 		// CSRF: enforce constant-time X-CSRF-Token on ALL session-authenticated state-changing requests
 		// (including change-password and logout; never piggyback on mustChangeExempt).

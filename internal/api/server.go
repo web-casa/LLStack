@@ -197,6 +197,8 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/auth/pat", s.handlePATCreate)
 	m.HandleFunc("GET /api/v1/auth/pat", s.handlePATList)
 	m.HandleFunc("DELETE /api/v1/auth/pat/{id}", s.handlePATDelete)
+	m.HandleFunc("GET /api/v1/auth/sessions", s.handleAuthSessionsList)
+	m.HandleFunc("DELETE /api/v1/auth/sessions/{id}", s.handleAuthSessionRevoke)
 
 	// Durum ve Ayarlar.
 	m.HandleFunc("GET /api/v1/status", s.handleStatus)
@@ -210,6 +212,30 @@ func (s *Server) routes() {
 	m.HandleFunc("DELETE /api/v1/sites/{id}", s.handleSiteDelete)
 	m.HandleFunc("PUT /api/v1/sites/{id}/limits", s.handleSiteLimits)
 	m.HandleFunc("PUT /api/v1/sites/{id}/features", s.handleSiteFeatures)
+	// M6-3 Site Governance, Domains, Redirects, Dir Privacy, IP Rules, Error Pages, Reverse Proxies & Clone
+	m.HandleFunc("GET /api/v1/sites/{id}/domains", s.handleSiteDomainsList)
+	m.HandleFunc("POST /api/v1/sites/{id}/domains", s.handleSiteDomainAdd)
+	m.HandleFunc("DELETE /api/v1/sites/{id}/domains/{domId}", s.handleSiteDomainDelete)
+	m.HandleFunc("POST /api/v1/sites/{id}/domains/{domId}/primary", s.handleSiteDomainSetPrimary)
+	m.HandleFunc("GET /api/v1/sites/{id}/hosting", s.handleSiteHostingGet)
+	m.HandleFunc("PUT /api/v1/sites/{id}/hosting", s.handleSiteHostingPut)
+	m.HandleFunc("POST /api/v1/sites/{id}/suspend", s.handleSiteSuspend)
+	m.HandleFunc("POST /api/v1/sites/{id}/resume", s.handleSiteResume)
+	m.HandleFunc("POST /api/v1/sites/{id}/clone", s.handleSiteClone)
+	m.HandleFunc("GET /api/v1/sites/{id}/redirects", s.handleRedirectsList)
+	m.HandleFunc("POST /api/v1/sites/{id}/redirects", s.handleRedirectCreate)
+	m.HandleFunc("DELETE /api/v1/sites/{id}/redirects/{ruleId}", s.handleRedirectDelete)
+	m.HandleFunc("GET /api/v1/sites/{id}/dir-privacy", s.handleDirPrivacyList)
+	m.HandleFunc("POST /api/v1/sites/{id}/dir-privacy", s.handleDirPrivacyCreate)
+	m.HandleFunc("DELETE /api/v1/sites/{id}/dir-privacy/{authId}", s.handleDirPrivacyDelete)
+	m.HandleFunc("GET /api/v1/sites/{id}/ip-rules", s.handleIPRulesList)
+	m.HandleFunc("POST /api/v1/sites/{id}/ip-rules", s.handleIPRuleCreate)
+	m.HandleFunc("DELETE /api/v1/sites/{id}/ip-rules/{ruleId}", s.handleIPRuleDelete)
+	m.HandleFunc("GET /api/v1/sites/{id}/error-pages", s.handleErrorPagesGet)
+	m.HandleFunc("PUT /api/v1/sites/{id}/error-pages", s.handleErrorPagesPut)
+	m.HandleFunc("GET /api/v1/sites/{id}/proxies", s.handleProxiesList)
+	m.HandleFunc("POST /api/v1/sites/{id}/proxies", s.handleProxyCreate)
+	m.HandleFunc("DELETE /api/v1/sites/{id}/proxies/{proxyId}", s.handleProxyDelete)
 
 	// Dosya yöneticisi.
 	m.HandleFunc("GET /api/v1/sites/{id}/files", s.handleFilesList)
@@ -220,6 +246,9 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/sites/{id}/files/copy", s.handleFileCopy)
 	m.HandleFunc("POST /api/v1/sites/{id}/files/delete", s.handleFileDelete)
 	m.HandleFunc("POST /api/v1/sites/{id}/files/symlink", s.handleFileSymlink)
+	m.HandleFunc("POST /api/v1/sites/{id}/files/chmod", s.handleFileChmod)
+	m.HandleFunc("GET /api/v1/sites/{id}/files/download", s.handleFileDownload)
+	m.HandleFunc("GET /api/v1/sites/{id}/files/search", s.handleFileSearch)
 
 	// Upload.
 	m.HandleFunc("POST /api/v1/upload/init", s.handleUploadInit)
@@ -240,6 +269,10 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/php/versions", s.handlePHPVersions)
 	m.HandleFunc("POST /api/v1/sites/{id}/php/switch", s.handlePHPSwitch)
 	m.HandleFunc("POST /api/v1/sites/{id}/php/verify-ini", s.handlePHPVerifyIni)
+	m.HandleFunc("GET /api/v1/sites/{id}/php/ini", s.handlePHPIniGet)
+	m.HandleFunc("PUT /api/v1/sites/{id}/php/ini", s.handlePHPIniPut)
+	m.HandleFunc("GET /api/v1/sites/{id}/php/extensions", s.handlePHPExtensions)
+	m.HandleFunc("POST /api/v1/sites/{id}/php/opcache-reset", s.handlePHPOpcacheReset)
 
 	// SFTP.
 	m.HandleFunc("GET /api/v1/sites/{id}/sftp", s.handleSFTPList)
@@ -253,6 +286,12 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/sites/{id}/databases", s.handleDBCreate)
 	m.HandleFunc("DELETE /api/v1/sites/{id}/databases/{name}", s.handleDBDrop)
 	m.HandleFunc("POST /api/v1/sites/{id}/databases/{name}/query", s.handleDBReadOnlyQuery)
+	m.HandleFunc("GET /api/v1/sites/{id}/databases/{name}/export", s.handleDBExport)
+	m.HandleFunc("POST /api/v1/sites/{id}/databases/{name}/import", s.handleDBImport)
+	m.HandleFunc("GET /api/v1/sites/{id}/databases/diagnostics", s.handleDBDiagnostics)
+	m.HandleFunc("GET /api/v1/sites/{id}/db-remote-hosts", s.handleDBRemoteHostsList)
+	m.HandleFunc("POST /api/v1/sites/{id}/db-remote-hosts", s.handleDBRemoteHostCreate)
+	m.HandleFunc("DELETE /api/v1/sites/{id}/db-remote-hosts/{hostId}", s.handleDBRemoteHostDelete)
 	m.HandleFunc("POST /api/v1/sites/{id}/db-users", s.handleDBUserCreate)
 	m.HandleFunc("DELETE /api/v1/sites/{id}/db-users/{name}", s.handleDBUserDrop)
 	m.HandleFunc("POST /api/v1/sites/{id}/db-users/{name}/password", s.handleDBUserPassword)
@@ -264,6 +303,8 @@ func (s *Server) routes() {
 
 	// SSL.
 	m.HandleFunc("GET /api/v1/sites/{id}/ssl", s.handleSSLInfo)
+	m.HandleFunc("GET /api/v1/sites/{id}/ssl/precheck", s.handleSSLPrecheck)
+	m.HandleFunc("PUT /api/v1/sites/{id}/ssl/force-https", s.handleSSLForceHTTPS)
 	m.HandleFunc("POST /api/v1/sites/{id}/ssl/letsencrypt", s.handleSSLEnableLE)
 	m.HandleFunc("POST /api/v1/sites/{id}/ssl/renew", s.handleSSLRenew)
 	m.HandleFunc("POST /api/v1/ssl/acme-account/rotate", s.handleSSLAccountRotate)
@@ -352,6 +393,7 @@ func (s *Server) routes() {
 
 	// Git Deploy.
 	m.HandleFunc("GET /api/v1/sites/{id}/git", s.handleGitGet)
+	m.HandleFunc("GET /api/v1/sites/{id}/git/history", s.handleGitHistory)
 	m.HandleFunc("POST /api/v1/sites/{id}/git", s.handleGitSetup)
 	m.HandleFunc("POST /api/v1/sites/{id}/git/deploy", s.handleGitDeploy)
 	m.HandleFunc("DELETE /api/v1/sites/{id}/git", s.handleGitDelete)
