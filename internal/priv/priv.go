@@ -370,7 +370,8 @@ func handleConn(cfg *runtimeCfg, reg map[string]opFunc, pl *privLog, conn net.Co
 		req.Op == "litehttpd.policy_status" || req.Op == "litehttpd.policy_keygen" || req.Op == "litehttpd.policy_revoke_key" ||
 		req.Op == "litehttpd.policy_sign" || req.Op == "litehttpd.policy_verify" || req.Op == "litehttpd.policy_unlock" ||
 		req.Op == "litehttpd.firewalld_status" || req.Op == "litehttpd.firewalld_metrics" || req.Op == "litehttpd.firewalld_ban" ||
-		req.Op == "litehttpd.firewalld_unban" || req.Op == "litehttpd.firewalld_flush" {
+		req.Op == "litehttpd.firewalld_unban" || req.Op == "litehttpd.firewalld_flush" ||
+		req.Op == "lscache.purge" || req.Op == "upgrade.check" {
 		opCtx, cancel := context.WithTimeout(context.Background(), cfg.opTimeout)
 		var data map[string]any
 		switch req.Op {
@@ -420,6 +421,10 @@ func handleConn(cfg *runtimeCfg, reg map[string]opFunc, pl *privLog, conn net.Co
 			data, err = runLitehttpdFirewalldUnban(opCtx, cfg, req.Args)
 		case "litehttpd.firewalld_flush":
 			data, err = runLitehttpdFirewalldFlush(opCtx, cfg, req.Args)
+		case "lscache.purge":
+			data, err = runLSCachePurge(opCtx, cfg, req.Args)
+		case "upgrade.check":
+			data, err = runUpgradeCheck(opCtx, cfg, req.Args)
 		}
 		cancel()
 		if err != nil {

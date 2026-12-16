@@ -359,7 +359,17 @@
     "selected": "项已选",
     "site": "站点",
     "size": "大小",
-    "upload": "上传"
+    "upload": "上传",
+    "symlink_btn": "软链接",
+    "symlink_target_prompt": "目标路径（相对站点根目录）：",
+    "symlink_link_prompt": "新建软链接名称：",
+    "symlink_created": "软链接已创建。",
+    "empty_trash_btn": "清空回收站",
+    "empty_trash_confirm": "确认永久清空当前站点回收站？",
+    "trash_emptied": "站点回收站已清空。",
+    "abort_upload_btn": "中止上传",
+    "upload_aborted": "上传已中止。",
+    "bulk_delete_confirm": "确认删除已选中的 {n} 个项目？"
   },
   "gitdeploy": {
     "active_title": "Git 自动部署已启用",
@@ -579,7 +589,8 @@
     "users": "用户管理",
     "wordpress": "WordPress 工具箱",
     "terminal": "沙箱终端",
-    "whm": "管理员 WHM 目录"
+    "whm": "管理员 WHM 目录",
+    "audit": "审计与任务"
   },
   "nodejs": {
     "app_name_label": "应用名称",
@@ -697,7 +708,25 @@
     "warning_prefix": "注意：",
     "restart": "重启",
     "enable": "启用",
-    "disable": "停用"
+    "disable": "停用",
+    "deadman_note": "修改 SSH 端口或防火墙规则前，请保持一个现有 SSH 会话处于连接状态以防误锁死。",
+    "upgrade_title": "签名 RPM 升级中心",
+    "upgrade_check_btn": "检查更新",
+    "upgrade_current": "当前版本",
+    "upgrade_state": "升级状态",
+    "upgrade_recovery_warn": "检测到上次升级异常中断，请在宿主机执行 llstack-ctl upgrade --recover。",
+    "upgrade_available": "发现 GPG 签名新版本：{ver}",
+    "upgrade_up_to_date": "当前已是最新版本。",
+    "upgrade_unsupported": "当前运行环境暂不支持 DNF 更新检测。",
+    "upgrade_cli_hint": "宿主机原子签名升级命令：",
+    "err_invalid_port": "请输入有效端口号（1–65535）。",
+    "err_prefix": "错误：",
+    "confirm_close_port": "确认关闭 {proto} 端口 {port}？",
+    "confirm_restart_svc": "确认重启服务 {name}？",
+    "confirm_ssh_port": "确认将 SSH 端口从 {old} 修改为 {next}？后续需通过端口 {next} 重连。",
+    "ssh_updated": "SSH 端口已更新为 {port}。重连命令：ssh root@{host} -p {port}",
+    "confirm_panel_port": "确认将面板端口修改为 {port}？新地址：{proto}//{host}:{port}",
+    "panel_updated": "面板端口已更新，请访问：{proto}//{host}:{port}"
   },
   "settings": {
     "captcha_recaptcha": "Google reCAPTCHA (v2/v3)",
@@ -853,7 +882,14 @@
     "on": "开启",
     "site": "站点",
     "valid_from": "生效时间",
-    "valid_to": "过期时间"
+    "valid_to": "过期时间",
+    "renew_now": "立即续签",
+    "renew_success": "证书续签成功。",
+    "acme_rotate_title": "ACME 账户密钥轮换",
+    "acme_rotate_desc": "轮换全服务器 Let's Encrypt ACME 账户私钥（仅限管理员）。",
+    "acme_rotate_btn": "轮换 ACME 密钥",
+    "acme_rotate_confirm": "确认轮换 ACME 账户密钥？已签发证书仍保持有效。",
+    "acme_rotate_success": "ACME 账户密钥已轮换。"
   },
   "staging": {
     "active_staging": "已启用的预发布环境",
@@ -980,7 +1016,12 @@
     "vuln_db_entries": "条已索引漏洞情报",
     "vuln_db_heading": "Wordfence Intelligence v2 CVE 漏洞库",
     "vuln_synced": "Wordfence CVE 漏洞库已同步（共 {count} 条）。",
-    "working": "执行中…"
+    "working": "执行中…",
+    "global_instances_title": "全站 WordPress 实例总览",
+    "tab_options": "核心选项",
+    "options_title": "WordPress 核心配置（wp_options）",
+    "options_empty": "暂无可编辑的选项。",
+    "options_saved": "WordPress 选项已保存。"
   },
   "m5": {
     "adv_title": "LiteHTTPD 高级安全与 AI 策略中心",
@@ -1113,6 +1154,51 @@
     "tool_logs_desc": "实时 SSE 访问日志、错误日志与安全事件流",
     "tool_settings_desc": "面板设置、MFA 双因素认证、PAT 令牌与 S3/R2 配置",
     "tool_node_desc": "Node.js 进程运行环境与本地端口反向代理",
-    "tool_git_desc": "Git Webhook 自动部署与分支同步"
+    "tool_git_desc": "Git Webhook 自动部署与分支同步",
+    "tab_audit": "审计与任务",
+    "tool_audit_desc": "Ed25519 防篡改审计链校验、锚点与持久化任务队列",
+    "tool_cdn_desc": "源站 LSCache 刷新、Cloudflare 边缘缓存与缓存规则"
+  },
+  "site_dashboard": {
+    "multiphp_title": "MultiPHP 运行时",
+    "php_switch_btn": "切换版本",
+    "php_verify_btn": "校验 INI",
+    "php_switched": "站点 PHP 版本已切换至 {v}。",
+    "php_ini_ok": "PHP INI 安全配置校验通过。",
+    "php_ini_warn": "PHP INI 校验返回告警。",
+    "limits_title": "资源限额与磁盘配额",
+    "cpu_max": "CPU 配额（µs/100ms）",
+    "memory_mb": "内存上限（MB）",
+    "pids_max": "最大进程数",
+    "disk_mb": "磁盘配额（MB）",
+    "limits_save_btn": "应用限额",
+    "limits_saved": "站点 cgroup v2 与磁盘配额已更新。"
+  },
+  "audit_jobs": {
+    "title": "审计链与任务中心",
+    "subtitle": "Ed25519 防篡改审计日志链、签名锚点与持久化后台任务队列。",
+    "verify_btn": "校验审计链",
+    "checkpoint_btn": "创建签名锚点",
+    "chain_valid": "哈希链校验通过",
+    "chain_broken": "完整性告警",
+    "entries_checked": "已校验 {n} 条记录",
+    "tab_logs": "审计日志",
+    "tab_checkpoints": "签名锚点",
+    "tab_jobs": "任务队列",
+    "search_placeholder": "按操作人、动作、目标筛选…",
+    "col_time": "时间",
+    "col_actor": "操作人",
+    "col_action": "动作",
+    "col_target": "目标",
+    "col_result": "结果",
+    "col_seq": "序号",
+    "col_hash": "根哈希",
+    "col_status": "状态",
+    "col_kind": "类型",
+    "col_error": "错误信息",
+    "empty": "没有匹配的审计记录。",
+    "no_checkpoints": "尚未创建任何签名锚点。",
+    "no_jobs": "暂无任务记录。",
+    "checkpoint_created": "已生成新的 Ed25519 审计锚点。"
   }
 }

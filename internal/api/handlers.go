@@ -909,7 +909,7 @@ func (s *Server) handleTrashEmpty(w http.ResponseWriter, r *http.Request) {
 // --- PHP ---
 
 func (s *Server) handlePHPVersions(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireAdmin(w, r); !ok {
+	if _, _, ok := s.requireAuth(w, r); !ok {
 		return
 	}
 	vs, err := s.deps.PHP.ListVersions(r.Context())

@@ -90,7 +90,7 @@
                   </div>
                   <div style="flex: 1;">
                     <label class="form-label">{{ $t('server.fw_comment_label') }}</label>
-                    <input v-model="newComment" type="text" class="input" maxlength="64" placeholder="ör. node-app" />
+                    <input v-model="newComment" type="text" class="input" maxlength="64" placeholder="e.g. node-app" />
                   </div>
                   <button class="btn" @click="addRule" :disabled="fwBusy || !newPort">{{ fwBusy ? $t('server.fw_adding') : $t('server.fw_add') }}</button>
                   <button class="btn btn-secondary" @click="showAddRule = false">{{ $t('server.fw_cancel') }}</button>
@@ -104,6 +104,7 @@
             <h2>{{ $t('server.ssh_title') }}</h2>
             <div class="alert warn text-sm" style="margin-bottom: 16px;">
               <strong>{{ $t('server.warning_prefix') }}</strong> {{ $t('server.ssh_warn') }}
+              <div style="margin-top: 6px; opacity: 0.9;">{{ $t('server.deadman_note') }}</div>
             </div>
             <div style="display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap;">
               <div>
@@ -167,6 +168,48 @@
             <div class="info-row"><span class="muted text-sm">Panel Port</span><strong>{{ currentPort }}</strong></div>
             <div class="info-row"><span class="muted text-sm">Firewall</span><strong>firewalld (nftables)</strong></div>
           </div>
+
+          <!-- Signed RPM Upgrade Center (M6-2) -->
+          <div class="card">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+              <h2 style="margin: 0;">{{ $t('server.upgrade_title') }}</h2>
+              <button class="btn btn-sm" :disabled="upgradeChecking" @click="checkUpgrade">
+                {{ upgradeChecking ? $t('common.loading') : $t('server.upgrade_check_btn') }}
+              </button>
+            </div>
+            <div v-if="upgradeStatus" class="text-sm">
+              <div class="info-row">
+                <span class="muted">{{ $t('server.upgrade_current') }}</span>
+                <strong class="mono">{{ upgradeStatus.version || 'v2' }}</strong>
+              </div>
+              <div class="info-row">
+                <span class="muted">{{ $t('server.upgrade_state') }}</span>
+                <span class="badge" :class="upgradeStatus.needs_recovery ? 'err' : 'ok'">
+                  {{ upgradeStatus.state || 'idle' }}
+                </span>
+              </div>
+              <div v-if="upgradeStatus.needs_recovery" class="alert error text-sm" style="margin-top: 10px;">
+                {{ $t('server.upgrade_recovery_warn') }}
+              </div>
+              <div v-if="upgradeCheck" class="alert text-sm" :class="upgradeCheck.update_available ? 'warn' : 'ok'" style="margin-top: 10px;">
+                <template v-if="upgradeCheck.update_available">
+                  {{ $t('server.upgrade_available', { ver: upgradeCheck.available_version }) }}
+                </template>
+                <template v-else-if="upgradeCheck.supported === false">
+                  {{ upgradeCheck.reason || $t('server.upgrade_unsupported') }}
+                </template>
+                <template v-else>
+                  {{ $t('server.upgrade_up_to_date') }}
+                </template>
+              </div>
+              <div style="margin-top: 10px;">
+                <div class="muted" style="font-size: 11px; margin-bottom: 4px;">{{ $t('server.upgrade_cli_hint') }}</div>
+                <code class="mono" style="display: block; padding: 8px 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 11.5px;">
+                  {{ upgradeStatus.cli_command || 'sudo llstack-ctl upgrade --from-repo' }}
+                </code>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -175,13 +218,19 @@
 
 <script setup>
 import { ref, onMounted, onUnmounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import Layout from '../components/Layout.vue'
 import { api } from '../api'
+
+const { t } = useI18n()
 
 const loading  = ref(true)
 const loadError = ref('')
 const metrics  = ref(null)
 const services = ref(null)
+const upgradeStatus = ref(null)
+const upgradeCheck = ref(null)
+const upgradeChecking = ref(false)
 const currentHost = window.location.hostname
 const currentPort = window.location.port || (window.location.protocol === 'https:' ? '443' : '80')
 let timer      = null
@@ -241,7 +290,7 @@ async function loadFirewall() {
 
 async function addRule() {
   if (!newPort.value || newPort.value < 1 || newPort.value > 65535) {
-    alert('Geçerli bir port girin (1-65535)')
+    alert(t('server.err_invalid_port'))
     return
   }
   fwBusy.value = true
@@ -255,14 +304,14 @@ async function addRule() {
     newComment.value = ''
     await loadFirewall()
   } catch (e) {
-    alert('Hata: ' + e.message)
+    alert(t('server.err_prefix') + e.message)
   } finally {
     fwBusy.value = false
   }
 }
 
 async function deleteRule(rule) {
-  if (!confirm(`${rule.proto.toUpperCase()} port ${rule.port} kapatılsın mı?`)) return
+  if (!confirm(t('server.confirm_close_port', { proto: rule.proto.toUpperCase(), port: rule.port }))) return
   fwBusy.value = true
   try {
     await api('/server/firewall', {
@@ -271,18 +320,18 @@ async function deleteRule(rule) {
     })
     await loadFirewall()
   } catch (e) {
-    alert('Hata: ' + e.message)
+    alert(t('server.err_prefix') + e.message)
   } finally {
     fwBusy.value = false
   }
 }
 
 async function restartService(name) {
-  if (!confirm(`${name} servisi yeniden başlatılsın mı?`)) return
+  if (!confirm(t('server.confirm_restart_svc', { name }))) return
   try {
     await api('/server/action', { method: 'POST', body: { action: 'restart', target: name } })
     await loadData()
-  } catch (e) { alert('Hata: ' + e.message) }
+  } catch (e) { alert(t('server.err_prefix') + e.message) }
 }
 
 async function toggleFail2ban(currentStatus) {
@@ -290,12 +339,12 @@ async function toggleFail2ban(currentStatus) {
   try {
     await api('/server/action', { method: 'POST', body: { action, target: 'fail2ban' } })
     await loadData()
-  } catch (e) { alert('Hata: ' + e.message) }
+  } catch (e) { alert(t('server.err_prefix') + e.message) }
 }
 
 async function changeSSHPort() {
   if (!sshNewPort.value) return
-  if (!confirm(`SSH portu ${sshOldPort.value} → ${sshNewPort.value} olarak değiştirilsin mi?\n\nİşlem sonrası yeni portla (${sshNewPort.value}) bağlanmanız gerekecek!`)) return
+  if (!confirm(t('server.confirm_ssh_port', { old: sshOldPort.value, next: sshNewPort.value }))) return
   sshBusy.value = true
   sshMsg.value  = ''
   try {
@@ -304,13 +353,13 @@ async function changeSSHPort() {
       body: { new_port: sshNewPort.value, old_port: sshOldPort.value }
     })
     sshOk.value  = true
-    sshMsg.value = `✅ SSH port updated to ${sshNewPort.value}. Reconnect via: ssh root@${currentHost} -p ${sshNewPort.value}`
+    sshMsg.value = t('server.ssh_updated', { port: sshNewPort.value, host: currentHost })
     sshOldPort.value = sshNewPort.value
     sshNewPort.value = null
     await loadFirewall()
   } catch (e) {
     sshOk.value  = false
-    sshMsg.value = 'Hata: ' + e.message
+    sshMsg.value = t('server.err_prefix') + e.message
   } finally {
     sshBusy.value = false
   }
@@ -318,7 +367,7 @@ async function changeSSHPort() {
 
 async function changePanelPort() {
   if (!panelNewPort.value) return
-  if (!confirm(`Change panel port to ${panelNewPort.value}?\n\nNew URL: ${window.location.protocol}//${currentHost}:${panelNewPort.value}`)) return
+  if (!confirm(t('server.confirm_panel_port', { port: panelNewPort.value, proto: window.location.protocol, host: currentHost }))) return
   panelBusy.value = true
   panelMsg.value  = ''
   try {
@@ -327,19 +376,39 @@ async function changePanelPort() {
       body: { new_port: panelNewPort.value }
     })
     panelOk.value  = true
-    panelMsg.value = `✅ Panel port updated. Open: ${window.location.protocol}//${currentHost}:${panelNewPort.value}`
+    panelMsg.value = t('server.panel_updated', { port: panelNewPort.value, proto: window.location.protocol, host: currentHost })
     panelNewPort.value = null
   } catch (e) {
     panelOk.value  = false
-    panelMsg.value = 'Hata: ' + e.message
+    panelMsg.value = t('server.err_prefix') + e.message
   } finally {
     panelBusy.value = false
+  }
+}
+
+async function loadUpgradeStatus() {
+  try {
+    upgradeStatus.value = await api('/upgrade/status')
+  } catch {
+    // non-fatal
+  }
+}
+
+async function checkUpgrade() {
+  upgradeChecking.value = true
+  try {
+    upgradeCheck.value = await api('/upgrade/check')
+  } catch (e) {
+    upgradeCheck.value = { supported: false, reason: e.message }
+  } finally {
+    upgradeChecking.value = false
   }
 }
 
 onMounted(() => {
   loadData()
   loadFirewall()
+  loadUpgradeStatus()
   timer = setInterval(loadData, 5000)
 })
 

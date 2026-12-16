@@ -359,7 +359,17 @@
     "selected": "selected",
     "site": "Site",
     "size": "Size",
-    "upload": "Upload"
+    "upload": "Upload",
+    "symlink_btn": "Symlink",
+    "symlink_target_prompt": "Target path (relative to site root):",
+    "symlink_link_prompt": "New symlink name:",
+    "symlink_created": "Symlink created.",
+    "empty_trash_btn": "Empty Trash",
+    "empty_trash_confirm": "Permanently empty this site's trash?",
+    "trash_emptied": "Site trash emptied.",
+    "abort_upload_btn": "Abort Upload",
+    "upload_aborted": "Upload aborted.",
+    "bulk_delete_confirm": "Delete {n} selected items?"
   },
   "gitdeploy": {
     "active_title": "Git Deployment Active",
@@ -579,7 +589,8 @@
     "users": "Users",
     "wordpress": "WordPress Toolkit",
     "terminal": "Web Terminal",
-    "whm": "Host WHM Directory"
+    "whm": "Host WHM Directory",
+    "audit": "Audit & Jobs"
   },
   "nodejs": {
     "app_name_label": "App Name",
@@ -697,7 +708,25 @@
     "warning_prefix": "Warning:",
     "restart": "Restart",
     "enable": "Enable",
-    "disable": "Disable"
+    "disable": "Disable",
+    "deadman_note": "Keep an active SSH session open when changing ports or firewall rules to prevent lockout.",
+    "upgrade_title": "Signed RPM Upgrade Center",
+    "upgrade_check_btn": "Check Updates",
+    "upgrade_current": "Installed Version",
+    "upgrade_state": "Upgrade State",
+    "upgrade_recovery_warn": "Interrupted upgrade detected. Run llstack-ctl upgrade --recover on the host.",
+    "upgrade_available": "GPG-signed update available: {ver}",
+    "upgrade_up_to_date": "System is up to date.",
+    "upgrade_unsupported": "DNF update check unavailable in this environment.",
+    "upgrade_cli_hint": "Atomic GPG-verified host upgrade command:",
+    "err_invalid_port": "Enter a valid port (1–65535).",
+    "err_prefix": "Error: ",
+    "confirm_close_port": "Close {proto} port {port}?",
+    "confirm_restart_svc": "Restart service {name}?",
+    "confirm_ssh_port": "Change SSH port {old} -> {next}? You will need to reconnect on port {next}.",
+    "ssh_updated": "SSH port updated to {port}. Reconnect via: ssh root@{host} -p {port}",
+    "confirm_panel_port": "Change panel port to {port}? New URL: {proto}//{host}:{port}",
+    "panel_updated": "Panel port updated. Open: {proto}//{host}:{port}"
   },
   "settings": {
     "captcha_recaptcha": "Google reCAPTCHA (v2/v3)",
@@ -853,7 +882,14 @@
     "on": "On",
     "site": "Site",
     "valid_from": "Valid From",
-    "valid_to": "Valid To"
+    "valid_to": "Valid To",
+    "renew_now": "Renew Now",
+    "renew_success": "Certificate renewed successfully.",
+    "acme_rotate_title": "ACME Account Key Rotation",
+    "acme_rotate_desc": "Rotate the server-wide Let's Encrypt ACME account private key (admin only).",
+    "acme_rotate_btn": "Rotate ACME Key",
+    "acme_rotate_confirm": "Rotate the ACME account key? Existing certificates remain valid.",
+    "acme_rotate_success": "ACME account key rotated."
   },
   "staging": {
     "active_staging": "Active Staging",
@@ -980,7 +1016,12 @@
     "vuln_db_entries": "indexed advisories",
     "vuln_db_heading": "Wordfence Intelligence v2 CVE Database",
     "vuln_synced": "Wordfence CVE database synced ({count} advisories).",
-    "working": "Working…"
+    "working": "Working…",
+    "global_instances_title": "Server-Wide WordPress Instances",
+    "tab_options": "wp_options",
+    "options_title": "Core WordPress Options (wp_options)",
+    "options_empty": "No editable options returned.",
+    "options_saved": "WordPress options saved."
   },
   "m5": {
     "adv_title": "LiteHTTPD Advanced Security & AI Policy Center",
@@ -1113,6 +1154,51 @@
     "tool_logs_desc": "Real-time SSE access, error, and security log streams",
     "tool_settings_desc": "Panel settings, MFA, PAT tokens & S3/R2 defaults",
     "tool_node_desc": "Node.js process runtime and local port reverse proxy",
-    "tool_git_desc": "Git webhook auto-deploy and branch sync"
+    "tool_git_desc": "Git webhook auto-deploy and branch sync",
+    "tab_audit": "Audit & Jobs",
+    "tool_audit_desc": "Ed25519 hash-chain verification, checkpoints & job queue",
+    "tool_cdn_desc": "Origin LSCache purge, Cloudflare edge cache & rules"
+  },
+  "site_dashboard": {
+    "multiphp_title": "MultiPHP Runtime",
+    "php_switch_btn": "Switch",
+    "php_verify_btn": "Verify INI",
+    "php_switched": "Switched site PHP version to {v}.",
+    "php_ini_ok": "PHP INI verification passed.",
+    "php_ini_warn": "PHP INI verification reported warnings.",
+    "limits_title": "Resource Limits & Quota",
+    "cpu_max": "CPU Quota (µs/100ms)",
+    "memory_mb": "Memory Max (MB)",
+    "pids_max": "Max PIDs",
+    "disk_mb": "Disk Quota (MB)",
+    "limits_save_btn": "Apply Limits",
+    "limits_saved": "Site cgroup v2 & quota limits updated."
+  },
+  "audit_jobs": {
+    "title": "Audit Chain & Durable Jobs",
+    "subtitle": "Ed25519 tamper-evident audit ledger, external checkpoints, and persistent job queue.",
+    "verify_btn": "Verify Chain",
+    "checkpoint_btn": "Create Checkpoint",
+    "chain_valid": "Chain Verified",
+    "chain_broken": "Integrity Alert",
+    "entries_checked": "{n} entries verified",
+    "tab_logs": "Audit Logs",
+    "tab_checkpoints": "Checkpoints",
+    "tab_jobs": "Job Queue",
+    "search_placeholder": "Filter by actor, action, target…",
+    "col_time": "Time",
+    "col_actor": "Actor",
+    "col_action": "Action",
+    "col_target": "Target",
+    "col_result": "Result",
+    "col_seq": "Sequence",
+    "col_hash": "Root Hash",
+    "col_status": "Status",
+    "col_kind": "Kind",
+    "col_error": "Error",
+    "empty": "No matching audit entries.",
+    "no_checkpoints": "No checkpoints anchored yet.",
+    "no_jobs": "No jobs recorded.",
+    "checkpoint_created": "Signed audit checkpoint anchored."
   }
 }

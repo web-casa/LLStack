@@ -20,6 +20,7 @@ const routes = [
   { path: '/backups', component: () => import('./views/Backups.vue') },
   { path: '/cloudflare', component: () => import('./views/Cloudflare.vue') },
   { path: '/drift', component: () => import('./views/Drift.vue'), meta: { admin: true } },
+  { path: '/audit', component: () => import('./views/AuditJobs.vue'), meta: { admin: true } },
   { path: '/settings', component: () => import('./views/Settings.vue') },
   { path: '/server/dashboard', component: () => import('./views/ServerDashboard.vue'), meta: { admin: true } },
   { path: '/sites/:id/dashboard', component: () => import('./views/SiteDashboard.vue') },

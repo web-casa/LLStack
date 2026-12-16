@@ -36,6 +36,34 @@
         </div>
       </div>
 
+      <!-- Admin Global WordPress Fleet Overview -->
+      <div class="card" v-if="isAdmin && allInstances.length">
+        <div class="row" style="justify-content: space-between; align-items: center; margin-bottom: 10px;">
+          <h2 style="margin: 0">{{ $t('wp_toolkit.global_instances_title') }} ({{ allInstances.length }})</h2>
+          <button class="btn btn-sm" @click="loadGlobalInstances">{{ $t('common.refresh') }}</button>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>{{ $t('sites.domain') }}</th>
+              <th>{{ $t('wp_toolkit.kpi_version') }}</th>
+              <th>{{ $t('wp_toolkit.kpi_redis_cache') }}</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="inst in allInstances" :key="inst.site_id">
+              <td class="mono">{{ inst.site_id }}</td>
+              <td>{{ inst.wp_version || '-' }}</td>
+              <td><span class="badge" :class="inst.redis_cache_configured ? 'ok' : 'warn'">{{ inst.redis_cache_configured ? $t('wp_toolkit.enabled') : $t('wp_toolkit.disabled') }}</span></td>
+              <td style="text-align: right;">
+                <button class="btn btn-sm" @click="selectedSite = inst.site_id">{{ $t('sites.manage') }}</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
       <div v-if="!selectedSite" class="card empty-box">
         <p class="muted">{{ $t('wp_toolkit.no_site') }}</p>
       </div>
@@ -103,7 +131,27 @@
             <button class="tab-btn" :class="{ active: subTab === 'policy' }" @click="subTab = 'policy'">
               {{ $t('wp_toolkit.tab_policy') }}
             </button>
+            <button class="tab-btn" :class="{ active: subTab === 'options' }" @click="openOptionsTab">
+              {{ $t('wp_toolkit.tab_options') }}
+            </button>
           </div>
+
+          <section v-if="subTab === 'options'" class="card">
+            <div class="row" style="justify-content: space-between; align-items: center; margin-bottom: 12px;">
+              <h2 style="margin: 0">{{ $t('wp_toolkit.options_title') }}</h2>
+              <button class="btn btn-sm primary" :disabled="savingOptions" @click="saveOptions">
+                {{ savingOptions ? $t('common.loading') : $t('common.save') }}
+              </button>
+            </div>
+            <div v-if="optionsLoading" class="muted">{{ $t('common.loading') }}</div>
+            <div v-else class="form-grid">
+              <div v-for="(val, key) in wpOptions" :key="key">
+                <label class="mono">{{ key }}</label>
+                <input v-model="wpOptions[key]" type="text" />
+              </div>
+              <div v-if="!Object.keys(wpOptions).length" class="muted">{{ $t('wp_toolkit.options_empty') }}</div>
+            </div>
+          </section>
 
           <!-- Sub-Tab 1: 10-Point Security Posture & CVEs -->
           <section v-if="subTab === 'security'">
@@ -287,14 +335,18 @@ import { useI18n } from 'vue-i18n'
 import Layout from '../components/Layout.vue'
 import { api } from '../api'
 import { useAuth } from '../stores/auth'
+import { useSiteContext } from '../composables/useSiteContext'
 
 const { t } = useI18n()
 const auth = useAuth()
 const isAdmin = computed(() => auth.user?.role === 'admin')
 
-const sites = ref([])
-const selectedSite = ref('')
+const { sites, siteId: selectedSite, init: initSiteContext } = useSiteContext(() => onSiteChange())
 const subTab = ref('security')
+const allInstances = ref([])
+const wpOptions = ref({})
+const optionsLoading = ref(false)
+const savingOptions = ref(false)
 const error = ref('')
 const notice = ref('')
 const busy = ref(false)
@@ -530,15 +582,48 @@ async function mutateTheme(slug, action) {
   }
 }
 
-onMounted(async () => {
-  await loadVulnStatus()
+async function loadGlobalInstances() {
+  if (!isAdmin.value) return
   try {
-    const list = await api.get('/sites')
-    sites.value = Array.isArray(list) ? list : []
-    if (sites.value.length > 0) {
-      selectedSite.value = sites.value[0].id
-      await runScan()
-    }
+    const res = await api.get('/wordpress/instances')
+    allInstances.value = Array.isArray(res?.instances) ? res.instances : []
+  } catch {
+    allInstances.value = []
+  }
+}
+
+async function openOptionsTab() {
+  subTab.value = 'options'
+  if (!selectedSite.value) return
+  optionsLoading.value = true
+  try {
+    const res = await api.get(`/sites/${selectedSite.value}/wordpress/options`)
+    wpOptions.value = { ...(res?.options || {}) }
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    optionsLoading.value = false
+  }
+}
+
+async function saveOptions() {
+  if (!selectedSite.value) return
+  savingOptions.value = true
+  clearBanners()
+  try {
+    await api.patch(`/sites/${selectedSite.value}/wordpress/options`, { options: wpOptions.value })
+    notice.value = t('wp_toolkit.options_saved')
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    savingOptions.value = false
+  }
+}
+
+onMounted(async () => {
+  await Promise.all([loadVulnStatus(), loadGlobalInstances()])
+  try {
+    await initSiteContext()
   } catch (e) {
     error.value = e.message
   }

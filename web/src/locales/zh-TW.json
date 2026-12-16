@@ -359,7 +359,17 @@
     "selected": "項已選",
     "site": "站點",
     "size": "大小",
-    "upload": "上傳"
+    "upload": "上傳",
+    "symlink_btn": "符號連結",
+    "symlink_target_prompt": "目標路徑（相對站點根目錄）：",
+    "symlink_link_prompt": "新建符號連結名稱：",
+    "symlink_created": "符號連結已建立。",
+    "empty_trash_btn": "清空垃圾桶",
+    "empty_trash_confirm": "確認永久清空目前站點垃圾桶？",
+    "trash_emptied": "站點垃圾桶已清空。",
+    "abort_upload_btn": "中止上傳",
+    "upload_aborted": "上傳已中止。",
+    "bulk_delete_confirm": "確認刪除已選取的 {n} 個項目？"
   },
   "gitdeploy": {
     "active_title": "Git 自動部署已啟用",
@@ -579,7 +589,8 @@
     "users": "使用者管理",
     "wordpress": "WordPress 工具箱",
     "terminal": "沙箱終端機",
-    "whm": "管理員 WHM 目錄"
+    "whm": "管理員 WHM 目錄",
+    "audit": "稽核與任務"
   },
   "nodejs": {
     "app_name_label": "應用程式名稱",
@@ -697,7 +708,25 @@
     "warning_prefix": "注意：",
     "restart": "重啟",
     "enable": "啟用",
-    "disable": "停用"
+    "disable": "停用",
+    "deadman_note": "變更 SSH 連接埠或防火牆規則前，請保持一個既有 SSH 工作階段連線以防誤鎖死。",
+    "upgrade_title": "簽章 RPM 升級中心",
+    "upgrade_check_btn": "檢查更新",
+    "upgrade_current": "目前版本",
+    "upgrade_state": "升級狀態",
+    "upgrade_recovery_warn": "偵測到上次升級異常中斷，請在主機執行 llstack-ctl upgrade --recover。",
+    "upgrade_available": "發現 GPG 簽章新版本：{ver}",
+    "upgrade_up_to_date": "目前已是最新版本。",
+    "upgrade_unsupported": "目前執行環境暫不支援 DNF 更新偵測。",
+    "upgrade_cli_hint": "主機原子簽章升級指令：",
+    "err_invalid_port": "請輸入有效連接埠號（1–65535）。",
+    "err_prefix": "錯誤：",
+    "confirm_close_port": "確認關閉 {proto} 連接埠 {port}？",
+    "confirm_restart_svc": "確認重新啟動服務 {name}？",
+    "confirm_ssh_port": "確認將 SSH 連接埠從 {old} 變更為 {next}？後續需透過連接埠 {next} 重新連線。",
+    "ssh_updated": "SSH 連接埠已更新為 {port}。重連指令：ssh root@{host} -p {port}",
+    "confirm_panel_port": "確認將面板連接埠變更為 {port}？新位址：{proto}//{host}:{port}",
+    "panel_updated": "面板連接埠已更新，請開啟：{proto}//{host}:{port}"
   },
   "settings": {
     "captcha_recaptcha": "Google reCAPTCHA (v2/v3)",
@@ -853,7 +882,14 @@
     "on": "開啟",
     "site": "站點",
     "valid_from": "生效時間",
-    "valid_to": "到期時間"
+    "valid_to": "到期時間",
+    "renew_now": "立即續簽",
+    "renew_success": "憑證續簽成功。",
+    "acme_rotate_title": "ACME 帳戶金鑰輪替",
+    "acme_rotate_desc": "輪替全伺服器 Let's Encrypt ACME 帳戶私鑰（僅限管理員）。",
+    "acme_rotate_btn": "輪替 ACME 金鑰",
+    "acme_rotate_confirm": "確認輪替 ACME 帳戶金鑰？既有憑證仍維持有效。",
+    "acme_rotate_success": "ACME 帳戶金鑰已輪替。"
   },
   "staging": {
     "active_staging": "已啟用的預發佈環境",
@@ -980,7 +1016,12 @@
     "vuln_db_entries": "筆已索引漏洞情資",
     "vuln_db_heading": "Wordfence Intelligence v2 CVE 漏洞庫",
     "vuln_synced": "Wordfence CVE 漏洞庫已同步（共 {count} 筆）。",
-    "working": "執行中…"
+    "working": "執行中…",
+    "global_instances_title": "全站 WordPress 執行個體總覽",
+    "tab_options": "核心選項",
+    "options_title": "WordPress 核心設定（wp_options）",
+    "options_empty": "暫無可編輯的選項。",
+    "options_saved": "WordPress 選項已儲存。"
   },
   "m5": {
     "adv_title": "LiteHTTPD 進階安全與 AI 策略中心",
@@ -1113,6 +1154,51 @@
     "tool_logs_desc": "即時 SSE 存取日誌、錯誤日誌與安全事件串流",
     "tool_settings_desc": "面板設定、MFA 雙因素驗證、PAT 權杖與 S3/R2 設定",
     "tool_node_desc": "Node.js 處理程序執行環境與本機連接埠反向代理",
-    "tool_git_desc": "Git Webhook 自動部署與分支同步"
+    "tool_git_desc": "Git Webhook 自動部署與分支同步",
+    "tab_audit": "稽核與任務",
+    "tool_audit_desc": "Ed25519 防竄改稽核鏈驗證、錨點與持久化任務佇列",
+    "tool_cdn_desc": "源站 LSCache 清除、Cloudflare 邊緣快取與快取規則"
+  },
+  "site_dashboard": {
+    "multiphp_title": "MultiPHP 執行環境",
+    "php_switch_btn": "切換版本",
+    "php_verify_btn": "驗證 INI",
+    "php_switched": "站點 PHP 版本已切換至 {v}。",
+    "php_ini_ok": "PHP INI 安全設定驗證通過。",
+    "php_ini_warn": "PHP INI 驗證回報警示。",
+    "limits_title": "資源限額與磁碟配額",
+    "cpu_max": "CPU 配額（µs/100ms）",
+    "memory_mb": "記憶體上限（MB）",
+    "pids_max": "最大行程數",
+    "disk_mb": "磁碟配額（MB）",
+    "limits_save_btn": "套用限額",
+    "limits_saved": "站點 cgroup v2 與磁碟配額已更新。"
+  },
+  "audit_jobs": {
+    "title": "稽核鏈與任務中心",
+    "subtitle": "Ed25519 防竄改稽核日誌鏈、簽章錨點與持久化背景任務佇列。",
+    "verify_btn": "驗證稽核鏈",
+    "checkpoint_btn": "建立簽章錨點",
+    "chain_valid": "雜湊鏈驗證通過",
+    "chain_broken": "完整性警示",
+    "entries_checked": "已驗證 {n} 筆記錄",
+    "tab_logs": "稽核日誌",
+    "tab_checkpoints": "簽章錨點",
+    "tab_jobs": "任務佇列",
+    "search_placeholder": "依操作者、動作、目標篩選…",
+    "col_time": "時間",
+    "col_actor": "操作者",
+    "col_action": "動作",
+    "col_target": "目標",
+    "col_result": "結果",
+    "col_seq": "序號",
+    "col_hash": "根雜湊",
+    "col_status": "狀態",
+    "col_kind": "類型",
+    "col_error": "錯誤訊息",
+    "empty": "沒有相符的稽核記錄。",
+    "no_checkpoints": "尚未建立任何簽章錨點。",
+    "no_jobs": "暫無任務記錄。",
+    "checkpoint_created": "已產生新的 Ed25519 稽核錨點。"
   }
 }

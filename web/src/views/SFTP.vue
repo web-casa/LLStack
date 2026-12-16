@@ -56,20 +56,18 @@
 
 <script setup>
 import { onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
 import Layout from '../components/Layout.vue'
 import { api } from '../api'
 import { useAuth } from '../stores/auth'
 import { useI18n } from 'vue-i18n'
+import { useSiteContext } from '../composables/useSiteContext'
 
 const { t } = useI18n()
 const auth = useAuth()
-const route = useRoute()
 const hostName = window.location.hostname
 const sftpPort = ref(auth.user?.sftp_port || 2222)
 
-const sites = ref([])
-const siteId = ref('')
+const { sites, siteId, init: initSiteContext } = useSiteContext(() => loadAccounts())
 const accounts = ref([])
 const newUser = ref('')
 const newPubkey = ref('')
@@ -80,16 +78,7 @@ let loadSeq = 0
 
 onMounted(async () => {
   try {
-    const raw = await api('/sites')
-    sites.value = raw || []
-    if (sites.value.length) {
-      const qSite = typeof route.query.site === 'string' ? route.query.site : ''
-      const matched = qSite && sites.value.find(s => s.id === qSite)
-      if (matched) {
-        siteId.value = matched.id
-        await loadAccounts()
-      }
-    }
+    await initSiteContext()
   } catch (e) {
     error.value = e.message
   }

@@ -116,7 +116,7 @@ func New(deps Deps) *Server {
 		deps:             deps,
 		mux:              http.NewServeMux(),
 		throttle:         newLoginThrottle(5, 15*time.Minute),
-		trustedProxies:   parseTrustedProxies(deps.Cfg),
+		trustedProxies:   parseTrustedProxies(deps.Cfg, deps.Log),
 		webhookLastRun:   make(map[string]time.Time),
 		webhookSeenDeliv: make(map[string]time.Time),
 	}
@@ -124,7 +124,7 @@ func New(deps Deps) *Server {
 	return s
 }
 
-func parseTrustedProxies(cfg *config.Config) []netip.Prefix {
+func parseTrustedProxies(cfg *config.Config, log *slog.Logger) []netip.Prefix {
 	var raw []string
 	if cfg != nil && len(cfg.Listen.TrustedProxies) > 0 {
 		raw = cfg.Listen.TrustedProxies
@@ -140,9 +140,13 @@ func parseTrustedProxies(cfg *config.Config) []netip.Prefix {
 		if strings.Contains(entry, "/") {
 			if p, err := netip.ParsePrefix(entry); err == nil {
 				out = append(out, p)
+			} else if log != nil {
+				log.Warn("ignoring invalid trusted_proxies CIDR entry", "entry", entry, "error", err)
 			}
 		} else if a, err := netip.ParseAddr(entry); err == nil {
 			out = append(out, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
+		} else if log != nil {
+			log.Warn("ignoring invalid trusted_proxies IP entry", "entry", entry, "error", err)
 		}
 	}
 	return out
@@ -283,9 +287,9 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/drift/repair", s.handleDriftRepair)
 	m.HandleFunc("PUT /api/v1/drift/auto-repair", s.handleDriftAutoRepair)
 
-	// Güncelleme merkezi (W14).
-	// Legacy unsigned binary self-update (/api/v1/update/*) was retired in v2.0;
-	// EL9/EL10 upgrades use GPG-signed RPM packages via /api/v1/upgrade/* and llstack-upgrade.service.
+	// Güncelleme merkezi (W14 / M6-2): GPG-signed RPM status & read-only repo check.
+	m.HandleFunc("GET /api/v1/upgrade/status", s.handleUpgradeStatus)
+	m.HandleFunc("GET /api/v1/upgrade/check", s.handleUpgradeCheck)
 
 	// Cron yönetimi (systemd slice-isolated timers).
 	m.HandleFunc("GET /api/v1/sites/{id}/crons", s.handleCronList)

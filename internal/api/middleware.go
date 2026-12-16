@@ -37,6 +37,10 @@ func (s *Server) requestIDMiddleware(next http.Handler) http.Handler {
 			rid = auth.NewRequestID()
 		}
 		w.Header().Set("X-Request-ID", rid)
+		// Baseline browser defense-in-depth headers on all panel & API responses.
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		ctx := context.WithValue(r.Context(), ctxRequestID, rid)
 		ctx = audit.ContextWithRequestID(ctx, rid)
 		ctx = context.WithValue(ctx, ctxClientIP, s.resolveClientIP(r))

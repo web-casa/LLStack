@@ -230,14 +230,13 @@ import Layout from '../components/Layout.vue'
 import { api } from '../api'
 import { useI18n } from 'vue-i18n'
 import { useAuth } from '../stores/auth'
+import { useSiteContext } from '../composables/useSiteContext'
 
 const { t } = useI18n()
-const route = useRoute()
 const auth = useAuth()
 const isAdmin = computed(() => auth.user?.role === 'admin')
 
-const sites = ref([])
-const siteId = ref('')
+const { sites, siteId, init: initSiteContext } = useSiteContext(() => load())
 const kind = ref('files')
 const storage = ref('local')
 const backups = ref([])
@@ -412,14 +411,7 @@ async function saveSiteSchedule() {
 onMounted(async () => {
   await loadSigningKey()
   try {
-    const list = await api('/sites')
-    sites.value = Array.isArray(list) ? list : []
-    if (sites.value.length) {
-      const qSite = typeof route.query.site === 'string' ? route.query.site : ''
-      const matched = qSite && sites.value.find(s => s.id === qSite)
-      siteId.value = matched ? matched.id : sites.value[0].id
-      await load()
-    }
+    await initSiteContext()
   } catch (e) {
     error.value = e.message
   }

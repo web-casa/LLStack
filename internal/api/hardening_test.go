@@ -446,10 +446,11 @@ func TestZCodeP02LargeUploadChunkAndSettingsGuards(t *testing.T) {
 		t.Fatalf("duplicate zone_id on zsite02 expected 409, got %d", stCode)
 	}
 
-	// 6. Z-S2-P1-7: CDN origin purge returns honest 501 Not Implemented.
+	// 6. M6-2: CDN origin purge now delegates to llstack-priv lscache.purge;
+	// when Priv is nil (unit test server without helper), it honestly returns 503 Service Unavailable.
 	stCode, _ = c.post("/api/v1/sites/zsite01/cdn/purge", map[string]any{"purge_all": true}, true)
-	if stCode != http.StatusNotImplemented {
-		t.Fatalf("cdn origin purge expected 501, got %d", stCode)
+	if stCode != http.StatusServiceUnavailable {
+		t.Fatalf("cdn origin purge without priv helper expected 503, got %d", stCode)
 	}
 
 	// 7. Z-S2-P1-6: secret-free site webhook route POST /api/v1/sites/{id}/webhooks/git.

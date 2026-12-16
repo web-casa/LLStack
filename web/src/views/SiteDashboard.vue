@@ -97,6 +97,14 @@
             </div>
           </router-link>
 
+          <router-link :to="'/sites/' + site.id + '/cdn'" class="tool-card">
+            <FluentIcon name="valkey" :size="32" :alt="$t('cdn.cdn_management')" />
+            <div class="tool-meta">
+              <h3>{{ $t('cdn.cdn_management') }}</h3>
+              <p class="muted text-sm">{{ $t('a03.tool_cdn_desc') }}</p>
+            </div>
+          </router-link>
+
           <router-link :to="'/cron?site=' + site.id" class="tool-card">
             <FluentIcon name="quota" :size="32" :alt="$t('menu.cron')" />
             <div class="tool-meta">
@@ -106,8 +114,58 @@
           </router-link>
         </div>
 
-        <!-- Right Column: Subdomains -->
+        <!-- Right Column: MultiPHP, Resource Limits & Subdomains -->
         <div class="subdomains-col">
+          <!-- MultiPHP Switcher & Verify INI -->
+          <div class="card" v-if="site.app_type !== 'nodejs'">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+              <h3 style="margin: 0">{{ $t('site_dashboard.multiphp_title') }}</h3>
+              <span class="badge ok mono">PHP {{ selectedPhp || site.php_version || '8.5' }}</span>
+            </div>
+            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+              <select v-model="selectedPhp" style="flex: 1; min-width: 120px;">
+                <option v-for="v in phpVersions" :key="v" :value="v">PHP {{ v }}</option>
+              </select>
+              <button type="button" class="btn primary btn-sm" :disabled="phpBusy || !selectedPhp" @click="switchPhp">
+                {{ $t('site_dashboard.php_switch_btn') }}
+              </button>
+              <button type="button" class="btn btn-sm" :disabled="phpBusy" @click="verifyPhpIni">
+                {{ $t('site_dashboard.php_verify_btn') }}
+              </button>
+            </div>
+            <div v-if="phpNotice" class="alert ok text-sm" style="margin-top: 10px;">{{ phpNotice }}</div>
+          </div>
+
+          <!-- Resource Limits (cgroup v2 + XFS Quota) -->
+          <div class="card">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+              <h3 style="margin: 0">{{ $t('site_dashboard.limits_title') }}</h3>
+              <span v-if="quotaInfo" class="badge mono">{{ quotaInfo.filesystem || 'XFS' }}</span>
+            </div>
+            <div class="limits-grid">
+              <div>
+                <label class="text-sm muted">{{ $t('site_dashboard.cpu_max') }}</label>
+                <input v-model="limitsForm.cpu_max" type="text" class="mono" placeholder="100000" />
+              </div>
+              <div>
+                <label class="text-sm muted">{{ $t('site_dashboard.memory_mb') }}</label>
+                <input v-model.number="limitsForm.memory_mb" type="number" min="128" max="65536" />
+              </div>
+              <div>
+                <label class="text-sm muted">{{ $t('site_dashboard.pids_max') }}</label>
+                <input v-model.number="limitsForm.pids_max" type="number" min="16" max="4096" />
+              </div>
+              <div>
+                <label class="text-sm muted">{{ $t('site_dashboard.disk_mb') }}</label>
+                <input v-model.number="limitsForm.disk_mb" type="number" min="100" max="1048576" />
+              </div>
+            </div>
+            <button type="button" class="btn primary btn-sm" style="margin-top: 12px;" :disabled="limitsBusy" @click="saveLimits">
+              {{ limitsBusy ? $t('common.loading') : $t('site_dashboard.limits_save_btn') }}
+            </button>
+            <div v-if="limitsNotice" class="alert ok text-sm" style="margin-top: 10px;">{{ limitsNotice }}</div>
+          </div>
+
           <div class="card">
             <h3>{{ $t('sites.subdomains_title') }}</h3>
             <p class="muted text-sm" style="margin-bottom: 12px;">{{ $t('sites.subdomains_desc') }}</p>
@@ -134,15 +192,20 @@
 </template>
 
 <script setup>
-import { ref, onMounted, watch } from 'vue'
+import { computed, ref, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import Layout from '../components/Layout.vue'
 import FluentIcon from '../components/FluentIcon.vue'
 import { useWorkspace } from '../stores/workspace'
+import { useAuth } from '../stores/auth'
 import { api } from '../api'
 
+const { t } = useI18n()
 const route = useRoute()
 const workspace = useWorkspace()
+const auth = useAuth()
+const isAdmin = computed(() => auth.user?.role === 'admin' || auth.user?.role_id === 1)
 const siteId = ref(route.params.id)
 
 const site = ref(null)
@@ -151,21 +214,102 @@ const newSubdomain = ref('')
 const busy = ref(false)
 const error = ref('')
 
+// MultiPHP & Limits
+const phpVersions = ref(['8.5', '8.4', '8.3', '8.2'])
+const selectedPhp = ref('8.5')
+const phpBusy = ref(false)
+const phpNotice = ref('')
+const quotaInfo = ref(null)
+const limitsBusy = ref(false)
+const limitsNotice = ref('')
+const limitsForm = ref({ cpu_max: '100000', memory_mb: 1024, pids_max: 256, disk_mb: 5120 })
+
 async function loadData() {
   error.value = ''
+  phpNotice.value = ''
+  limitsNotice.value = ''
   try {
-    const allSites = await api('/sites')
+    const [allSites, vs] = await Promise.all([
+      api('/sites'),
+      api('/php/versions').catch(() => null),
+    ])
+    if (Array.isArray(vs) && vs.length) {
+      phpVersions.value = vs.map((v) => (typeof v === 'string' ? v : v.version || v.id)).filter(Boolean)
+    }
     workspace.sites = Array.isArray(allSites) ? allSites : []
     workspace.loaded = true
     site.value = workspace.sites.find((s) => String(s.id) === String(siteId.value)) || null
     if (site.value) {
       workspace.selectSite(site.value.id)
+      selectedPhp.value = site.value.php_version || phpVersions.value[0] || '8.5'
       subdomains.value = workspace.sites.filter(
         (s) => String(s.id) !== String(siteId.value) && s.name.endsWith('.' + site.value.name),
       )
     }
+    if (isAdmin.value) {
+      quotaInfo.value = await api('/system/quota').catch(() => null)
+    }
   } catch (err) {
     error.value = err?.message || 'Failed to load site'
+  }
+}
+
+async function switchPhp() {
+  if (!site.value || !selectedPhp.value) return
+  phpBusy.value = true
+  error.value = ''
+  phpNotice.value = ''
+  try {
+    await api(`/sites/${site.value.id}/php/switch`, { method: 'POST', body: { version: selectedPhp.value } })
+    phpNotice.value = t('site_dashboard.php_switched', { v: selectedPhp.value })
+    await loadData()
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    phpBusy.value = false
+  }
+}
+
+async function verifyPhpIni() {
+  if (!site.value) return
+  phpBusy.value = true
+  error.value = ''
+  phpNotice.value = ''
+  try {
+    const res = await api(`/sites/${site.value.id}/php/verify-ini`, { method: 'POST', body: {} })
+    phpNotice.value = res?.ok === false
+      ? t('site_dashboard.php_ini_warn')
+      : t('site_dashboard.php_ini_ok')
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    phpBusy.value = false
+  }
+}
+
+async function saveLimits() {
+  if (!site.value) return
+  limitsBusy.value = true
+  error.value = ''
+  limitsNotice.value = ''
+  try {
+    const memBytes = Math.max(128, Number(limitsForm.value.memory_mb) || 1024) * 1024 * 1024
+    await api(`/sites/${site.value.id}/limits`, {
+      method: 'PUT',
+      body: {
+        cpu_max: String(limitsForm.value.cpu_max || '100000'),
+        memory_max: memBytes,
+        memory_high: Math.floor(memBytes * 0.75),
+        pids_max: Math.max(16, Number(limitsForm.value.pids_max) || 256),
+        disk_mb: Math.max(100, Number(limitsForm.value.disk_mb) || 5120),
+        inodes: 200000,
+      },
+    })
+    limitsNotice.value = t('site_dashboard.limits_saved')
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    limitsBusy.value = false
   }
 }
 
@@ -262,6 +406,12 @@ onMounted(loadData)
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.limits-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
 }
 
 .sub-row {

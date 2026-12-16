@@ -105,11 +105,10 @@ import { useRoute } from 'vue-router'
 import Layout from '../components/Layout.vue'
 import { api } from '../api'
 import { useI18n } from 'vue-i18n'
+import { useSiteContext } from '../composables/useSiteContext'
 
 const { t } = useI18n()
-const route = useRoute()
-const sites = ref([])
-const selectedSite = ref('')
+const { sites, siteId: selectedSite, init: initSiteContext } = useSiteContext(() => loadSecurity())
 const currentProfile = ref('minimal')
 const profiles = ref([])
 const wafEnabled = ref(false)
@@ -128,13 +127,7 @@ let loadSeq = 0
 
 async function fetchSites() {
   try {
-    sites.value = await api('/sites')
-    if (sites.value.length > 0) {
-      const qSite = typeof route.query.site === 'string' ? route.query.site : ''
-      const matched = qSite && sites.value.find(s => s.id === qSite)
-      selectedSite.value = matched ? matched.id : sites.value[0].id
-      await loadSecurity()
-    }
+    await initSiteContext()
   } catch (err) {
     console.error(t('security.fetch_sites_error'), err)
   }

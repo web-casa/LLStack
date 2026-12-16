@@ -31,11 +31,14 @@
           </div>
         </div>
 
-        <div class="row" style="border-top: 1px solid var(--border); padding-top: 14px;">
+        <div class="row" style="border-top: 1px solid var(--border); padding-top: 14px; flex-wrap: wrap; gap: 8px;">
           <button class="btn" @click="promptMkdir">+ {{ $t('files.folder') }}</button>
           <button class="btn" @click="promptNewFile">+ {{ $t('filemanager.new_file') }}</button>
+          <button class="btn" @click="promptSymlink">{{ $t('files.symlink_btn') }}</button>
+          <button class="btn danger" @click="emptyTrash">{{ $t('files.empty_trash_btn') }}</button>
           <div class="spacer"></div>
-          <button class="btn primary" @click="uploadInput.click()">↑ {{ $t('files.upload') }}</button>
+          <button v-if="activeUploadId" class="btn danger" @click="abortUpload">{{ $t('files.abort_upload_btn') }}</button>
+          <button class="btn primary" :disabled="Boolean(activeUploadId)" @click="uploadInput.click()">↑ {{ $t('files.upload') }}</button>
           <input ref="uploadInput" type="file" multiple style="display: none" @change="upload" />
         </div>
       </div>
@@ -113,11 +116,11 @@
 
 <script setup>
 import { nextTick, onBeforeUnmount, onMounted, ref, computed, watch } from 'vue'
-import { useRoute } from 'vue-router'
 import Layout from '../components/Layout.vue'
 import { api, b64decode, b64encode } from '../api'
 import { useI18n } from 'vue-i18n'
 import { useTheme } from '../stores/theme'
+import { useSiteContext } from '../composables/useSiteContext'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -143,8 +146,10 @@ const allSelected = computed({
 })
 
 
-const sites = ref([])
-const siteId = ref('')
+const { sites, siteId, init: initSiteContext } = useSiteContext(() => {
+  path.value = ''
+  loadDir()
+})
 const path = ref('')
 const entries = ref([])
 const error = ref('')
@@ -152,6 +157,8 @@ const notice = ref('')
 const loading = ref(false)
 const dragOver = ref(false)
 const uploadInput = ref(null)
+const activeUploadId = ref('')
+let uploadAborted = false
 
 const editing = ref(null)
 const editorEl = ref(null)
@@ -183,13 +190,7 @@ function humanSize(n) {
 let dirSeq = 0
 
 async function loadSites() {
-  sites.value = await api('/sites')
-  if (sites.value.length) {
-    const qSite = typeof route.query.site === 'string' ? route.query.site : ''
-    const matched = qSite && sites.value.find(s => s.id === qSite)
-    siteId.value = matched ? matched.id : sites.value[0].id
-    await loadDir()
-  }
+  await initSiteContext()
 }
 
 async function loadDir() {
@@ -352,23 +353,77 @@ async function sha256Hex(buf) {
 
 async function processUpload(file) {
   error.value = ''
+  uploadAborted = false
+  let uploadId = ''
   try {
     const init = await api('/upload/init', {
       method: 'POST',
       body: { site_id: siteId.value, dir: path.value, file_name: file.name, total_size: file.size },
     })
+    uploadId = init.upload_id
+    activeUploadId.value = uploadId
     const chunkSize = 4 * 1024 * 1024
     for (let i = 0; i < file.size; i += chunkSize) {
+      if (uploadAborted) return
       const chunk = file.slice(i, i + chunkSize)
       const buf = await chunk.arrayBuffer()
       const hash = await sha256Hex(buf)
+      if (uploadAborted) return
       await api('/upload/chunk', {
         method: 'POST',
-        body: { upload_id: init.upload_id, index: i / chunkSize, data_b64: bufToBase64(buf), sha256: hash },
+        body: { upload_id: uploadId, index: i / chunkSize, data_b64: bufToBase64(buf), sha256: hash },
       })
     }
-    await api('/upload/finalize', { method: 'POST', body: { upload_id: init.upload_id } })
+    if (uploadAborted) return
+    await api('/upload/finalize', { method: 'POST', body: { upload_id: uploadId } })
     notice.value = t('filemanager.uploaded_successfully', { name: file.name })
+  } catch (e) {
+    if (!uploadAborted) error.value = e.message
+  } finally {
+    if (activeUploadId.value === uploadId) activeUploadId.value = ''
+  }
+}
+
+async function abortUpload() {
+  if (!activeUploadId.value) return
+  uploadAborted = true
+  const uid = activeUploadId.value
+  activeUploadId.value = ''
+  try {
+    await api('/upload/abort', { method: 'POST', body: { upload_id: uid } })
+    notice.value = t('files.upload_aborted')
+  } catch (e) {
+    error.value = e.message
+  }
+}
+
+async function promptSymlink() {
+  if (!siteId.value) return
+  const target = prompt(t('files.symlink_target_prompt'))
+  if (!target) return
+  const linkName = prompt(t('files.symlink_link_prompt'))
+  if (!linkName) return
+  error.value = ''
+  notice.value = ''
+  try {
+    await api(`/sites/${siteId.value}/files/symlink`, {
+      method: 'POST',
+      body: { target: target.trim(), link: getRelPath(linkName.trim()) },
+    })
+    notice.value = t('files.symlink_created')
+    await loadDir()
+  } catch (e) {
+    error.value = e.message
+  }
+}
+
+async function emptyTrash() {
+  if (!siteId.value || !confirm(t('files.empty_trash_confirm'))) return
+  error.value = ''
+  notice.value = ''
+  try {
+    await api(`/sites/${siteId.value}/trash/empty`, { method: 'POST', body: {} })
+    notice.value = t('files.trash_emptied')
   } catch (e) {
     error.value = e.message
   }
@@ -453,7 +508,7 @@ async function remove(relPath) {
 
 async function bulkRemove() {
   if (!selected.value.length) return
-  if (!confirm(`Seçili ${selected.value.length} öğeyi silmek istediğinize emin misiniz?`)) return
+  if (!confirm(t('files.bulk_delete_confirm', { n: selected.value.length }))) return
   try {
     await api(`/sites/${siteId.value}/files/delete`, { method: 'POST', body: { paths: selected.value } })
     selected.value = []

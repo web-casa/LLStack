@@ -227,16 +227,13 @@
 
 <script setup>
 import { onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
 import Layout from '../components/Layout.vue'
 import { api } from '../api'
 import { useI18n } from 'vue-i18n'
+import { useSiteContext } from '../composables/useSiteContext'
 
 const { t } = useI18n()
-const route = useRoute()
-
-const sites = ref([])
-const siteId = ref('')
+const { sites, siteId, init: initSiteContext } = useSiteContext(() => loadAll())
 const engines = ref([])
 const selectedEngine = ref('mariadb')
 const dbs = ref([])
@@ -498,13 +495,7 @@ async function resetPw(u) {
 
 onMounted(async () => {
   await loadEngines()
-  sites.value = await api('/sites').catch(() => [])
-  if (sites.value.length) {
-    const qSite = typeof route.query.site === 'string' ? route.query.site : ''
-    const matched = qSite && sites.value.find(s => s.id === qSite)
-    siteId.value = matched ? matched.id : sites.value[0].id
-    await loadAll()
-  }
+  await initSiteContext()
 })
 </script>
 

@@ -106,6 +106,7 @@ import '@xterm/xterm/css/xterm.css'
 import Layout from '../components/Layout.vue'
 import { api } from '../api'
 import { useTheme } from '../stores/theme'
+import { useSiteContext } from '../composables/useSiteContext'
 
 const { t } = useI18n()
 const theme = useTheme()
@@ -127,8 +128,9 @@ const enabled = ref(false)
 const privateNetwork = ref(true)
 const toggling = ref(false)
 
-const sites = ref([])
-const selectedSite = ref('')
+const { sites, siteId: selectedSite, init: initSiteContext } = useSiteContext(() => {
+  if (connected.value) disconnect()
+})
 const sessions = ref([])
 const connecting = ref(false)
 const connected = ref(false)
@@ -145,16 +147,12 @@ let unmounted = false
 
 async function loadState() {
   try {
-    const [flags, siteList] = await Promise.all([
+    const [flags] = await Promise.all([
       api.get('/features/m5'),
-      api.get('/sites'),
+      initSiteContext(),
     ])
     enabled.value = Boolean(flags?.web_terminal)
     privateNetwork.value = flags?.web_terminal_private_network !== false
-    sites.value = Array.isArray(siteList) ? siteList : (siteList?.sites || [])
-    if (!selectedSite.value && sites.value.length) {
-      selectedSite.value = sites.value[0].id
-    }
     await loadSessions()
   } catch (e) {
     error.value = e.message

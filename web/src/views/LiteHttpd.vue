@@ -518,13 +518,13 @@ import Layout from '../components/Layout.vue'
 import LiteHttpdAdvancedSecurity from '../components/LiteHttpdAdvancedSecurity.vue'
 import { api } from '../api'
 import { useAuth } from '../stores/auth'
+import { useSiteContext } from '../composables/useSiteContext'
 
 const { t } = useI18n()
 const auth = useAuth()
 const isAdmin = computed(() => auth.user?.role === 'admin')
 
-const sites = ref([])
-const selectedSite = ref('')
+const { sites, siteId: selectedSite, init: initSiteContext } = useSiteContext(() => onSiteChange())
 const activeTab = ref('audit')
 const error = ref('')
 const notice = ref('')
@@ -695,13 +695,7 @@ function switchTab(tab) {
 
 async function fetchSites() {
   try {
-    const list = await api('/sites')
-    sites.value = Array.isArray(list) ? list : []
-    if (sites.value.length > 0) {
-      selectedSite.value = sites.value[0].id
-      explainForm.host = sites.value[0].name
-      await loadBotChallenge()
-    }
+    await initSiteContext()
   } catch (e) {
     error.value = e.message
   }

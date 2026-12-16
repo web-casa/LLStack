@@ -287,8 +287,17 @@ func (s *Server) handleGitWebhookSite(w http.ResponseWriter, r *http.Request) {
 // handleGitWebhook is the legacy path-secret webhook route (kept for backwards compatibility;
 // still requires X-Hub-Signature-256 or X-Gitlab-Token).
 func (s *Server) handleGitWebhook(w http.ResponseWriter, r *http.Request) {
+	// Rate-limit legacy path-secret endpoint by client IP to prevent O(N) secret-decryption CPU amplification.
+	ipKey := "git-legacy:" + clientIP(r)
+	if s.throttle != nil && !s.throttle.Check(ipKey) {
+		writeErr(w, http.StatusTooManyRequests, "too many webhook attempts; retry later")
+		return
+	}
 	secret := r.PathValue("secret")
 	if len(secret) < 16 {
+		if s.throttle != nil {
+			s.throttle.Record(ipKey)
+		}
 		writeErr(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -313,8 +322,14 @@ func (s *Server) handleGitWebhook(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if matched == nil {
+		if s.throttle != nil {
+			s.throttle.Record(ipKey)
+		}
 		writeErr(w, http.StatusForbidden, "forbidden")
 		return
+	}
+	if s.throttle != nil {
+		s.throttle.Reset(ipKey)
 	}
 	s.dispatchGitWebhook(w, r, matched, matchedSecret, body)
 }
@@ -340,6 +355,12 @@ func (s *Server) dispatchGitWebhook(w http.ResponseWriter, r *http.Request, g *s
 	deliveryID := strings.TrimSpace(r.Header.Get("X-GitHub-Delivery"))
 	if deliveryID == "" {
 		deliveryID = strings.TrimSpace(r.Header.Get("X-Gitlab-Event-UUID"))
+	}
+	// If provider delivery ID header is omitted, fall back to a deterministic body SHA-256 key
+	// so captured signed payloads cannot bypass deduplication simply by stripping the header.
+	if deliveryID == "" {
+		sum := sha256.Sum256(body)
+		deliveryID = "sha256:" + hex.EncodeToString(sum[:16])
 	}
 
 	s.webhookMu.Lock()

@@ -24,8 +24,13 @@
       </div>
 
       <div class="card" v-if="info && info.enabled">
-        <h2>{{ $t('ssl.active_cert') }}</h2>
-        <div style="background: var(--bg-body); padding: 16px; border-radius: var(--radius); font-size: 14px;">
+        <div class="row" style="justify-content: space-between; align-items: center; margin-bottom: 12px;">
+          <h2 style="margin: 0">{{ $t('ssl.active_cert') }}</h2>
+          <button class="btn btn-sm primary" :disabled="renewing" @click="renewNow">
+            {{ renewing ? $t('common.loading') : $t('ssl.renew_now') }}
+          </button>
+        </div>
+        <div style="background: var(--surface-2); padding: 16px; border-radius: var(--radius); font-size: 14px; border: 1px solid var(--border);">
           <p><strong>{{ $t('ssl.domain') }}:</strong> <span class="mono">{{ info.domain }}</span></p>
           <p><strong>{{ $t('ssl.issuer') }}:</strong> {{ info.issuer }}</p>
           <p><strong>{{ $t('ssl.valid_from') }}:</strong> {{ new Date(info.not_before).toLocaleString() }}</p>
@@ -35,6 +40,18 @@
               {{ info.auto_renew ? $t('ssl.on') : $t('ssl.off') }}
             </span>
           </p>
+        </div>
+      </div>
+
+      <div class="card" v-if="isAdmin">
+        <div class="row" style="justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+          <div>
+            <h2 style="margin: 0">{{ $t('ssl.acme_rotate_title') }}</h2>
+            <p class="muted text-sm" style="margin: 4px 0 0">{{ $t('ssl.acme_rotate_desc') }}</p>
+          </div>
+          <button class="btn danger" :disabled="rotatingAcme" @click="rotateAcmeAccount">
+            {{ rotatingAcme ? $t('common.loading') : $t('ssl.acme_rotate_btn') }}
+          </button>
         </div>
       </div>
 
@@ -51,22 +68,25 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, onMounted, ref } from 'vue'
 import Layout from '../components/Layout.vue'
 import { api } from '../api'
 import { useI18n } from 'vue-i18n'
+import { useAuth } from '../stores/auth'
+import { useSiteContext } from '../composables/useSiteContext'
 
 const { t } = useI18n()
-const route = useRoute()
+const auth = useAuth()
+const isAdmin = computed(() => auth.user?.role === 'admin' || auth.user?.role_id === 1)
 
-const sites = ref([])
-const siteId = ref('')
+const { sites, siteId, init: initSiteContext } = useSiteContext(() => loadInfo())
 const certPem = ref('')
 const keyPem = ref('')
 const error = ref('')
 const notice = ref('')
 const info = ref(null)
+const renewing = ref(false)
+const rotatingAcme = ref(false)
 
 let loadSeq = 0
 
@@ -127,13 +147,38 @@ async function installCustom() {
   }
 }
 
-onMounted(async () => {
-  sites.value = await api('/sites').catch(() => [])
-  if (sites.value.length) {
-    const qSite = typeof route.query.site === 'string' ? route.query.site : ''
-    const matched = qSite && sites.value.find(s => s.id === qSite)
-    siteId.value = matched ? matched.id : sites.value[0].id
+async function renewNow() {
+  if (!siteId.value) return
+  renewing.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    await api(`/sites/${siteId.value}/ssl/renew`, { method: 'POST', body: {} })
+    notice.value = t('ssl.renew_success')
     await loadInfo()
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    renewing.value = false
   }
+}
+
+async function rotateAcmeAccount() {
+  if (!confirm(t('ssl.acme_rotate_confirm'))) return
+  rotatingAcme.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    await api('/ssl/acme-account/rotate', { method: 'POST', body: {} })
+    notice.value = t('ssl.acme_rotate_success')
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    rotatingAcme.value = false
+  }
+}
+
+onMounted(async () => {
+  await initSiteContext()
 })
 </script>

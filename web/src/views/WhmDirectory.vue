@@ -166,6 +166,7 @@ const CATEGORIES = [
       { to: '/terminal', icon: 'terminal', titleKey: 'menu.terminal', descKey: 'a03.tool_terminal_desc' },
       { to: '/users', icon: 'alerts', titleKey: 'menu.users', descKey: 'a03.tool_users_desc' },
       { to: '/drift', icon: 'ssl', titleKey: 'a03.tab_drift', descKey: 'a03.tool_drift_desc' },
+      { to: '/audit', icon: 'alerts', titleKey: 'a03.tab_audit', descKey: 'a03.tool_audit_desc' },
       { to: '/logs', icon: 'terminal', titleKey: 'menu.logs', descKey: 'a03.tool_logs_desc' },
       { to: '/settings', icon: 'php', titleKey: 'menu.settings', descKey: 'a03.tool_settings_desc' },
     ],

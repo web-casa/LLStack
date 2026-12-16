@@ -12,12 +12,41 @@ import (
 // ─── OLS Cache Purge ─────────────────────────────────────────────────────────
 
 // POST /api/v1/sites/{id}/cdn/purge
-// LiteHTTPD/OLS origin cache purge is not yet wired to a live priv helper op; fail explicitly (501).
+// Purges per-site LiteHTTPD/LSCache origin cache directories safely via llstack-priv os.Root op.
 func (s *Server) handleCDNPurge(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireAdmin(w, r); !ok {
+	sess, ok := s.requireAdmin(w, r)
+	if !ok {
 		return
 	}
-	writeErr(w, http.StatusNotImplemented, "origin cache purge is not implemented in this release; use Cloudflare CDN purge or LiteHTTPD cache headers")
+	siteID := r.PathValue("id")
+	if !s.verifySiteExists(w, r, siteID) {
+		return
+	}
+	if s.deps.Priv == nil {
+		writeErr(w, http.StatusServiceUnavailable, "privileged helper unavailable; cannot purge origin LSCache")
+		return
+	}
+	res, err := s.deps.Priv.Call(r.Context(), "lscache.purge", map[string]any{"site": siteID})
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "origin cache purge failed: "+err.Error())
+		return
+	}
+	_ = s.deps.Store.InsertCDNStat(r.Context(), store.CDNStat{
+		SiteID: siteID, Source: "lscache", Purges: 1,
+	})
+	if s.deps.Audit != nil {
+		_ = s.deps.Audit.Write(r.Context(), audit.Event{
+			User:   sess.Username,
+			IP:     clientIP(r),
+			Action: "cdn.purge_origin",
+			Target: siteID,
+			Extra:  res,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status": "ok",
+		"result": res,
+	})
 }
 
 // POST /api/v1/sites/{id}/cdn/cf-purge

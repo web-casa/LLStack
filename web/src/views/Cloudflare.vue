@@ -386,14 +386,13 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import Layout from '../components/Layout.vue'
 import { api } from '../api'
+import { useSiteContext } from '../composables/useSiteContext'
 
-const route = useRoute()
 let cfLoadSeq = 0
 
 const notice = ref('')
 const error  = ref('')
-const sites  = ref([])
-const siteId = ref('')
+const { sites, siteId, init: initSiteContext } = useSiteContext(() => onSiteChange())
 const zones  = ref([])
 const saving = ref(false)
 const verifying = ref(false)
@@ -755,23 +754,11 @@ async function loadAnalytics(period) {
 // ── Mount ─────────────────────────────────────────────────────────────────────
 
 onMounted(async () => {
-  sites.value = await api('/sites').catch(() => [])
   await loadAccount()
   if (isConnected.value) {
     await loadZones()
   }
-  const initialId = (typeof route.params.id === 'string' && route.params.id) || (typeof route.query.site === 'string' && route.query.site) || ''
-  if (initialId && sites.value.some(s => s.id === initialId)) {
-    siteId.value = initialId
-    await onSiteChange()
-  }
-})
-
-watch(() => route.params.id, async (newId) => {
-  if (typeof newId === 'string' && newId && newId !== siteId.value && sites.value.some(s => s.id === newId)) {
-    siteId.value = newId
-    await onSiteChange()
-  }
+  await initSiteContext()
 })
 </script>
 
