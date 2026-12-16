@@ -186,8 +186,10 @@ import Layout from '../components/Layout.vue'
 import BackupModal from '../components/BackupModal.vue'
 import { api } from '../api'
 import { useI18n } from 'vue-i18n'
+import { useWorkspace } from '../stores/workspace'
 
 const { t } = useI18n()
+const workspace = useWorkspace()
 
 const sites = ref([])
 const error = ref('')
@@ -259,6 +261,8 @@ async function installWordpress() {
 async function load() {
   try {
     sites.value = await api('/sites')
+    workspace.sites = Array.isArray(sites.value) ? sites.value : []
+    workspace.loaded = true
   } catch (e) {
     error.value = e.message
   }

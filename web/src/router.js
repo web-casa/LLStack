@@ -4,6 +4,7 @@ import { useAuth } from './stores/auth'
 const routes = [
   { path: '/login', component: () => import('./views/Login.vue'), meta: { public: true } },
   { path: '/', component: () => import('./views/Dashboard.vue') },
+  { path: '/whm', component: () => import('./views/WhmDirectory.vue'), meta: { admin: true } },
   { path: '/sites', component: () => import('./views/Sites.vue') },
   { path: '/files', component: () => import('./views/FileManager.vue') },
   { path: '/databases', component: () => import('./views/Databases.vue') },

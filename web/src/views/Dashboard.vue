@@ -1,162 +1,196 @@
 <template>
   <Layout>
-    <div class="swiss-dash">
-      <!-- Top Header Strip -->
-      <div class="dash-bar">
-        <div class="dash-bar-l">
-          <h1>{{ $t('menu.home') }}</h1>
-          <span
-            v-if="health"
-            class="badge"
-            :class="health.overall ? 'ok' : 'warn'"
-          >
+    <div class="a03-dash">
+      <!-- Top Search & Primary Actions Bar (A03 Vercel Cloud Signature) -->
+      <div class="dash-toolbar">
+        <div class="search-wrap">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+          <input
+            v-model="siteFilter"
+            type="text"
+            class="dash-search"
+            :placeholder="$t('a03.dashboard_search_placeholder')"
+          />
+        </div>
+
+        <div class="toolbar-actions">
+          <span v-if="health" class="badge health-pill" :class="health.overall ? 'ok' : 'warn'">
             <span class="status-dot" :class="health.overall ? '' : 'warn'"></span>
             {{ health.overall ? $t('dashboard.all_systems_healthy') : $t('dashboard.system_attention_needed') }}
           </span>
-        </div>
-        <div class="dash-bar-r">
-          <span v-if="health?.checked_at" class="mono muted checked-ts">
-            {{ $t('dashboard.last_check') }}: {{ health.checked_at }}
-          </span>
-          <button type="button" class="btn btn-sm" @click="loadData">
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-4.5L3 9m0-5v5h5M4 13a8 8 0 0 0 14.5 4.5L21 15m0 5v-5h-5" /></svg>
+          <button type="button" class="btn" @click="loadData">
             {{ $t('common.refresh') }}
           </button>
+          <router-link to="/sites" class="btn primary">
+            + {{ $t('dashboard.new_site') }}
+          </router-link>
         </div>
       </div>
 
-      <div v-if="error" class="dash-alert-wrap">
-        <div class="alert error">{{ error }}</div>
-      </div>
+      <div v-if="error" class="alert error">{{ error }}</div>
 
-      <!-- Full-Bleed 5-Column Swiss Architectural Metric Ribbon -->
-      <section class="metrics-ribbon" aria-label="System Telemetry">
-        <div class="metric-cell">
-          <div class="metric-k mono">
-            <span>{{ $t('dashboard.cpu_usage') }}</span>
-            <span v-if="sysStats">{{ $t('dashboard.n_cores', { n: sysStats.cpu.cores }) }}</span>
-          </div>
-          <div class="metric-v mono tabular" :class="{ 'is-danger': sysStats && sysStats.cpu.usage > 80 }">
-            {{ sysStats ? `${sysStats.cpu.usage.toFixed(1)}%` : '—' }}
-          </div>
-          <div class="metric-bar">
-            <div
-              class="metric-fill"
-              :class="{ 'is-danger': sysStats && sysStats.cpu.usage > 80 }"
-              :style="{ width: sysStats ? `${Math.min(100, sysStats.cpu.usage)}%` : '0%' }"
-            ></div>
-          </div>
-        </div>
-
-        <div class="metric-cell">
-          <div class="metric-k mono">
-            <span>{{ $t('dashboard.ram_usage') }}</span>
-            <span v-if="sysStats" class="tabular">
-              {{ (sysStats.ram.used / 1024 / 1024 / 1024).toFixed(1) }} / {{ (sysStats.ram.total / 1024 / 1024 / 1024).toFixed(1) }} GB
+      <!-- 3-Column Cloud Project Cards (Sites Overview) -->
+      <section v-if="filteredSites.length" class="proj-grid" :aria-label="$t('menu.sites')">
+        <article
+          v-for="s in filteredSites"
+          :key="s.id"
+          class="proj-card"
+          :class="{ selected: activeSite && String(activeSite.id) === String(s.id) }"
+          @click="selectSite(s.id)"
+        >
+          <div class="proj-top">
+            <div class="proj-id">
+              <div class="proj-domain-row">
+                <span class="status-dot" :class="s.status === 'active' ? '' : 'warn'"></span>
+                <strong class="proj-domain">{{ s.name }}</strong>
+              </div>
+              <div class="mono muted proj-runtime">
+                {{ formatRuntime(s) }} · {{ s.linux_user || s.id }}
+              </div>
+            </div>
+            <span class="badge" :class="s.status === 'active' ? 'ok' : 'warn'">
+              {{ s.status }}
             </span>
           </div>
-          <div class="metric-v mono tabular" :class="{ 'is-danger': sysStats && sysStats.ram.usage > 80 }">
-            {{ sysStats ? `${sysStats.ram.usage.toFixed(1)}%` : '—' }}
-          </div>
-          <div class="metric-bar">
-            <div
-              class="metric-fill is-ok"
-              :class="{ 'is-danger': sysStats && sysStats.ram.usage > 80 }"
-              :style="{ width: sysStats ? `${Math.min(100, sysStats.ram.usage)}%` : '0%' }"
-            ></div>
-          </div>
-        </div>
 
-        <div class="metric-cell">
-          <div class="metric-k mono">
-            <span>{{ $t('dashboard.disk_usage') }}</span>
-            <span v-if="sysStats" class="tabular">
-              {{ (sysStats.disk.used / 1024 / 1024 / 1024).toFixed(1) }} / {{ (sysStats.disk.total / 1024 / 1024 / 1024).toFixed(1) }} GB
+          <div class="proj-meta mono">
+            <span class="proj-path" :title="s.home_dir">{{ s.home_dir || `/srv/llstack/sites/${s.id}` }}</span>
+          </div>
+
+          <div class="proj-foot">
+            <span class="mono muted">#{{ s.id }}</span>
+            <router-link
+              :to="`/sites/${s.id}/dashboard`"
+              class="proj-manage-link"
+              @click.stop="selectSite(s.id)"
+            >
+              {{ $t('sites.manage') }} →
+            </router-link>
+          </div>
+        </article>
+      </section>
+
+      <!-- Empty State / Onboarding Card when zero sites exist -->
+      <section v-else class="empty-sites-card">
+        <FluentIcon name="domains" :size="44" :alt="$t('menu.sites')" />
+        <div class="empty-sites-body">
+          <h2>{{ workspace.sites.length ? $t('a03.no_matching_sites') : $t('a03.onboarding_title') }}</h2>
+          <p class="muted">
+            {{ workspace.sites.length ? $t('a03.try_another_keyword') : $t('a03.onboarding_desc') }}
+          </p>
+        </div>
+        <router-link to="/sites" class="btn primary">+ {{ $t('dashboard.new_site') }}</router-link>
+      </section>
+
+      <!-- Active Site 3x3 Seamless Microsoft Fluent Color Workbench -->
+      <section class="detail-panel" :aria-label="$t('a03.site_workbench')">
+        <div class="dp-head">
+          <div class="dp-head-l">
+            <strong class="dp-title">
+              {{ activeSite ? `${activeSite.name} — ${$t('a03.site_workbench')}` : $t('a03.quick_workbench') }}
+            </strong>
+            <span v-if="activeSite" class="mono muted dp-sub">
+              {{ activeSite.home_dir }} · {{ activeSite.linux_user }}
             </span>
           </div>
-          <div class="metric-v mono tabular" :class="{ 'is-danger': sysStats && sysStats.disk.usage > 85 }">
-            {{ sysStats ? `${sysStats.disk.usage.toFixed(1)}%` : '—' }}
-          </div>
-          <div class="metric-bar">
-            <div
-              class="metric-fill"
-              :class="{ 'is-danger': sysStats && sysStats.disk.usage > 85 }"
-              :style="{ width: sysStats ? `${Math.min(100, sysStats.disk.usage)}%` : '0%' }"
-            ></div>
-          </div>
-        </div>
-
-        <div class="metric-cell">
-          <div class="metric-k mono">
-            <span>{{ $t('dashboard.site') }}</span>
-            <span>{{ $t('dashboard.open_drifts') }}: {{ status.open_drifts ?? 0 }}</span>
-          </div>
-          <div class="metric-v mono tabular">
-            {{ status.site_count ?? '—' }}
-          </div>
-          <div class="metric-sub mono">
-            <span class="status-dot" :class="(status.open_drifts ?? 0) > 0 ? 'err' : ''"></span>
-            <span>{{ (status.open_drifts ?? 0) > 0 ? `${status.open_drifts} drift` : '0 drift' }}</span>
+          <div class="dp-head-r">
+            <router-link to="/logs" class="btn btn-sm">{{ $t('menu.logs') }}</router-link>
+            <router-link
+              v-if="activeSite"
+              :to="`/sites/${activeSite.id}/dashboard`"
+              class="btn btn-sm primary"
+            >
+              {{ $t('a03.open_site_console') }} →
+            </router-link>
           </div>
         </div>
 
-        <div class="metric-cell metric-cell-stack">
-          <div class="metric-k mono">
-            <span>CORE STACK</span>
-            <span>EL9 / EL10</span>
-          </div>
-          <div class="stack-rows mono">
-            <div class="stack-row">
-              <span>LiteHTTPD</span>
-              <span :class="coreStackState.olsOk ? 'stack-ok' : 'stack-warn'">
-                <span class="status-dot" :class="coreStackState.olsOk ? '' : 'warn'"></span>
-                {{ coreStackState.olsOk ? $t('dashboard.status_active') : 'WARN' }}
-              </span>
+        <div class="dp-grid">
+          <router-link
+            v-for="tool in workbenchTools"
+            :key="tool.key"
+            :to="tool.to"
+            class="dp-cell"
+          >
+            <FluentIcon :name="tool.icon" :size="34" :alt="$t(tool.titleKey)" />
+            <div class="dp-cell-text">
+              <div class="dp-cell-title">{{ $t(tool.titleKey) }}</div>
+              <div class="dp-cell-desc">{{ $t(tool.descKey) }}</div>
             </div>
-            <div class="stack-row">
-              <span>MariaDB</span>
-              <span :class="coreStackState.dbOk ? 'stack-ok' : 'stack-warn'">
-                <span class="status-dot" :class="coreStackState.dbOk ? '' : 'warn'"></span>
-                {{ coreStackState.dbOk ? $t('dashboard.status_ready') : 'WARN' }}
-              </span>
-            </div>
-          </div>
+          </router-link>
         </div>
       </section>
 
-      <!-- Mid Split: Telemetry Chart + Daemon Health Matrix -->
-      <section class="mid-split">
-        <div class="pane pane-chart">
-          <div class="pane-head">
-            <div class="pane-title-wrap">
-              <h2 class="pane-title mono">{{ $t('dashboard.resource_usage_title') }}</h2>
-            </div>
-            <select v-model="selectedSiteId" @change="loadMetrics" class="site-select" aria-label="Select site">
-              <option v-for="s in sites" :key="s.id" :value="s.id">{{ s.name }}</option>
-              <option v-if="!sites.length" value="" disabled>{{ $t('dashboard.no_sites_found') }}</option>
-            </select>
+      <!-- Compact Host Telemetry Strip + Chart & Health Checks -->
+      <section class="telemetry-strip" :aria-label="$t('a03.host_telemetry')">
+        <div class="t-cell">
+          <div class="t-k mono">
+            <span>{{ $t('dashboard.cpu_usage') }}</span>
+            <span v-if="sysStats">{{ $t('dashboard.n_cores', { n: sysStats.cpu.cores }) }}</span>
           </div>
+          <div class="t-v mono tabular" :class="{ 'is-danger': sysStats && sysStats.cpu.usage > 80 }">
+            {{ sysStats ? `${sysStats.cpu.usage.toFixed(1)}%` : '—' }}
+          </div>
+        </div>
 
+        <div class="t-cell">
+          <div class="t-k mono">
+            <span>{{ $t('dashboard.ram_usage') }}</span>
+            <span v-if="sysStats">
+              {{ (sysStats.ram.used / 1024 / 1024 / 1024).toFixed(1) }}/{{ (sysStats.ram.total / 1024 / 1024 / 1024).toFixed(1) }}G
+            </span>
+          </div>
+          <div class="t-v mono tabular" :class="{ 'is-danger': sysStats && sysStats.ram.usage > 80 }">
+            {{ sysStats ? `${sysStats.ram.usage.toFixed(1)}%` : '—' }}
+          </div>
+        </div>
+
+        <div class="t-cell">
+          <div class="t-k mono">
+            <span>{{ $t('dashboard.disk_usage') }}</span>
+            <span v-if="sysStats">
+              {{ (sysStats.disk.used / 1024 / 1024 / 1024).toFixed(0) }}/{{ (sysStats.disk.total / 1024 / 1024 / 1024).toFixed(0) }}G
+            </span>
+          </div>
+          <div class="t-v mono tabular" :class="{ 'is-danger': sysStats && sysStats.disk.usage > 85 }">
+            {{ sysStats ? `${sysStats.disk.usage.toFixed(1)}%` : '—' }}
+          </div>
+        </div>
+
+        <div class="t-cell">
+          <div class="t-k mono">
+            <span>{{ $t('dashboard.site') }}</span>
+            <span>{{ $t('dashboard.open_drifts') }}: {{ status.open_drifts ?? 0 }}</span>
+          </div>
+          <div class="t-v mono tabular">{{ status.site_count ?? workspace.sites.length }}</div>
+        </div>
+      </section>
+
+      <section class="obs-split">
+        <div class="obs-card">
+          <div class="obs-hd">
+            <h2 class="mono">{{ $t('dashboard.resource_usage_title') }}</h2>
+            <span v-if="activeSite" class="mono muted text-sm">{{ activeSite.name }}</span>
+          </div>
           <div v-if="loadingMetrics" class="chart-empty mono muted">{{ $t('dashboard.loading') }}</div>
           <div v-else-if="chartData.labels && chartData.labels.length" class="chart-stage">
             <Line :key="theme.mode" :data="chartData" :options="chartOptions" />
           </div>
-          <div v-else class="chart-empty">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4" /></svg>
-            <span class="muted text-sm">{{ $t('dashboard.no_metrics_data') }}</span>
+          <div v-else class="chart-empty muted text-sm">
+            {{ $t('dashboard.no_metrics_data') }}
           </div>
         </div>
 
-        <div class="pane pane-health">
-          <div class="pane-head">
-            <h2 class="pane-title mono">
-              {{ health?.overall ? $t('dashboard.all_systems_healthy') : $t('dashboard.system_attention_needed') }}
-            </h2>
+        <div class="obs-card">
+          <div class="obs-hd">
+            <h2 class="mono">{{ $t('a03.daemon_health_title') }}</h2>
             <span v-if="health" class="badge" :class="health.overall ? 'ok' : 'warn'">
               {{ health.checks?.filter((c) => c.ok).length ?? 0 }} / {{ health.checks?.length ?? 0 }}
             </span>
           </div>
-
           <div v-if="health?.checks?.length" class="checks-list">
             <div v-for="c in health.checks" :key="c.name" class="check-row">
               <div class="check-top">
@@ -164,7 +198,7 @@
                   <span class="status-dot" :class="c.ok ? '' : 'warn'"></span>
                   <span class="check-label">{{ formatCheckName(c.name) }}</span>
                 </div>
-                <span class="badge check-badge" :class="c.ok ? 'ok' : 'warn'">
+                <span class="badge" :class="c.ok ? 'ok' : 'warn'">
                   {{ c.ok ? $t('dashboard.status_active') : 'WARN' }}
                 </span>
               </div>
@@ -176,32 +210,17 @@
           <div v-else class="chart-empty muted text-sm">{{ $t('dashboard.loading') }}</div>
         </div>
       </section>
-
-      <!-- Bottom Quick Actions Architectural Grid (6-cell 1px hairline matrix) -->
-      <section class="actions-section">
-        <div class="pane-head actions-head">
-          <h2 class="pane-title mono">{{ $t('dashboard.quick_actions') }}</h2>
-        </div>
-        <div class="actions-matrix">
-          <router-link v-for="act in quickActions" :key="act.to" class="action-cell" :to="act.to">
-            <div class="action-top">
-              <span class="action-ico" v-html="act.icon" aria-hidden="true"></span>
-              <svg class="action-arrow" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8" /></svg>
-            </div>
-            <strong class="action-title">{{ $t(act.titleKey) }}</strong>
-            <p class="action-desc">{{ $t(act.descKey) }}</p>
-          </router-link>
-        </div>
-      </section>
     </div>
   </Layout>
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Layout from '../components/Layout.vue'
+import FluentIcon from '../components/FluentIcon.vue'
 import { useTheme } from '../stores/theme'
+import { useWorkspace } from '../stores/workspace'
 import { api } from '../api'
 
 import {
@@ -212,257 +231,228 @@ import {
   LineElement,
   Title,
   Tooltip,
-  Legend,
   Filler,
 } from 'chart.js'
 import { Line } from 'vue-chartjs'
 
-ChartJS.register(
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  Title,
-  Tooltip,
-  Legend,
-  Filler,
-)
+ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Filler)
 
 const { t } = useI18n()
 const theme = useTheme()
+const workspace = useWorkspace()
 
+const siteFilter = ref('')
 const status = ref({})
 const health = ref(null)
 const sysStats = ref(null)
-
-const coreStackState = computed(() => {
-  const checks = health.value?.checks || []
-  if (!checks.length) return { olsOk: true, dbOk: true }
-  const ols = checks.find((c) => c.name === 'ols' || c.name === 'litehttpd')
-  const db = checks.find((c) => c.name === 'mariadb' || c.name === 'mysql')
-  return {
-    olsOk: ols ? !!ols.ok : true,
-    dbOk: db ? !!db.ok : true,
-  }
-})
 const error = ref('')
-let statsTimer = null
-
-const sites = ref([])
-const selectedSiteId = ref('')
 const loadingMetrics = ref(false)
 const rawMetrics = shallowRef([])
+let statsTimer = null
 
-const quickActions = [
-  {
-    to: '/sites',
-    titleKey: 'dashboard.new_site',
-    descKey: 'dashboard.site_domain_management',
-    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
-  },
-  {
-    to: '/files',
-    titleKey: 'dashboard.file_manager',
-    descKey: 'dashboard.file_manager_desc',
-    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4.6a2 2 0 0 1 1.4.6L12.6 7H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>',
-  },
-  {
-    to: '/logs',
-    titleKey: 'dashboard.live_logs',
-    descKey: 'dashboard.live_logs_desc',
-    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h11M4 18h14"/></svg>',
-  },
-  {
-    to: '/cron',
-    titleKey: 'dashboard.cron_jobs',
-    descKey: 'dashboard.cron_jobs_desc',
-    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
-  },
-  {
-    to: '/security',
-    titleKey: 'dashboard.security_profile',
-    descKey: 'dashboard.security_profile_desc',
-    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4.5 6v5.5c0 5 3.3 8.8 7.5 10 4.2-1.2 7.5-5 7.5-10V6L12 3Z"/><path d="m9 12.2 2 2 4.2-4.4"/></svg>',
-  },
-  {
-    to: '/drift',
-    titleKey: 'dashboard.drift_scan',
-    descKey: 'dashboard.drift_scan_desc',
-    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
-  },
-]
+const activeSite = computed(() => workspace.activeSite)
+
+const filteredSites = computed(() => {
+  const q = siteFilter.value.trim().toLowerCase()
+  if (!q) return workspace.sites
+  return workspace.sites.filter((s) =>
+    [s.name, s.id, s.linux_user, s.app_type, s.home_dir, s.status]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase()
+      .includes(q),
+  )
+})
+
+const workbenchTools = computed(() => {
+  const sid = activeSite.value?.id
+  const q = sid ? `?site=${encodeURIComponent(sid)}` : ''
+  return [
+    {
+      key: 'domains',
+      icon: 'domains',
+      to: sid ? `/sites/${sid}/dashboard` : '/sites',
+      titleKey: 'menu.sites',
+      descKey: 'a03.tool_sites_desc',
+    },
+    {
+      key: 'files',
+      icon: 'files',
+      to: `/files${q}`,
+      titleKey: 'menu.files',
+      descKey: 'a03.tool_files_desc',
+    },
+    {
+      key: 'database',
+      icon: 'database',
+      to: `/databases${q}`,
+      titleKey: 'menu.databases',
+      descKey: 'a03.tool_db_desc',
+    },
+    {
+      key: 'wordpress',
+      icon: 'wordpress',
+      to: `/wordpress${q}`,
+      titleKey: 'menu.wordpress',
+      descKey: 'a03.tool_wp_desc',
+    },
+    {
+      key: 'ssl',
+      icon: 'ssl',
+      to: `/ssl${q}`,
+      titleKey: 'menu.ssl',
+      descKey: 'a03.tool_ssl_desc',
+    },
+    {
+      key: 'litehttpd',
+      icon: 'litehttpd',
+      to: `/litehttpd${q}`,
+      titleKey: 'menu.litehttpd',
+      descKey: 'a03.tool_litehttpd_desc',
+    },
+    {
+      key: 'backup',
+      icon: 'backup',
+      to: `/backups${q}`,
+      titleKey: 'menu.backups',
+      descKey: 'a03.tool_backup_desc',
+    },
+    {
+      key: 'sftp',
+      icon: 'php',
+      to: `/sftp${q}`,
+      titleKey: 'menu.sftp',
+      descKey: 'a03.tool_sftp_desc',
+    },
+    {
+      key: 'security',
+      icon: 'alerts',
+      to: `/security${q}`,
+      titleKey: 'menu.security',
+      descKey: 'a03.tool_security_desc',
+    },
+  ]
+})
+
+function formatRuntime(site) {
+  const app = (site?.app_type || 'php').toLowerCase()
+  if (app === 'nodejs') return 'Node.js'
+  if (app === 'static') return 'Static'
+  return 'PHP LSAPI'
+}
+
+function selectSite(id) {
+  workspace.selectSite(id)
+}
+
+function formatCheckName(name) {
+  const key = `dashboard.check_${name}`
+  const translated = t(key)
+  return translated === key ? name : translated
+}
 
 const chartData = computed(() => {
-  const list = rawMetrics.value
-  if (!list || !list.length) return {}
-  const dark = theme.isDark
-  const inkLine = dark ? '#fafafa' : '#09090b'
-  const inkFill = dark ? 'rgba(250, 250, 250, 0.08)' : 'rgba(9, 9, 11, 0.06)'
-  const emeraldLine = dark ? '#34d399' : '#059669'
-
-  const labels = []
-  const cpuData = []
-  const memData = []
-  for (const m of list) {
-    const date = new Date(m.ts)
-    labels.push(date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))
-    cpuData.push(m.cpu_pct)
-    memData.push(m.mem_mb)
-  }
-
+  const list = rawMetrics.value || []
+  if (!list.length) return { labels: [], datasets: [] }
+  const isDark = theme.isDark
+  const stroke = isDark ? '#34d399' : '#059669'
+  const fill = isDark ? 'rgba(52, 211, 153, 0.12)' : 'rgba(5, 150, 105, 0.09)'
   return {
-    labels,
+    labels: list.map((m) => (m.collected_at || m.ts || '').slice(11, 16) || '—'),
     datasets: [
       {
-        label: t('dashboard.cpu_usage'),
-        data: cpuData,
-        borderColor: inkLine,
-        backgroundColor: inkFill,
-        borderWidth: 2,
-        yAxisID: 'y',
-        tension: 0.35,
-        fill: true,
-        pointRadius: 2,
-        pointHoverRadius: 5,
-      },
-      {
         label: t('dashboard.ram_usage'),
-        data: memData,
-        borderColor: emeraldLine,
-        backgroundColor: 'transparent',
-        borderWidth: 2,
-        yAxisID: 'y1',
-        tension: 0.35,
-        pointRadius: 2,
-        pointHoverRadius: 5,
+        data: list.map((m) => Number(((m.mem_bytes || m.memory_bytes || 0) / 1024 / 1024).toFixed(1))),
+        borderColor: stroke,
+        backgroundColor: fill,
+        borderWidth: 1.8,
+        pointRadius: 0,
+        tension: 0.3,
+        fill: true,
       },
     ],
   }
 })
 
 const chartOptions = computed(() => {
-  const dark = theme.isDark
-  const gridColor = dark ? '#222227' : '#e4e4e7'
-  const tickColor = dark ? '#8b8b95' : '#71717a'
+  const isDark = theme.isDark
+  const grid = isDark ? '#222226' : '#e4e4e7'
+  const tick = isDark ? '#8a8a93' : '#71717a'
   return {
     responsive: true,
     maintainAspectRatio: false,
-    interaction: { mode: 'index', intersect: false },
+    plugins: { legend: { display: false } },
     scales: {
-      x: {
-        grid: { color: gridColor, drawTicks: false },
-        ticks: { color: tickColor, font: { family: "'JetBrains Mono Variable', monospace", size: 10.5 } },
-      },
-      y: {
-        type: 'linear',
-        display: true,
-        position: 'left',
-        title: { display: true, text: t('dashboard.cpu_axis_label'), color: tickColor },
-        min: 0,
-        max: 100,
-        grid: { color: gridColor },
-        ticks: { color: tickColor, font: { family: "'JetBrains Mono Variable', monospace", size: 10.5 } },
-      },
-      y1: {
-        type: 'linear',
-        display: true,
-        position: 'right',
-        title: { display: true, text: t('dashboard.ram_axis_label'), color: tickColor },
-        min: 0,
-        grid: { drawOnChartArea: false },
-        ticks: { color: tickColor, font: { family: "'JetBrains Mono Variable', monospace", size: 10.5 } },
-      },
-    },
-    plugins: {
-      legend: {
-        position: 'top',
-        labels: { color: tickColor, boxWidth: 10, usePointStyle: true },
-      },
-      tooltip: {
-        backgroundColor: dark ? '#18181b' : '#09090b',
-        titleColor: '#fafafa',
-        bodyColor: '#e4e4e7',
-        borderColor: dark ? '#3f3f46' : '#27272a',
-        borderWidth: 1,
-        callbacks: {
-          label(context) {
-            let label = context.dataset.label || ''
-            if (label) label += ': '
-            if (context.parsed.y !== null) {
-              label += context.parsed.y.toFixed(2)
-              label += context.dataset.yAxisID === 'y' ? '%' : ' MB'
-            }
-            return label
-          },
-        },
-      },
+      x: { grid: { display: false }, ticks: { color: tick, maxTicksLimit: 8 } },
+      y: { grid: { color: grid }, ticks: { color: tick } },
     },
   }
 })
 
-function formatCheckName(name) {
-  if (name === 'sqlite') return t('dashboard.check_sqlite')
-  if (name === 'mariadb') return t('dashboard.check_mariadb')
-  if (name === 'ols') return t('dashboard.check_ols')
-  if (name === 'ssl_certs') return t('dashboard.check_ssl_certs')
-  return name
-}
-
-async function loadMetrics() {
-  if (!selectedSiteId.value) return
+async function loadMetrics(siteId) {
+  if (!siteId) {
+    rawMetrics.value = []
+    return
+  }
   loadingMetrics.value = true
   try {
-    const metrics = await api(`/sites/${selectedSiteId.value}/metrics?hours=24`)
-    rawMetrics.value = Array.isArray(metrics) ? metrics : []
-  } catch (e) {
-    console.error('Metrics fetch error:', e)
+    const res = await api(`/sites/${siteId}/metrics`)
+    rawMetrics.value = Array.isArray(res) ? res : (res?.metrics || [])
+  } catch {
+    rawMetrics.value = []
   } finally {
     loadingMetrics.value = false
   }
 }
 
-async function loadSysStats() {
+async function fetchHealthSafe() {
   try {
-    sysStats.value = await api('/system/stats')
-  } catch (e) {
-    console.error('System stats error:', e)
+    const r = await fetch('/api/v1/health', { credentials: 'same-origin' })
+    const data = await r.json().catch(() => null)
+    if (data && typeof data === 'object' && Array.isArray(data.checks)) return data
+  } catch {
+    // ignore
   }
+  return null
 }
 
 async function loadData() {
   error.value = ''
   try {
-    status.value = await api('/status')
-  } catch (e) {
-    error.value = e.message
-  }
-
-  try {
-    const res = await fetch('/api/v1/health')
-    if (res.ok || res.status === 503) {
-      health.value = await res.json()
+    const [st, h, sys] = await Promise.all([
+      api('/status').catch(() => ({})),
+      fetchHealthSafe(),
+      api('/system/stats').catch(() => null),
+      workspace.loadSites(true),
+    ])
+    status.value = st || {}
+    health.value = h
+    sysStats.value = sys
+    if (workspace.activeSite?.id) {
+      await loadMetrics(workspace.activeSite.id)
     }
   } catch (e) {
-    console.error('Health check error:', e)
-  }
-
-  try {
-    sites.value = await api('/sites')
-    if (sites.value.length > 0 && !selectedSiteId.value) {
-      selectedSiteId.value = sites.value[0].id
-      await loadMetrics()
-    } else if (selectedSiteId.value) {
-      await loadMetrics()
-    }
-  } catch (e) {
-    console.error('Sites fetch error:', e)
+    error.value = e?.message || 'Failed to load dashboard data'
   }
 }
 
+watch(
+  () => workspace.activeSiteId,
+  (newId) => {
+    if (newId) loadMetrics(newId)
+  },
+)
+
 onMounted(() => {
   loadData()
-  loadSysStats()
-  statsTimer = setInterval(loadSysStats, 3000)
+  statsTimer = setInterval(async () => {
+    try {
+      const sys = await api('/system/stats')
+      if (sys) sysStats.value = sys
+    } catch {
+      // ignore polling hiccup
+    }
+  }, 15000)
 })
 
 onUnmounted(() => {
@@ -471,16 +461,13 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.swiss-dash {
-  width: 100%;
-  min-height: calc(100vh - 48px);
+.a03-dash {
   display: flex;
   flex-direction: column;
+  gap: 20px;
 }
 
-.dash-bar {
-  padding: 16px 24px;
-  border-bottom: 1px solid var(--border);
+.dash-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -488,209 +475,341 @@ onUnmounted(() => {
   flex-wrap: wrap;
 }
 
-.dash-bar-l,
-.dash-bar-r {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+.search-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 220px;
 }
 
-.dash-bar h1 {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 700;
-  letter-spacing: -0.025em;
-}
-
-.checked-ts {
-  font-size: 11px;
-}
-
-.dash-alert-wrap {
-  padding: 14px 24px 0;
-}
-
-/* Full-Bleed 5-Column Swiss Architectural Metric Ribbon */
-.metrics-ribbon {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  border-bottom: 1px solid var(--border);
-}
-
-.metric-cell {
-  padding: 18px 22px;
-  border-right: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.metric-cell:last-child {
-  border-right: 0;
-}
-
-.metric-k {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 10.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.055em;
+.search-wrap svg {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 15px;
+  height: 15px;
   color: var(--muted);
+  pointer-events: none;
 }
 
-.metric-v {
-  font-size: 26px;
-  font-weight: 700;
-  letter-spacing: -0.035em;
-  line-height: 1.1;
+.dash-search {
+  width: 100%;
+  height: 38px;
+  padding: 0 14px 0 36px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
   color: var(--ink);
+  font-size: 13px;
 }
 
-.metric-v.is-danger {
-  color: var(--danger);
+.dash-search:focus {
+  border-color: var(--ink);
 }
 
-.metric-bar {
-  height: 3px;
-  background: var(--surface-subtle);
-  overflow: hidden;
-  border-radius: 2px;
-}
-
-.metric-fill {
-  height: 100%;
-  background: var(--ink);
-  transition: width 320ms var(--ease-swiss);
-}
-
-.metric-fill.is-ok {
-  background: var(--ok);
-}
-
-.metric-fill.is-danger {
-  background: var(--danger);
-}
-
-.metric-sub {
+.toolbar-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  color: var(--muted);
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
-.stack-rows {
+.health-pill {
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 8px;
+}
+
+/* 3-Column Cloud Project Cards */
+.proj-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.proj-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 16px 18px;
+  cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 12px;
+  transition: border-color var(--t-fast) ease, transform var(--t-fast) ease;
 }
 
-.stack-row {
+.proj-card:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+}
+
+.proj-card.selected {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 1px var(--ink);
+}
+
+.proj-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.proj-id {
+  min-width: 0;
+}
+
+.proj-domain-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  font-size: 12px;
+  gap: 7px;
+}
+
+.proj-domain {
+  font-size: 14.5px;
+  font-weight: 680;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.proj-runtime {
+  font-size: 11.2px;
+  margin-top: 3px;
+}
+
+.proj-meta {
+  font-size: 11.2px;
   color: var(--ink-secondary);
 }
 
-.stack-ok {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--ok);
-  font-weight: 600;
-}
-
-.stack-warn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--warn);
-  font-weight: 600;
-}
-
-/* Mid 2-Column Split */
-.mid-split {
-  display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
-  border-bottom: 1px solid var(--border);
-}
-
-.pane {
-  padding: 20px 24px;
-  min-width: 0;
+.proj-path {
+  display: block;
+  white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.pane-chart {
-  border-right: 1px solid var(--border);
-}
-
-.pane-head {
+.proj-foot {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
   display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 14px;
+  align-items: center;
+  font-size: 11.8px;
 }
 
-.pane-title {
-  margin: 0;
-  font-size: 11.5px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+.proj-manage-link {
+  font-weight: 620;
   color: var(--ink);
 }
 
-.site-select {
-  width: auto;
-  min-width: 170px;
-  max-width: 240px;
-  height: 30px;
-  padding: 0 10px;
+/* Empty Onboarding Card */
+.empty-sites-card {
+  background: var(--surface);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
+  padding: 24px 26px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.empty-sites-body {
+  flex: 1;
+  min-width: 220px;
+}
+
+.empty-sites-body h2 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+
+.empty-sites-body p {
+  margin: 0;
+  font-size: 12.8px;
+}
+
+/* Active Site 3x3 Fluent Workbench */
+.detail-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.dp-head {
+  padding: 15px 20px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.dp-head-l {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.dp-title {
+  font-size: 14.5px;
+  font-weight: 680;
+}
+
+.dp-sub {
+  font-size: 11.5px;
+}
+
+.dp-head-r {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dp-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.dp-cell {
+  padding: 16px 18px;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  color: var(--ink);
+  text-decoration: none !important;
+  transition: background var(--t-fast) ease;
+}
+
+.dp-cell:nth-child(3n) {
+  border-right: 0;
+}
+
+.dp-cell:nth-last-child(-n + 3) {
+  border-bottom: 0;
+}
+
+.dp-cell:hover {
+  background: var(--surface-subtle);
+}
+
+.dp-cell-text {
+  min-width: 0;
+}
+
+.dp-cell-title {
+  font-weight: 640;
+  font-size: 13.2px;
+}
+
+.dp-cell-desc {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Host Telemetry Strip */
+.telemetry-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.t-cell {
+  padding: 14px 18px;
+  border-right: 1px solid var(--border);
+}
+
+.t-cell:last-child {
+  border-right: 0;
+}
+
+.t-k {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+
+.t-v {
+  font-size: 22px;
+  font-weight: 740;
+  letter-spacing: -0.02em;
+  margin-top: 5px;
+}
+
+.t-v.is-danger {
+  color: var(--danger);
+}
+
+/* Observability Split */
+.obs-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.obs-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 16px 18px;
+  min-width: 0;
+}
+
+.obs-hd {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.obs-hd h2 {
+  margin: 0;
   font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
 }
 
 .chart-stage {
-  position: relative;
-  height: 256px;
-  width: 100%;
+  height: 190px;
 }
 
 .chart-empty {
-  height: 220px;
+  height: 160px;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  border: 1px dashed var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  color: var(--muted);
 }
 
 .checks-list {
   display: flex;
   flex-direction: column;
-  min-width: 0;
+  gap: 8px;
 }
 
 .check-row {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 11px 0;
-  border-bottom: 1px solid var(--border);
-  min-width: 0;
-}
-
-.check-row:last-child {
-  border-bottom: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
 }
 
 .check-top {
@@ -698,211 +817,60 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-width: 0;
 }
 
 .check-l {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   min-width: 0;
-  flex: 1;
 }
 
 .check-label {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.check-badge {
-  flex-shrink: 0;
+  font-size: 12.5px;
+  font-weight: 560;
 }
 
 .check-detail {
+  margin-top: 5px;
   font-size: 11px;
-  line-height: 1.45;
   color: var(--warn);
-  background: var(--warn-soft);
-  border: 1px solid var(--warn-border);
-  border-radius: var(--radius-xs);
-  padding: 6px 9px;
   overflow-wrap: anywhere;
   word-break: break-word;
 }
 
-/* Bottom Quick Actions Seamless 6-Cell Grid */
-.actions-head {
-  padding: 16px 24px 12px;
-  margin-bottom: 0;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface-2);
-}
-
-.actions-matrix {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.action-cell {
-  padding: 18px 24px;
-  border-right: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  color: var(--ink);
-  text-decoration: none !important;
-  transition: background-color var(--t-fast) var(--ease-swiss);
-}
-
-.action-cell:nth-child(3n) {
-  border-right: 0;
-}
-
-.action-cell:hover {
-  background: var(--surface-subtle);
-}
-
-.action-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 4px;
-}
-
-.action-ico {
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--ink);
-  transition: background-color var(--t-fast) var(--ease-swiss), color var(--t-fast) var(--ease-swiss), border-color var(--t-fast) var(--ease-swiss);
-}
-
-.action-cell:hover .action-ico {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: var(--primary-fg);
-}
-
-.action-ico :deep(svg) {
-  width: 15px;
-  height: 15px;
-}
-
-.action-arrow {
-  color: var(--muted);
-  transition: transform var(--t-fast) var(--ease-swiss), color var(--t-fast) ease;
-}
-
-.action-cell:hover .action-arrow {
-  color: var(--ink);
-  transform: translate(2px, -2px);
-}
-
-.action-title {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.action-desc {
-  margin: 0;
-  font-size: 12px;
-  color: var(--muted);
-  line-height: 1.45;
-}
-
-@media (max-width: 1180px) {
-  .metrics-ribbon {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .metric-cell {
-    border-bottom: 1px solid var(--border);
-  }
-  .metric-cell:nth-child(3) {
-    border-right: 0;
-  }
-  .metric-cell-stack {
-    grid-column: span 2;
-    border-right: 0;
-  }
-  .metric-cell-stack .stack-rows {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px 24px;
-  }
-}
-
-@media (max-width: 960px) {
-  .mid-split {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .pane-chart {
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
-  }
-  .actions-matrix {
+@media (max-width: 1024px) {
+  .proj-grid,
+  .dp-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .action-cell:nth-child(3n) {
+  .dp-cell:nth-child(3n) {
     border-right: 1px solid var(--border);
   }
-  .action-cell:nth-child(2n) {
+  .dp-cell:nth-child(2n) {
     border-right: 0;
+  }
+  .telemetry-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .t-cell:nth-child(2n) {
+    border-right: 0;
+  }
+  .t-cell:nth-child(-n + 2) {
+    border-bottom: 1px solid var(--border);
+  }
+  .obs-split {
+    grid-template-columns: 1fr;
   }
 }
 
 @media (max-width: 640px) {
-  .dash-bar,
-  .pane,
-  .actions-head {
-    padding-left: 16px;
-    padding-right: 16px;
-  }
-  .metrics-ribbon {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .metric-cell {
-    padding: 14px 14px;
-  }
-  .metric-cell:nth-child(3) {
-    border-right: 1px solid var(--border);
-  }
-  .metric-cell:nth-child(2n) {
-    border-right: 0;
-  }
-  .metric-cell-stack {
-    grid-column: 1 / -1;
-    border-right: 0;
-  }
-  .metric-cell-stack .stack-rows {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px 18px;
-  }
-  .metric-k {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 2px;
-  }
-  .actions-matrix {
+  .proj-grid,
+  .dp-grid {
     grid-template-columns: 1fr;
   }
-  .action-cell {
+  .dp-cell {
     border-right: 0 !important;
-    padding: 14px 16px;
-  }
-  .checked-ts {
-    display: none;
   }
 }
 </style>

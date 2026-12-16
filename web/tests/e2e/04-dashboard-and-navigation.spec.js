@@ -51,6 +51,18 @@ test('04: primary routes render with zero JS/5xx errors across desktop (1440x900
   const overflowX = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
   expect(overflowX).toBeLessThanOrEqual(0)
 
+  // Verify A03 Breadcrumb Site Switcher dropdown opens cleanly & switches perspectives (Sites <-> Host WHM).
+  await page.locator('[data-testid="site-switcher-trigger"]').click()
+  await expect(page.locator('[data-testid="site-switcher-menu"]')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-testid="site-switcher-menu"]')).toBeHidden()
+
+  await page.locator('[data-testid="persp-whm"]').click()
+  await page.waitForURL(/\/whm$/)
+  await expect(page.locator('.sec-card').first()).toBeVisible()
+  await page.locator('[data-testid="persp-sites"]').click()
+  await page.waitForURL((u) => u.pathname === '/')
+
   // Verify Command Palette (Ctrl+K) opens, filters, and closes cleanly with Escape.
   await page.keyboard.press('Control+k')
   await expect(page.locator('.cmdk-panel')).toBeVisible()
