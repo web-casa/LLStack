@@ -23,15 +23,15 @@
       <div class="card" v-if="verifyReport">
         <div class="row" style="justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
           <div class="row" style="align-items: center; gap: 10px">
-            <span class="badge" :class="verifyReport.ok ? 'ok' : 'err'">
-              {{ verifyReport.ok ? $t('audit_jobs.chain_valid') : $t('audit_jobs.chain_broken') }}
+            <span class="badge" :class="(verifyReport.valid ?? verifyReport.ok) ? 'ok' : 'err'">
+              {{ (verifyReport.valid ?? verifyReport.ok) ? $t('audit_jobs.chain_valid') : $t('audit_jobs.chain_broken') }}
             </span>
             <span class="mono text-sm">
-              {{ $t('audit_jobs.entries_checked', { n: verifyReport.checked ?? verifyReport.total ?? 0 }) }}
+              {{ $t('audit_jobs.entries_checked', { n: verifyReport.total_entries ?? verifyReport.checked ?? 0 }) }}
             </span>
           </div>
-          <span v-if="verifyReport.last_hash" class="mono muted text-sm">
-            HEAD: {{ String(verifyReport.last_hash).slice(0, 20) }}…
+          <span v-if="verifyReport.head_hash || verifyReport.last_hash" class="mono muted text-sm">
+            HEAD: {{ String(verifyReport.head_hash || verifyReport.last_hash).slice(0, 20) }}…
           </span>
         </div>
       </div>

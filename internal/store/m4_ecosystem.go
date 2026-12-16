@@ -259,8 +259,9 @@ type BackupRehearsal struct {
 	FilesVerified  int    `json:"files_verified"`
 	BytesVerified  int64  `json:"bytes_verified"`
 	RPOSeconds     int64  `json:"rpo_seconds"`
-	VerifyMS       int64  `json:"verify_ms"` // L1 integrity verification elapsed ms
-	RTOMS          int64  `json:"rto_ms"`    // Deprecated alias of verify_ms for legacy compatibility
+	VerifyMS       int64  `json:"verify_ms"`  // L1 integrity verification elapsed ms
+	ExtractMS      int64  `json:"extract_ms"` // L2 real sandbox extraction elapsed ms
+	RTOMS          int64  `json:"rto_ms"`     // Deprecated alias of verify_ms for legacy compatibility
 	KeyVersion     string `json:"key_version"`
 	Status         string `json:"status"`
 	ErrorMessage   string `json:"error_message,omitempty"`
@@ -274,12 +275,15 @@ func (s *Store) InsertBackupRehearsal(ctx context.Context, r BackupRehearsal) (i
 		}
 		return 0
 	}
+	if r.Tier == "" {
+		r.Tier = "L1_integrity"
+	}
 	res, err := s.db.ExecContext(ctx, `INSERT INTO backup_rehearsals
-		(site_id, backup_id, backup_location, signature_valid, decrypt_valid, archive_valid, files_verified, bytes_verified, rpo_seconds, rto_ms, key_version, status, error_message)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.SiteID, r.BackupID, r.BackupLocation,
+		(site_id, backup_id, backup_location, tier, signature_valid, decrypt_valid, archive_valid, files_verified, bytes_verified, rpo_seconds, verify_ms, extract_ms, rto_ms, key_version, status, error_message)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.SiteID, r.BackupID, r.BackupLocation, r.Tier,
 		b2i(r.SignatureValid), b2i(r.DecryptValid), b2i(r.ArchiveValid),
-		r.FilesVerified, r.BytesVerified, r.RPOSeconds, r.RTOMS,
+		r.FilesVerified, r.BytesVerified, r.RPOSeconds, r.VerifyMS, r.ExtractMS, r.RTOMS,
 		r.KeyVersion, r.Status, r.ErrorMessage)
 	if err != nil {
 		return 0, fmt.Errorf("insert backup rehearsal: %w", err)
@@ -291,7 +295,7 @@ func (s *Store) ListBackupRehearsals(ctx context.Context, siteID string, limit i
 	if limit <= 0 || limit > 100 {
 		limit = 30
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, site_id, backup_id, backup_location, signature_valid, decrypt_valid, archive_valid, files_verified, bytes_verified, rpo_seconds, rto_ms, key_version, status, error_message, created_at
+	rows, err := s.db.QueryContext(ctx, `SELECT id, site_id, backup_id, backup_location, tier, signature_valid, decrypt_valid, archive_valid, files_verified, bytes_verified, rpo_seconds, verify_ms, extract_ms, rto_ms, key_version, status, error_message, created_at
 		FROM backup_rehearsals WHERE site_id = ? ORDER BY id DESC LIMIT ?`, siteID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list backup rehearsals: %w", err)
@@ -301,15 +305,19 @@ func (s *Store) ListBackupRehearsals(ctx context.Context, siteID string, limit i
 	for rows.Next() {
 		var r BackupRehearsal
 		var sigV, decV, arcV int
-		if err := rows.Scan(&r.ID, &r.SiteID, &r.BackupID, &r.BackupLocation, &sigV, &decV, &arcV,
-			&r.FilesVerified, &r.BytesVerified, &r.RPOSeconds, &r.RTOMS, &r.KeyVersion, &r.Status, &r.ErrorMessage, &r.CreatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.SiteID, &r.BackupID, &r.BackupLocation, &r.Tier, &sigV, &decV, &arcV,
+			&r.FilesVerified, &r.BytesVerified, &r.RPOSeconds, &r.VerifyMS, &r.ExtractMS, &r.RTOMS, &r.KeyVersion, &r.Status, &r.ErrorMessage, &r.CreatedAt); err != nil {
 			return nil, err
 		}
 		r.SignatureValid = sigV == 1
 		r.DecryptValid = decV == 1
 		r.ArchiveValid = arcV == 1
-		r.Tier = "L1_integrity"
-		r.VerifyMS = r.RTOMS
+		if r.Tier == "" {
+			r.Tier = "L1_integrity"
+		}
+		if r.VerifyMS == 0 {
+			r.VerifyMS = r.RTOMS
+		}
 		out = append(out, r)
 	}
 	return out, rows.Err()

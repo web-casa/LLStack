@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/web-casa/llstack-panel/internal/audit"
 	"github.com/web-casa/llstack-panel/internal/backup"
@@ -89,7 +90,22 @@ func (s *Server) handleBackupRehearse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rep, err := s.deps.Backups.RehearseRestore(r.Context(), siteID, backupID)
+	tier := "L1"
+	if r.Body != nil {
+		var req struct {
+			Tier string `json:"tier"`
+		}
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+		if dec.Decode(&req) == nil && strings.EqualFold(strings.TrimSpace(req.Tier), "L2") {
+			tier = "L2"
+		}
+	}
+	var rep *store.BackupRehearsal
+	if tier == "L2" {
+		rep, err = s.deps.Backups.RehearseRestoreL2(r.Context(), siteID, backupID)
+	} else {
+		rep, err = s.deps.Backups.RehearseRestore(r.Context(), siteID, backupID)
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		writeErr(w, http.StatusNotFound, "backup not found")
 		return

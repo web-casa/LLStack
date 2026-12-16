@@ -522,6 +522,10 @@ func (s *Server) handleSiteCreate(w http.ResponseWriter, r *http.Request) {
 
 	if role != "admin" {
 		creq.UserID = u.ID
+		if err := s.enforcePlanForSiteCreate(r.Context(), u, &creq); err != nil {
+			writeErr(w, http.StatusForbidden, err.Error())
+			return
+		}
 	}
 	id, err := s.deps.Sites.Create(r.Context(), creq)
 	if err != nil {
@@ -546,7 +550,7 @@ func (s *Server) handleSiteDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSiteLimits(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireAdmin(w, r); !ok {
+	if _, ok := s.requireStrictAdmin(w, r); !ok {
 		return
 	}
 	var req site.Limits
@@ -958,11 +962,15 @@ func (s *Server) handleDBCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	siteID := r.PathValue("id")
 
-	// Yetki kontrolü (admin değilse, sitenin sahibi olmalı)
+	// Yetki kontrolü (admin değilse, sitenin sahibi olmalı ve plan DB limitini aşmamalı)
 	if role != "admin" {
 		st, err := s.deps.Store.GetSite(r.Context(), siteID)
 		if err != nil || st == nil || st.UserID.Int64 != u.ID {
 			writeErr(w, http.StatusForbidden, "access denied to this site")
+			return
+		}
+		if err := s.enforcePlanForDBCreate(r.Context(), u); err != nil {
+			writeErr(w, http.StatusForbidden, err.Error())
 			return
 		}
 	}

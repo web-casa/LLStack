@@ -76,7 +76,8 @@
     "tab_schedule": "定时计划",
     "take_backup": "创建备份",
     "taking": "正在备份…",
-    "time_label": "时间"
+    "time_label": "时间",
+    "rehearse_l2_btn": "L2 沙盒解压校验"
   },
   "cdn": {
     "add_cache_rule": "添加缓存规则",
@@ -600,7 +601,10 @@
     "wordpress": "WordPress 工具箱",
     "terminal": "沙箱终端",
     "whm": "管理员 WHM 目录",
-    "audit": "审计与任务"
+    "audit": "审计与任务",
+    "advisor": "安全顾问",
+    "plans": "资源套餐",
+    "alerts": "告警与中继"
   },
   "nodejs": {
     "app_name_label": "应用名称",
@@ -952,7 +956,10 @@
     "table_status": "状态",
     "table_username": "用户名",
     "title": "用户管理",
-    "username_label": "用户名"
+    "username_label": "用户名",
+    "updated_success": "用户状态已更新。",
+    "disable_btn": "禁用",
+    "enable_btn": "启用"
   },
   "wp": {
     "install_success": "WordPress 安装成功！",
@@ -1174,7 +1181,13 @@
     "tool_git_desc": "Git Webhook 自动部署与分支同步",
     "tab_audit": "审计与任务",
     "tool_audit_desc": "Ed25519 防篡改审计链校验、锚点与持久化任务队列",
-    "tool_cdn_desc": "源站 LSCache 刷新、Cloudflare 边缘缓存与缓存规则"
+    "tool_cdn_desc": "源站 LSCache 刷新、Cloudflare 边缘缓存与缓存规则",
+    "tab_advisor": "安全顾问",
+    "tab_plans": "资源套餐",
+    "tab_alerts": "告警与中继",
+    "tool_advisor_desc": "0–100 实时安全与可靠性体检评分及安全一键修复",
+    "tool_plans_desc": "多租户 CPU、内存、磁盘、站点数与数据库配额模板",
+    "tool_alerts_desc": "防 SSRF 的 Webhook/Telegram/SMTP 中继及 SPF/DKIM/DMARC 诊断"
   },
   "site_dashboard": {
     "multiphp_title": "MultiPHP 运行时",
@@ -1262,5 +1275,58 @@
     "saved": "配置已保存并应用。",
     "deleted": "规则已删除。",
     "cloned": "站点克隆成功。"
+  },
+  "advisor": {
+    "title": "LLStack 安全顾问",
+    "subtitle": "实时 0–100 安全、可靠性与运行时健康体检评分面板。",
+    "rescan_btn": "重新评估",
+    "grade_label": "评级",
+    "passed": "已通过",
+    "warnings": "项建议",
+    "critical": "项高危",
+    "generated_at": "评估时间",
+    "col_check": "检查项",
+    "col_category": "分类",
+    "col_status": "状态",
+    "col_score": "得分",
+    "col_detail": "详情",
+    "fix_btn": "一键修复",
+    "open_btn": "前往处理",
+    "fix_applied": "安全修复已执行。"
+  },
+  "plans": {
+    "title": "多租户资源套餐",
+    "subtitle": "为不同租户定义可复用的 CPU、内存、磁盘配额以及站点/数据库数量上限。",
+    "create_title": "新建资源套餐",
+    "name": "套餐名称",
+    "disk_mb": "磁盘配额 (MB)",
+    "memory_mb": "内存上限 (MB)",
+    "cpu_pct": "CPU 配额 (%)",
+    "pids_max": "最大进程数",
+    "max_sites": "最大站点数",
+    "max_dbs": "最大数据库数",
+    "allow_sftp": "允许 SFTP",
+    "allow_nodejs": "允许 Node.js",
+    "create_btn": "创建套餐",
+    "created": "资源套餐已创建。",
+    "delete_confirm": "确认删除该套餐？已绑定用户将变为未分配状态。",
+    "plan_col": "绑定套餐"
+  },
+  "alerts": {
+    "title": "告警中心与轻量 SMTP 中继",
+    "subtitle": "配置带 Dial 阶段 SSRF 防护的 Webhook、Telegram 或外部 SMTP 中继，并检测域名发信 DNS。",
+    "add_channel": "添加告警渠道",
+    "name": "渠道名称",
+    "kind": "渠道类型",
+    "add_btn": "保存渠道",
+    "channels_title": "已配置渠道",
+    "test_btn": "发送测试",
+    "empty": "尚未配置任何告警渠道。",
+    "created": "告警渠道已添加。",
+    "test_sent": "测试告警已发送。",
+    "mail_dns_title": "SPF / DKIM / DMARC 发信 DNS 诊断",
+    "mail_dns_desc": "无需安装重量级 Postfix/Dovecot，直接检测域名发信合规性。",
+    "check_dns_btn": "检测 DNS",
+    "deliveries_title": "近期投递记录"
   }
 }

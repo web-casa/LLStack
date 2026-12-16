@@ -260,10 +260,23 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/sites/{id}/archive", s.handleArchive)
 	m.HandleFunc("POST /api/v1/sites/{id}/trash/empty", s.handleTrashEmpty)
 
-	// Kullanıcı yönetimi.
+	// Kullanıcı yönetimi + M6-4 Service Plans, LLStack Advisor & Outbound Alerting
 	m.HandleFunc("GET /api/v1/users", s.handleUsersList)
 	m.HandleFunc("POST /api/v1/users", s.handleUserCreate)
+	m.HandleFunc("PUT /api/v1/users/{id}", s.handleUserUpdate)
 	m.HandleFunc("DELETE /api/v1/users/{id}", s.handleUserDelete)
+	m.HandleFunc("GET /api/v1/plans", s.handlePlansList)
+	m.HandleFunc("POST /api/v1/plans", s.handlePlanCreate)
+	m.HandleFunc("PUT /api/v1/plans/{id}", s.handlePlanUpdate)
+	m.HandleFunc("DELETE /api/v1/plans/{id}", s.handlePlanDelete)
+	m.HandleFunc("GET /api/v1/advisor", s.handleAdvisorReport)
+	m.HandleFunc("POST /api/v1/advisor/fix", s.handleAdvisorFix)
+	m.HandleFunc("GET /api/v1/alerts/channels", s.handleAlertChannelsList)
+	m.HandleFunc("POST /api/v1/alerts/channels", s.handleAlertChannelCreate)
+	m.HandleFunc("DELETE /api/v1/alerts/channels/{id}", s.handleAlertChannelDelete)
+	m.HandleFunc("POST /api/v1/alerts/channels/{id}/test", s.handleAlertChannelTest)
+	m.HandleFunc("GET /api/v1/alerts/deliveries", s.handleAlertDeliveriesList)
+	m.HandleFunc("GET /api/v1/alerts/mail-dns", s.handleMailDNSCheck)
 
 	// PHP.
 	m.HandleFunc("GET /api/v1/php/versions", s.handlePHPVersions)

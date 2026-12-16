@@ -76,7 +76,8 @@
     "tab_schedule": "排程備份",
     "take_backup": "建立備份",
     "taking": "正在備份…",
-    "time_label": "時間"
+    "time_label": "時間",
+    "rehearse_l2_btn": "L2 沙盒解壓驗證"
   },
   "cdn": {
     "add_cache_rule": "新增快取規則",
@@ -600,7 +601,10 @@
     "wordpress": "WordPress 工具箱",
     "terminal": "沙箱終端機",
     "whm": "管理員 WHM 目錄",
-    "audit": "稽核與任務"
+    "audit": "稽核與任務",
+    "advisor": "安全顧問",
+    "plans": "資源方案",
+    "alerts": "告警與中繼"
   },
   "nodejs": {
     "app_name_label": "應用程式名稱",
@@ -952,7 +956,10 @@
     "table_status": "狀態",
     "table_username": "使用者名稱",
     "title": "使用者管理",
-    "username_label": "使用者名稱"
+    "username_label": "使用者名稱",
+    "updated_success": "使用者狀態已更新。",
+    "disable_btn": "停用",
+    "enable_btn": "啟用"
   },
   "wp": {
     "install_success": "WordPress 安裝成功！",
@@ -1174,7 +1181,13 @@
     "tool_git_desc": "Git Webhook 自動部署與分支同步",
     "tab_audit": "稽核與任務",
     "tool_audit_desc": "Ed25519 防竄改稽核鏈驗證、錨點與持久化任務佇列",
-    "tool_cdn_desc": "源站 LSCache 清除、Cloudflare 邊緣快取與快取規則"
+    "tool_cdn_desc": "源站 LSCache 清除、Cloudflare 邊緣快取與快取規則",
+    "tab_advisor": "安全顧問",
+    "tab_plans": "資源方案",
+    "tab_alerts": "告警與中繼",
+    "tool_advisor_desc": "0–100 即時安全與可靠性健檢評分及安全一鍵修復",
+    "tool_plans_desc": "多租戶 CPU、記憶體、磁碟、站點數與資料庫配額範本",
+    "tool_alerts_desc": "防 SSRF 的 Webhook/Telegram/SMTP 中繼及 SPF/DKIM/DMARC 診斷"
   },
   "site_dashboard": {
     "multiphp_title": "MultiPHP 執行環境",
@@ -1262,5 +1275,58 @@
     "saved": "設定已儲存並套用。",
     "deleted": "規則已刪除。",
     "cloned": "站點複製成功。"
+  },
+  "advisor": {
+    "title": "LLStack 安全顧問",
+    "subtitle": "即時 0–100 安全、可靠性與執行環境健康健檢評分面板。",
+    "rescan_btn": "重新評估",
+    "grade_label": "評級",
+    "passed": "已通過",
+    "warnings": "項建議",
+    "critical": "項高危",
+    "generated_at": "評估時間",
+    "col_check": "檢查項",
+    "col_category": "分類",
+    "col_status": "狀態",
+    "col_score": "得分",
+    "col_detail": "詳情",
+    "fix_btn": "一鍵修復",
+    "open_btn": "前往處理",
+    "fix_applied": "安全修復已執行。"
+  },
+  "plans": {
+    "title": "多租戶資源方案",
+    "subtitle": "為不同租戶定義可重複使用的 CPU、記憶體、磁碟配額及站點/資料庫數量上限。",
+    "create_title": "新增資源方案",
+    "name": "方案名稱",
+    "disk_mb": "磁碟配額 (MB)",
+    "memory_mb": "記憶體上限 (MB)",
+    "cpu_pct": "CPU 配額 (%)",
+    "pids_max": "最大行程數",
+    "max_sites": "最大站點數",
+    "max_dbs": "最大資料庫數",
+    "allow_sftp": "允許 SFTP",
+    "allow_nodejs": "允許 Node.js",
+    "create_btn": "建立方案",
+    "created": "資源方案已建立。",
+    "delete_confirm": "確認刪除此方案？已指派的使用者將變為未指派狀態。",
+    "plan_col": "指派方案"
+  },
+  "alerts": {
+    "title": "告警中心與輕量 SMTP 中繼",
+    "subtitle": "設定具 Dial 階段 SSRF 防護的 Webhook、Telegram 或外部 SMTP 中繼，並檢測網域寄信 DNS。",
+    "add_channel": "新增告警管道",
+    "name": "管道名稱",
+    "kind": "管道類型",
+    "add_btn": "儲存管道",
+    "channels_title": "已設定管道",
+    "test_btn": "傳送測試",
+    "empty": "尚未設定任何告警管道。",
+    "created": "告警管道已新增。",
+    "test_sent": "測試告警已送出。",
+    "mail_dns_title": "SPF / DKIM / DMARC 寄信 DNS 診斷",
+    "mail_dns_desc": "無需安裝重量級 Postfix/Dovecot，直接檢測網域寄信合規性。",
+    "check_dns_btn": "檢測 DNS",
+    "deliveries_title": "近期投遞紀錄"
   }
 }

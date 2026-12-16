@@ -16,12 +16,13 @@ type User struct {
 	TOTPEnabled        bool
 	MustChangePassword bool
 	Status             string
+	PlanID             sql.NullInt64
 	LastLoginAt        sql.NullString
 	CreatedAt          string
 	UpdatedAt          sql.NullString
 }
 
-var userColumns = "id, username, password_hash, role_id, totp_secret_enc, must_change_password, status, last_login_at, created_at, updated_at"
+var userColumns = "id, username, password_hash, role_id, totp_secret_enc, must_change_password, status, plan_id, last_login_at, created_at, updated_at"
 
 // InsertUser inserts a new panel user.
 func (s *Store) InsertUser(ctx context.Context, u User) (int64, error) {
@@ -70,7 +71,7 @@ func (s *Store) getUser(ctx context.Context, query string, args ...any) (*User, 
 	var must int
 	err := s.db.QueryRowContext(ctx, query, args...).Scan(
 		&u.ID, &u.Username, &u.PasswordHash, &u.RoleID, &u.TOTPSecretEnc,
-		&must, &u.Status, &u.LastLoginAt, &u.CreatedAt, &u.UpdatedAt,
+		&must, &u.Status, &u.PlanID, &u.LastLoginAt, &u.CreatedAt, &u.UpdatedAt,
 	)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -104,7 +105,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 		var u User
 		var must int
 		if err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.RoleID, &u.TOTPSecretEnc,
-			&must, &u.Status, &u.LastLoginAt, &u.CreatedAt, &u.UpdatedAt); err != nil {
+			&must, &u.Status, &u.PlanID, &u.LastLoginAt, &u.CreatedAt, &u.UpdatedAt); err != nil {
 			return nil, err
 		}
 		u.MustChangePassword = must == 1

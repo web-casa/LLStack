@@ -162,7 +162,10 @@ const CATEGORIES = [
     id: 'system',
     labelKey: 'a03.cat_system',
     items: [
+      { to: '/advisor', icon: 'ssl', titleKey: 'a03.tab_advisor', descKey: 'a03.tool_advisor_desc' },
       { to: '/server/dashboard', icon: 'quota', titleKey: 'menu.server', descKey: 'a03.tool_server_desc' },
+      { to: '/plans', icon: 'quota', titleKey: 'a03.tab_plans', descKey: 'a03.tool_plans_desc' },
+      { to: '/alerts', icon: 'alerts', titleKey: 'a03.tab_alerts', descKey: 'a03.tool_alerts_desc' },
       { to: '/terminal', icon: 'terminal', titleKey: 'menu.terminal', descKey: 'a03.tool_terminal_desc' },
       { to: '/users', icon: 'alerts', titleKey: 'menu.users', descKey: 'a03.tool_users_desc' },
       { to: '/drift', icon: 'ssl', titleKey: 'a03.tab_drift', descKey: 'a03.tool_drift_desc' },

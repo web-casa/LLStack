@@ -110,9 +110,16 @@
                   <button
                     class="btn btn-sm"
                     :disabled="rehearsingId === b.id || restoringId === b.id"
-                    @click="rehearse(b.id)"
+                    @click="rehearse(b.id, 'L1')"
                   >
                     {{ rehearsingId === b.id ? $t('backups.rehearsing') : $t('backups.rehearse_btn') }}
+                  </button>
+                  <button
+                    class="btn btn-sm"
+                    :disabled="rehearsingId === b.id || restoringId === b.id"
+                    @click="rehearse(b.id, 'L2')"
+                  >
+                    {{ $t('backups.rehearse_l2_btn') }}
                   </button>
                   <button
                     class="btn btn-sm danger"
@@ -150,7 +157,10 @@
           </thead>
           <tbody>
             <tr v-for="r in rehearsals" :key="r.id">
-              <td class="mono" style="font-size: 12px">{{ r.backup_location }}</td>
+              <td class="mono" style="font-size: 12px">
+                {{ r.backup_location }}
+                <span class="badge mono" style="margin-left: 4px">{{ r.tier || 'L1' }}</span>
+              </td>
               <td>
                 <span class="badge" :class="r.status === 'passed' ? 'ok' : 'err'">{{ r.status }}</span>
               </td>
@@ -349,14 +359,14 @@ async function restoreBackup(backupId) {
   }
 }
 
-async function rehearse(backupId) {
+async function rehearse(backupId, tier = 'L1') {
   if (!siteId.value) return
   const target = siteId.value
   rehearsingId.value = backupId
   error.value = ''
   notice.value = ''
   try {
-    const rep = await api.post(`/sites/${target}/backups/${backupId}/rehearse`, {})
+    const rep = await api.post(`/sites/${target}/backups/${backupId}/rehearse`, { tier })
     if (siteId.value !== target) return
     if (rep.status === 'passed') {
       notice.value = t('backups.rehearsal_passed', { files: rep.files_verified, rto: rep.rto_ms })

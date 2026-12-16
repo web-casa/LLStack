@@ -76,7 +76,8 @@
     "tab_schedule": "Scheduled",
     "take_backup": "Take Backup",
     "taking": "Taking…",
-    "time_label": "Time"
+    "time_label": "Time",
+    "rehearse_l2_btn": "L2 Extract Verify"
   },
   "cdn": {
     "add_cache_rule": "Add Cache Rule",
@@ -600,7 +601,10 @@
     "wordpress": "WordPress Toolkit",
     "terminal": "Web Terminal",
     "whm": "Host WHM Directory",
-    "audit": "Audit & Jobs"
+    "audit": "Audit & Jobs",
+    "advisor": "Advisor",
+    "plans": "Service Plans",
+    "alerts": "Alerts & SMTP"
   },
   "nodejs": {
     "app_name_label": "App Name",
@@ -952,7 +956,10 @@
     "table_status": "Status",
     "table_username": "Username",
     "title": "Users",
-    "username_label": "Username"
+    "username_label": "Username",
+    "updated_success": "User account updated.",
+    "disable_btn": "Disable",
+    "enable_btn": "Enable"
   },
   "wp": {
     "install_success": "WordPress Successfully Installed!",
@@ -1174,7 +1181,13 @@
     "tool_git_desc": "Git webhook auto-deploy and branch sync",
     "tab_audit": "Audit & Jobs",
     "tool_audit_desc": "Ed25519 hash-chain verification, checkpoints & job queue",
-    "tool_cdn_desc": "Origin LSCache purge, Cloudflare edge cache & rules"
+    "tool_cdn_desc": "Origin LSCache purge, Cloudflare edge cache & rules",
+    "tab_advisor": "Advisor",
+    "tab_plans": "Service Plans",
+    "tab_alerts": "Alerts & SMTP",
+    "tool_advisor_desc": "Live 0–100 security & reliability scorecard with one-click fixes",
+    "tool_plans_desc": "Multi-tenant CPU, RAM, disk, site & DB quota templates",
+    "tool_alerts_desc": "SSRF-guarded Webhook/Telegram/SMTP relay & SPF/DKIM/DMARC check"
   },
   "site_dashboard": {
     "multiphp_title": "MultiPHP Runtime",
@@ -1262,5 +1275,58 @@
     "saved": "Configuration saved and reconciled.",
     "deleted": "Rule removed.",
     "cloned": "Site cloned successfully."
+  },
+  "advisor": {
+    "title": "LLStack Advisor",
+    "subtitle": "Real-time 0–100 security, reliability, and runtime posture scorecard.",
+    "rescan_btn": "Re-evaluate",
+    "grade_label": "Grade",
+    "passed": "Passed",
+    "warnings": "Warnings",
+    "critical": "Critical",
+    "generated_at": "Evaluated at",
+    "col_check": "Check",
+    "col_category": "Category",
+    "col_status": "Status",
+    "col_score": "Points",
+    "col_detail": "Detail",
+    "fix_btn": "Auto-Fix",
+    "open_btn": "Open",
+    "fix_applied": "Safe remediation applied."
+  },
+  "plans": {
+    "title": "Service Plans",
+    "subtitle": "Define reusable resource and site/database quota templates for panel users.",
+    "create_title": "Create Service Plan",
+    "name": "Plan Name",
+    "disk_mb": "Disk Quota (MB)",
+    "memory_mb": "Memory Limit (MB)",
+    "cpu_pct": "CPU Quota (%)",
+    "pids_max": "Max PIDs",
+    "max_sites": "Max Sites",
+    "max_dbs": "Max DBs",
+    "allow_sftp": "Allow SFTP",
+    "allow_nodejs": "Allow Node.js",
+    "create_btn": "Create Plan",
+    "created": "Service plan created.",
+    "delete_confirm": "Delete this service plan? Assigned users will become unassigned.",
+    "plan_col": "Service Plan"
+  },
+  "alerts": {
+    "title": "Alerting & Outbound SMTP Relay",
+    "subtitle": "Configure SSRF-hardened HTTPS Webhook, Telegram, or SMTP Relay channels and verify mail DNS records.",
+    "add_channel": "Add Alert Channel",
+    "name": "Channel Name",
+    "kind": "Channel Type",
+    "add_btn": "Add Channel",
+    "channels_title": "Configured Channels",
+    "test_btn": "Send Test",
+    "empty": "No alert channels configured.",
+    "created": "Alert channel added.",
+    "test_sent": "Test alert dispatched.",
+    "mail_dns_title": "SPF / DKIM / DMARC DNS Deliverability Check",
+    "mail_dns_desc": "Inspect outbound email DNS records without installing Postfix or Dovecot.",
+    "check_dns_btn": "Inspect DNS",
+    "deliveries_title": "Recent Alert Deliveries"
   }
 }
