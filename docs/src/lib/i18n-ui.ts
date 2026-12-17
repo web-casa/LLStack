@@ -1,0 +1,45 @@
+import { defineI18nUI } from 'fumadocs-ui/i18n';
+import { i18n } from './i18n';
+
+export const i18nUI = defineI18nUI(i18n, {
+  zh: {
+    displayName: '简体中文',
+    'Search(search dialog)': '搜索文档…',
+    'Search(search trigger)': '搜索文档',
+    'No results found(search dialog)': '未找到匹配内容',
+    'Search failed(search dialog)': '搜索加载失败',
+    'On this page(table of contents)': '本页目录',
+    'No Headings(table of contents)': '无章节目录',
+    'Next Page(pagination)': '下一页',
+    'Previous Page(pagination)': '上一页',
+    'Edit on GitHub(edit page)': '在 GitHub 上编辑此页',
+    'Last updated on(page footer)': '最后更新于',
+    'Choose a language(language switcher)': '切换语言',
+    'Language(language switcher)': '语言',
+    'Copy Markdown(page actions)': '复制 Markdown',
+    'Copied Markdown(page actions)': '已复制 Markdown',
+    'Open(page actions)': '打开方式',
+    'View as Markdown(page actions)': '查看 Markdown',
+    'Open in GitHub(page actions)': '在 GitHub 查看',
+    'Open in ChatGPT(page actions)': '在 ChatGPT 中打开',
+    'Open in Claude(page actions)': '在 Claude 中打开',
+    'Open in Cursor(page actions)': '在 Cursor 中打开',
+    'Table of Contents(inline table of contents)': '目录',
+    'Theme(site menu)': '主题',
+    'Light(theme switcher)(aria-label)': '浅色模式',
+    'Dark(theme switcher)(aria-label)': '深色模式',
+    'System(theme switcher)(aria-label)': '跟随系统',
+    'Toggle Theme(theme switcher)(aria-label)': '切换主题',
+    'Back to Home(404 not found page)': '返回首页',
+    'Page Not Found(404 not found page)': '页面不存在',
+    'The page you are looking for might have been removed, had its name changed, or is temporarily unavailable.(404 not found page)':
+      '你访问的页面可能已移动或删除，请返回首页或通过搜索查找。',
+    'Collapse Sidebar(sidebar)(aria-label)': '折叠侧边栏',
+    'Hide Sidebar(sidebar)': '隐藏侧边栏',
+    'Show Sidebar(sidebar)': '展开侧边栏',
+    'Skip to Content(skip link)': '跳至正文',
+  },
+  en: {
+    displayName: 'English',
+  },
+});

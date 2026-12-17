@@ -1,0 +1,82 @@
+---
+title: 内置 ALTCHA v1 自适应 PoW 登录防护
+description: 零外网依赖、纯 Go 实现的 ALTCHA v1 自适应算力挑战，防撞库、防重放且完美兼容内网与严格 CSP
+---
+
+LLStack v2.0 默认内置 **纯 Go 实现的 ALTCHA v1 SHA-256 Proof-of-Work（工作量证明）** 登录防护，无需申请任何第三方账号，也不向 Cloudflare / Google 发起任何外联请求，在 **纯内网、离线机房及中国大陆服务器** 环境下均可毫秒级开箱运行。
+
+<Callout type="info" title="为什么默认采用内置 ALTCHA v1？">
+  1. **零外联与零隐私泄露**：挑战生成、HMAC 签名、校验与一次性防重放全部在本地 `llstack` 进程与 SQLite 内完成，不向第三方传输用户 IP 或行为指纹。
+  2. **挡在 Argon2id 之前**：登录接口严格先校验 PoW 再执行内存/CPU 密集的 Argon2id 密码哈希，有效抵御未认证并发刷哈希 DoS。
+  3. **零 `blob:` 同源 Web Worker**：前端使用 Vite 构建的同源静态模块 Worker（`altchaWorker.js`）执行无分配纯 JS SHA-256，天然兼容 `worker-src 'self'` 严格 CSP，并在 Worker 不可用时自动降级为分片异步主线程求解。
+</Callout>
+
+## 工作机制与密码学边界
+
+<Steps>
+<Step>
+### 签发绑定时效与难度的挑战
+浏览器访问登录页后向 `GET /api/v1/auth/captcha/challenge` 请求挑战（受独立每 IP 60 次/分钟限流保护）。服务端使用主密钥加密持久化于 SQLite 的 32 字节 HMAC 密钥生成挑战：
+- `salt = <24位随机hex>?expires=<unix>&max=<maxNumber>`
+- `secretNum` 均匀随机抽取于 `[maxNumber/5, maxNumber]`，杜绝低位猜测绕过
+- `challenge = SHA256(salt + secretNum)`，`signature = HMAC-SHA256(key, challenge)`
+- 返回标准 ALTCHA v1 JSON 及相对有效期 `ttl_seconds: 120`（彻底避免客户端时钟偏移触发的刷新死循环）
+</Step>
+
+<Step>
+### 浏览器无感后台求解
+登录页的 `AltchaWidget` 在后台同源 Web Worker 中自动求解（正常 0 失败场景约 **60–150 ms** 静默完成），无需用户识别图片或勾选验证框。若用户输入了近期存在失败记录的用户名，组件会去抖重新拉取对应升档挑战；浏览器休眠唤醒后提交前也会按相对 TTL 二次校验新鲜度。
+</Step>
+
+<Step>
+### 服务端常量时间校验 + SQLite 跨重启防重放
+提交 `POST /api/v1/auth/login` 后，服务端按顺序校验：
+1. 载荷长度上限（≤ 4 KiB）、`expires` 窗口与 `salt` 内嵌 `max` 是否满足当前所需最低难度 `minRequiredMax`（防止提前囤积低难度解绕过升档）。
+2. `subtle.ConstantTimeCompare` 验证 HMAC 签名与 `SHA256(salt + number) == challenge`。
+3. 在 SQLite `altcha_consumed` 表中执行原子事务一次性消费（**跨重启防重放**，活跃条目达上限 16,384 时严格 **fail-closed**，永不驱逐未过期记录）。
+</Step>
+</Steps>
+
+## 四档自适应难度矩阵
+
+系统根据来源 IP 与目标账号在 15 分钟滑动窗口内的失败次数动态抬升工作量上限（硬 429 锁定严格按来源 IP 计数，杜绝跨 IP 恶意锁死 `admin` 账号）：
+
+| 基础难度档位 | Tier 0（0 次失败） | Tier 1（1–2 次） | Tier 2（3–4 次） | Tier 3（5+ 次） |
+| --- | --- | --- | --- | --- |
+| `low`（低） | `25,000` | `80,000` | `220,000` | `600,000` |
+| `medium`（中 · **默认**） | `50,000` | `150,000` | `400,000` | `1,000,000` |
+| `high`（高） | `120,000` | `300,000` | `750,000` | `1,500,000` |
+
+## 模式配置与第三方切换
+
+管理员可在 **系统设置 → 机器人防护** 页面自由调整策略（所有配置保存均在单个 SQLite 事务内原子提交）：
+
+<Tabs items={['Always 模式（默认）', 'Adaptive 自适应模式', 'Cloudflare Turnstile / reCAPTCHA']}>
+<Tab value="Always 模式（默认）">
+每次登录均执行 ALTCHA PoW 校验。正常用户仅需 Tier 0（约 80ms 后台无感完成），自动化撞库脚本在首次尝试即需付出真实算力成本。
+</Tab>
+<Tab value="Adaptive 自适应模式">
+首次与第 2 次登录不展示验证码；同一 IP 或目标账号在 15 分钟内累计 **2 次失败** 后自动触发 ALTCHA 并随失败次数爬升难度，同时受每 IP 最大 2 并发及全局 16 并发登录槽保护，防止突发请求穿透 Argon2id。
+</Tab>
+<Tab value="Cloudflare Turnstile / reCAPTCHA">
+如需使用第三方托管验证码，可在下拉框切换为 `turnstile` 或 `recaptcha` 并填写 Site Key 与 Secret Key（密钥以 `enc2:` 加密存储，接口永不回显明文）。外部提供商强制采用 **fail-closed** 策略：未配置有效密钥或解密失败时拒绝放行登录。
+</Tab>
+</Tabs>
+
+<Callout type="warn" title="CLI / 自动化客户端登录说明">
+  自动化脚本与 CI 建议使用作用域隔离的 **PAT（Personal Access Token）** 调用 REST API 或 `/mcp`，无需经过登录页验证码。如需以测试脚本走 `/api/v1/auth/login`，请先请求 `GET /api/v1/auth/captcha/challenge` 求解并传入 `captcha` 字段。
+</Callout>
+
+## 控制台界面预览
+
+<ThemedScreenshot
+  name="01-login"
+  alt="登录页内置 ALTCHA v1 无感验证条"
+  lang="zh"
+/>
+
+<ThemedScreenshot
+  name="37-settings"
+  alt="系统设置页中的机器人防护、模式与难度档位配置"
+  lang="zh"
+/>

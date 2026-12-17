@@ -1,0 +1,122 @@
+---
+title: 原生 MCP 与 AI Agent Skills
+description: 直接通过 Go 进程内置的 MCP Streamable HTTP (2025-03-26) 让 Claude Code、Codex 与 Cursor 安全调度 LLStack 面板
+---
+
+LLStack v2.0 在 Go 主进程内原生实现了符合 **MCP Streamable HTTP (`2025-03-26`)** 协议的 `/mcp` 服务端与内嵌 Agent Skill 包，**零 Node.js / Python Sidecar 依赖**，开箱即可对接 **Claude Code、Codex、Cursor** 等主流 AI 编程与运维助手。
+
+<Callout type="warn" title="纵深安全约束（默认关闭，显式按需启用）">
+  - **默认关闭**：未显式开启时，`GET/POST/DELETE /mcp` 与 `/mcp/tools` 恒定返回 `404 JSON`。
+  - **严格 PAT 鉴权**：`/mcp` 严禁使用浏览器 Session Cookie（直接返回 `401`），仅接受带作用域的 Personal Access Token（`mcp:read` 或 `mcp:read,mcp:write`）。同时，仅带 MCP 作用域而无 `api:full` 的 PAT 绝不可访问任何 `/api/v1/*` REST 接口。
+  - **Origin 防 DNS 重绑定**：拒绝跨站浏览器 Origin，仅放行 CLI / 本地客户端或同源请求。
+  - **强制两阶段确认（Propose-then-Confirm）**：所有变更类工具调用均**不会直接修改服务器**，而是先返回 `proposal_token`（160 位单次令牌、5 分钟过期）与 `args_sha256` 及人类可读变更摘要，必须经由 `confirm_action` 原子认领并复核 RBAC 后才真正执行，全程写入 Ed25519 防篡改审计链。
+</Callout>
+
+## 快速启用与客户端接入
+
+<Steps>
+<Step>
+### 开启 MCP 服务并签发受限 PAT
+您可在面板 **MCP & Agent Skills 调度中心**（`/mcp-hub`）一键开关，或使用命令行开启：
+
+```bash
+# 仅开启只读巡检模式（推荐起步）
+sudo -u llstack llstack-ctl mcp enable
+
+# 如需允许两阶段确认写操作
+sudo -u llstack llstack-ctl mcp enable --allow-write
+```
+
+随后在面板 **设置 → Personal Access Tokens** 中创建专用令牌：只读巡检勾选 `mcp:read`，需要变更操作时再勾选 `mcp:write`，并将其导出为本机环境变量 `LLSTACK_PAT`。
+</Step>
+
+<Step>
+### 对接 Claude Code / Codex / Cursor
+也可通过 `llstack-ctl mcp snippet --url https://panel.example.com` 直接生成配置片段：
+
+<Tabs items={['Claude Code', 'Codex (config.toml)', 'Cursor (mcp.json)']}>
+<Tab value="Claude Code">
+```bash
+claude mcp add --transport http llstack https://panel.example.com/mcp \
+  --header "Authorization: Bearer $LLSTACK_PAT"
+```
+</Tab>
+<Tab value="Codex (config.toml)">
+```toml
+[mcp_servers.llstack]
+url = "https://panel.example.com/mcp"
+bearer_token_env_var = "LLSTACK_PAT"
+```
+</Tab>
+<Tab value="Cursor (mcp.json)">
+```json
+{
+  "mcpServers": {
+    "llstack": {
+      "url": "https://panel.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${env:LLSTACK_PAT}"
+      }
+    }
+  }
+}
+```
+</Tab>
+</Tabs>
+</Step>
+
+<Step>
+### 下载内嵌 Agent Skill 包
+LLStack 二进制内置了完整运维规范 Skill（包含工具手册、安全红线、站点生命周期与排障指引），可从面板一键下载或命令行导出后解压至 `~/.claude/skills/` 或 `~/.agents/skills/`：
+
+```bash
+# 命令行导出
+sudo -u llstack llstack-ctl mcp export-skill --out llstack-skill.tar.gz
+
+# 或通过已认证 API 下载
+curl -H "Authorization: Bearer $LLSTACK_ADMIN_PAT" \
+  https://panel.example.com/api/v1/mcp/skill.tar.gz -o llstack-skill.tar.gz
+```
+</Step>
+</Steps>
+
+## 内置 26 项 MCP 工具目录
+
+### 只读观测与审计工具（17 项 · 需要 `mcp:read`）
+
+| 分组 | 工具名称 | 权限范围 | 功能说明 |
+| --- | --- | --- | --- |
+| 系统与治理 | `get_system_status` | 任意已授权 PAT | 返回面板版本、站点统计与 MCP 状态 |
+| 系统与治理 | `get_advisor_report` | 仅管理员 | 实时计算 Advisor 0–100 安全与可靠性评分 |
+| 系统与治理 | `list_drift_events` | 仅管理员 | 列出宿主机未解决的配置漂移项 |
+| 系统与治理 | `verify_audit_chain` | 仅管理员 | 校验 SHA-256 / Ed25519 防篡改审计链 |
+| 系统与治理 | `list_jobs` | 仅管理员 | 查看持久化后台任务队列记录 |
+| 系统与治理 | `list_service_plans` | 仅管理员 | 列出多租户资源配额套餐 |
+| 站点与托管 | `list_sites` / `get_site_detail` | 管理员或站点属主 | 查询可访问站点列表与运行时元数据 |
+| 站点与托管 | `list_site_domains` / `get_site_hosting` | 管理员或站点属主 | 查询绑定域名、文档根目录、维护模式与强制 HTTPS |
+| 站点与托管 | `list_site_redirects` / `list_site_proxies` | 管理员或站点属主 | 查询 301/302 重定向与本地反代规则 |
+| 数据与证书 | `list_site_databases` / `list_site_backups` / `list_backup_rehearsals` | 管理员或站点属主 | 查询站点数据库、签名加密备份及 L1/L2 演练记录 |
+| 数据与证书 | `get_ssl_status` / `ssl_dns_precheck` | 管理员或站点属主 | 检查当前 TLS 证书状态与 ACME 前 DNS 预检 |
+
+### 两阶段写操作工具（9 项 · 需要 `mcp:write` + `mcp.allow_write`）
+
+以下 8 项变更工具均仅产出预案（`proposal_token` + `args_sha256` + `summary`），最终由第 9 项 `confirm_action` 原子确认执行：
+
+- `create_site`：提案创建新隔离站点（PHP / Node.js / Static）
+- `add_site_domain`：提案为站点追加别名域名
+- `update_site_hosting`：提案修改文档根目录、503 维护模式或强制 HTTPS
+- `toggle_site_suspension`（仅管理员）：提案暂停或恢复站点
+- `create_site_redirect`：提案新增 301/302 重定向规则
+- `create_site_proxy`（仅管理员）：提案新增本机环回反向代理（自动屏蔽系统保留端口）
+- `purge_lscache`：提案刷新站点 LiteHTTPD LSCache 缓存
+- `apply_advisor_fix`（仅管理员）：提案应用安全顾问推荐修复项
+- `confirm_action`：核对 `proposal_token`、`tool`、`args_sha256` 与调用者身份后原子执行
+
+## 控制台界面预览
+
+<ThemedScreenshot
+  name="35-mcp-hub"
+  alt="MCP 与 Agent Skills 调度中心（支持客户端片段复制、Skill 导出与提案审计，自动适配浅/深主题）"
+  hasDark
+  lang="zh"
+/>

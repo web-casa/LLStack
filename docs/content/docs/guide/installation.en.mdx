@@ -1,0 +1,98 @@
+---
+title: Installation (v2.0)
+description: GPG-signed RPM installation, filesystem layout, ports, and initial hardening guide for LLStack Panel v2.0 on EL9/EL10
+---
+
+## Installing via Signed RPMs
+
+LLStack Panel v2.0 targets **Enterprise Linux 9 / 10** (AlmaLinux, Rocky Linux, RHEL, CentOS Stream) through GPG-signed native RPM packages rather than unsigned shell overwrites:
+
+```bash
+# After configuring the LLStack, LiteHTTPD, and REMI RPM repositories:
+sudo dnf install -y llstack llstack-selinux
+sudo systemctl enable --now llstack-priv llstack
+```
+
+### Post-Install Initialization
+
+<Steps>
+<Step>
+### System Account & Config
+RPM creates the unprivileged `llstack` account/group, `/etc/llstack/llstack.yaml` (`0640 root:llstack`), `/var/lib/llstack`, and `/srv/llstack/sites`.
+</Step>
+
+<Step>
+### SELinux Policy Module
+`llstack-selinux` loads `llstack.te` cleanly for zero-AVC operation under SELinux `Enforcing`.
+</Step>
+
+<Step>
+### Database Unix-Socket Grant
+If `mariadb.service` is already active during install, `%post` provisions the `llstack@localhost` `unix_socket` admin grant automatically. If MariaDB is installed later, run:
+
+```bash
+sudo mariadb -e "CREATE USER IF NOT EXISTS 'llstack'@'localhost' IDENTIFIED VIA unix_socket; GRANT ALL PRIVILEGES ON *.* TO 'llstack'@'localhost' WITH GRANT OPTION; FLUSH PRIVILEGES;"
+sudo -u llstack llstack-ctl doctor
+```
+</Step>
+
+<Step>
+### Dual Services & One-Time Admin Credentials
+`llstack-priv.service` listens on `/run/llstack/priv.sock` (`0660 root:llstack`) while `llstack.service` serves the Web UI, `/api/v1`, `/mcp`, and standalone pure-Go SFTP. First boot writes the random initial password to `0600` `/var/lib/llstack/.initial-admin-credentials`.
+</Step>
+</Steps>
+
+## Filesystem Layout
+
+<Files>
+  <Folder name="/etc/llstack" defaultOpen>
+    <File name="llstack.yaml (0640 root:llstack — main panel config)" />
+  </Folder>
+  <Folder name="/var/lib/llstack" defaultOpen>
+    <File name="llstack.db (Pure-Go SQLite WAL state)" />
+    <File name=".initial-admin-credentials (0600 one-time bootstrap password)" />
+    <File name="sftp_host_ed25519_key (0600 pure-Go SFTP host key)" />
+    <Folder name="keys">
+      <File name="master.key (0600 32-byte encryption master key)" />
+    </Folder>
+    <Folder name="state/certs">
+      <File name="ACME certificates & encrypted account keys" />
+    </Folder>
+  </Folder>
+  <Folder name="/run/llstack" defaultOpen>
+    <File name="priv.sock (0660 root:llstack privileged helper socket)" />
+  </Folder>
+  <Folder name="/srv/llstack/sites" defaultOpen>
+    <Folder name="<site-id>">
+      <Folder name="home">
+        <File name="public_html/ (owned by www-<site>)" />
+      </Folder>
+      <File name="auth/ (0750 directory privacy htpasswd)" />
+    </Folder>
+  </Folder>
+</Files>
+
+## Network Ports
+
+| Port | Protocol | Purpose |
+| --- | --- | --- |
+| `80` / `443` | TCP / UDP | LiteHTTPD site HTTP / HTTPS / HTTP3 & bound panel domain |
+| `8080` | TCP | LLStack Web UI, `/api/v1`, and emergency direct listener |
+| `2222` | TCP | Standalone pure-Go SFTP (Argon2id / SSH pubkey; never edits host `sshd`) |
+| `7080` | TCP | LiteHTTPD WebAdmin (recommended via SSH tunnel or firewall allowlist) |
+
+<Callout type="warn" title="First-Login Hardening Checklist">
+  1. Sign in with `/var/lib/llstack/.initial-admin-credentials` and set a strong 12+ character password immediately.
+  2. Enable **TOTP 2FA** and configure [Panel Domain & Auto-HTTPS](/en/guide/panel-https/).
+  3. Keep built-in **ALTCHA v1 adaptive PoW** active and configure S3 / Cloudflare R2 encrypted backups.
+</Callout>
+
+## Upgrade & Removal
+
+```bash
+# Atomic GPG-verified upgrade
+sudo dnf upgrade -y llstack llstack-selinux
+
+# Remove panel binaries (preserves /srv/llstack/sites and database data)
+sudo dnf remove -y llstack llstack-selinux
+```

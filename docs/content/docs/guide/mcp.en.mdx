@@ -1,0 +1,121 @@
+---
+title: Native MCP & AI Agent Skills
+description: Operate LLStack servers directly from Claude Code, Codex, and Cursor using the built-in MCP Streamable HTTP (2025-03-26) server
+---
+
+LLStack v2.0 embeds a native **MCP Streamable HTTP (`2025-03-26`)** server and an Agent Skill bundle directly inside the Go control-plane binary — **zero Node.js or Python sidecars required**. Connect **Claude Code, Codex, or Cursor** safely to inspect and operate Enterprise Linux servers.
+
+<Callout type="warn" title="Hardened Security Boundaries (Disabled by Default)">
+  - **Opt-In Only**: While disabled, `/mcp` and `/mcp/tools` strictly return `404 JSON` (never SPA HTML).
+  - **Scoped PAT Auth Only**: Browser session cookies are rejected (`401`) on `/mcp`. Issue dedicated PATs with `mcp:read` (or `mcp:read,mcp:write`). Restricted MCP PATs without `api:full` can never reach REST `/api/v1/*` endpoints.
+  - **Origin DNS-Rebinding Guard**: Rejects cross-origin browser requests while permitting CLI clients and same-origin tools.
+  - **Mandatory Two-Phase Propose-then-Confirm**: Every mutating tool returns a single-use `proposal_token` (160-bit, 5-minute TTL), `args_sha256`, and a human-readable summary without mutating server state. Only calling `confirm_action` claims and executes the verified payload, writing an Ed25519-chained audit entry.
+</Callout>
+
+## Quick Setup & Client Configuration
+
+<Steps>
+<Step>
+### Enable MCP & Mint a Scoped PAT
+Enable MCP in the **MCP & Agent Skills Hub** (`/mcp-hub`) or via CLI:
+
+```bash
+# Enable read-only observability mode (recommended starting point)
+sudo -u llstack llstack-ctl mcp enable
+
+# Enable two-phase Propose-then-Confirm write tools
+sudo -u llstack llstack-ctl mcp enable --allow-write
+```
+
+Create a dedicated PAT in **Settings → Personal Access Tokens** with `mcp:read` (and optionally `mcp:write`), then export it locally as `LLSTACK_PAT`.
+</Step>
+
+<Step>
+### Connect Claude Code, Codex, or Cursor
+Generate ready-to-paste snippets via `llstack-ctl mcp snippet --url https://panel.example.com` or use the templates below:
+
+<Tabs items={['Claude Code', 'Codex (config.toml)', 'Cursor (mcp.json)']}>
+<Tab value="Claude Code">
+```bash
+claude mcp add --transport http llstack https://panel.example.com/mcp \
+  --header "Authorization: Bearer $LLSTACK_PAT"
+```
+</Tab>
+<Tab value="Codex (config.toml)">
+```toml
+[mcp_servers.llstack]
+url = "https://panel.example.com/mcp"
+bearer_token_env_var = "LLSTACK_PAT"
+```
+</Tab>
+<Tab value="Cursor (mcp.json)">
+```json
+{
+  "mcpServers": {
+    "llstack": {
+      "url": "https://panel.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${env:LLSTACK_PAT}"
+      }
+    }
+  }
+}
+```
+</Tab>
+</Tabs>
+</Step>
+
+<Step>
+### Export the Embedded Agent Skill Bundle
+Export the embedded `llstack` Agent Skill (containing full tool guidelines, security red lines, and DR playbooks) and extract it into `~/.claude/skills/` or `~/.agents/skills/`:
+
+```bash
+# Export from CLI
+sudo -u llstack llstack-ctl mcp export-skill --out llstack-skill.tar.gz
+
+# Or download via authenticated API
+curl -H "Authorization: Bearer $LLSTACK_ADMIN_PAT" \
+  https://panel.example.com/api/v1/mcp/skill.tar.gz -o llstack-skill.tar.gz
+```
+</Step>
+</Steps>
+
+## Built-in 26-Tool Catalog
+
+### Read-Only Observability & Audit Tools (17 · requires `mcp:read`)
+
+| Group | Tool Names | Access | Purpose |
+| --- | --- | --- | --- |
+| System & Governance | `get_system_status` | Any MCP PAT | Panel version, site counts, and MCP state |
+| System & Governance | `get_advisor_report` | Admin only | Evaluate 0–100 Advisor security & reliability scorecard |
+| System & Governance | `list_drift_events` | Admin only | List open host configuration drift findings |
+| System & Governance | `verify_audit_chain` | Admin only | Verify tamper-evident Ed25519 audit hash chain |
+| System & Governance | `list_jobs` / `list_service_plans` | Admin only | Inspect durable background jobs and tenant quota plans |
+| Sites & Hosting | `list_sites` / `get_site_detail` | Admin or owner | List accessible sites and runtime metadata |
+| Sites & Hosting | `list_site_domains` / `get_site_hosting` | Admin or owner | Inspect domains, docroot, maintenance mode, and force HTTPS |
+| Sites & Hosting | `list_site_redirects` / `list_site_proxies` | Admin or owner | Inspect HTTP 301/302 redirects and loopback reverse proxies |
+| Data & SSL | `list_site_databases` / `list_site_backups` / `list_backup_rehearsals` | Admin or owner | Inspect site databases, encrypted backups, and L1/L2 rehearsal proofs |
+| Data & SSL | `get_ssl_status` / `ssl_dns_precheck` | Admin or owner | Inspect TLS certificate status and pre-ACME DNS records |
+
+### Two-Phase Mutating Tools (9 · requires `mcp:write` + `mcp.allow_write`)
+
+All 8 write tools return a non-mutating proposal (`proposal_token` + `args_sha256` + `summary`), executed only when confirmed via `confirm_action`:
+
+- `create_site`: Propose creating an isolated PHP / Node.js / static site
+- `add_site_domain`: Propose adding an alias domain
+- `update_site_hosting`: Propose changing `doc_root_rel`, maintenance mode, or force HTTPS
+- `toggle_site_suspension` (Admin): Propose suspending or resuming a site
+- `create_site_redirect`: Propose adding a 301/302 redirect rule
+- `create_site_proxy` (Admin): Propose adding a loopback reverse proxy (reserved system ports blocked)
+- `purge_lscache`: Propose purging origin LiteHTTPD LSCache
+- `apply_advisor_fix` (Admin): Propose applying a safe Advisor remediation
+- `confirm_action`: Atomically claims and executes the verified proposal bound to caller `user_id` & `pat_id`
+
+## Console Preview
+
+<ThemedScreenshot
+  name="35-mcp-hub"
+  alt="MCP & Agent Skills Hub with client snippets, skill export, and proposal audit (auto light/dark)"
+  hasDark
+  lang="en"
+/>

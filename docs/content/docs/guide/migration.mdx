@@ -1,0 +1,76 @@
+---
+title: 迁移指南（v1 → v2 与第三方控制面板）
+description: 使用内置 LLStack v1 → v2 Web 迁移向导一键无损升级，或从宝塔、CyberPanel、cPanel、Apache 平滑迁移
+---
+
+## 从 LLStack v1 迁移到 v2.0（原生 Web UI 向导）
+
+LLStack v2.0 内置了可视化 **v1 → v2 迁移向导（`/migrate`）** 与等价 CLI `llstack-ctl migrate-v1`，可将原 Python/Flask v1 面板的 SQLite 状态库与 AES-256-GCM 密文安全重加密为 v2 的 XChaCha20-Poly1305 格式，并支持预演校验与事务回滚。
+
+<Steps>
+<Step>
+### 上传或指定 v1 状态包
+管理员进入 **WHM 目录 → v1 → v2 迁移向导**，上传原 v1 面板的 `llstack.db` 与密钥文件（调用 `POST /api/v1/migrate-v1/upload`）。
+</Step>
+
+<Step>
+### 执行非破坏性 Dry-Run 迁移计划
+点击 **预演检查（Dry-Run）**（`POST /api/v1/migrate-v1/dry-run`），系统解析全部站点、域名、PHP 版本映射（自动标识 EOL 7.x 升级建议）、数据库凭据与证书清单，生成差异报告而不修改当前数据库。
+</Step>
+
+<Step>
+### 确认应用与重加密落盘
+核对预演清单无误后点击 **确认执行迁移**（`POST /api/v1/migrate-v1/apply`）：系统先自动创建当前 v2 SQLite 快照，再执行原子导入与密文重加密；异常时可通过 `llstack-ctl db-restore` 一键回退。
+</Step>
+</Steps>
+
+<ThemedScreenshot
+  name="36-migrate-v1"
+  alt="LLStack v1 → v2 三步式 Web UI 迁移向导"
+  lang="zh"
+/>
+
+---
+
+## 从第三方控制面板迁移
+
+无论从宝塔、CyberPanel、cPanel 还是原生 Apache 迁移，推荐遵循以下标准五步流程并在切换 DNS 前保留原机运行至少 48 小时以便随时回滚：
+
+<Tabs items={['宝塔面板 (BT)', 'CyberPanel', 'cPanel / WHM', '原生 Apache']}>
+<Tab value="宝塔面板 (BT)">
+<Steps>
+<Step>
+### 打包原站点文件与数据库
+```bash
+cd /www/wwwroot && tar czf mysite.tar.gz mysite.com/
+mysqldump -u root -p mysite_db > mysite_db.sql
+```
+</Step>
+<Step>
+### 在 LLStack 创建站点并导入
+在面板创建同名站点（选择对应 REMI PHP 版本），通过文件管理器或独立 SFTP（`:2222`）上传至站点 `public_html/`，并在数据库页导入 `mysite_db.sql`。
+</Step>
+<Step>
+### 转换 Nginx 伪静态与启用 HTTPS
+若原站依赖 Nginx 专属 rewrite，请在 LiteHTTPD 控制台转换为 `.htaccess` 并运行 `litehttpd-audit` 审计（WordPress 等主流 CMS 开箱即用）；最后在 SSL 页面一键签发 Let's Encrypt 证书。
+</Step>
+</Steps>
+</Tab>
+
+<Tab value="CyberPanel">
+CyberPanel 同样基于 OpenLiteSpeed，`.htaccess` 规则与目录习惯高度一致，且 LiteHTTPD 对 Apache `.htaccess` 的兼容性高于原生 Stock OLS：
+```bash
+tar czf mysite.tar.gz /home/domain.com/public_html/
+mysqldump -u root -p mysite_db > mysite_db.sql
+```
+在 LLStack 建站并恢复文件与数据库后，执行 `litehttpd-audit` 校验规则并签发 SSL 即可切换 DNS。
+</Tab>
+
+<Tab value="cPanel / WHM">
+在 cPanel 导出完整备份（Full Backup `.tar.gz`），解压后提取 `homedir/public_html/` 与 `mysql/*.sql` 导入 LLStack 对应站点与数据库；若使用了 `.htpasswd` 目录保护，建议将凭据文件保留在站点根目录内或通过 LLStack **主机管理 → 目录密码** 托管。
+</Tab>
+
+<Tab value="原生 Apache">
+LiteHTTPD 已通过与 Apache 2.4 的 **30 项 `.htaccess` 差分实测**（详见 [兼容性矩阵](/reference/compatibility/)）。打包 `/var/www/html` 与数据库迁移至 LLStack 后，使用面板内置的 **LiteHTTPD `.htaccess` 审计** 与 **路由解释（Explain）** 即可确认规则行为完全一致。
+</Tab>
+</Tabs>

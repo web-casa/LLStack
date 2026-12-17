@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://www.llstack.com/sitemap-index.xml
+Sitemap: https://www.llstack.com/sitemap.xml

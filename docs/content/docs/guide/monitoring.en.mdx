@@ -1,0 +1,59 @@
+---
+title: Monitoring
+description: System resource monitoring, Redis trends, cgroup pressure
+---
+
+## System Monitoring
+
+The panel continuously collects and stores system metrics:
+
+- **CPU / Memory / Disk** — real-time usage, load, and I/O
+- **Network Traffic** — inbound/outbound trends and bandwidth stats
+- **Service Status** — LiteHttpd, MariaDB/PostgreSQL, Redis, PHP processes
+
+## Redis Monitoring
+
+| Metric | Description |
+|--------|-------------|
+| Memory Usage | used_memory trend chart |
+| Connections | connected_clients trend chart |
+| Hit Rate | keyspace_hits / (hits + misses) |
+| QPS | Operations per second |
+
+## cgroup Pressure
+
+Monitors Linux cgroup v2 resource pressure:
+
+- **CPU Pressure** — CPU wait time ratio
+- **Memory Pressure** — memory reclaim pressure
+- **I/O Pressure** — disk I/O wait pressure
+
+Data source: `cpu.pressure`, `memory.pressure`, `io.pressure` files under `/sys/fs/cgroup/`.
+
+## Data Retention
+
+- Sampling interval: 60 seconds
+- Retention: 7 days
+- Automatic cleanup of expired data
+
+## Console Screenshots
+
+### Server Telemetry, Service Health & firewalld Firewall Status
+
+<ThemedScreenshot name="38-server-dashboard" alt="Server Telemetry, Service Health &amp; firewalld Firewall Status" lang="en" />
+
+### 5-Service 6-Tier Configuration Optimizer
+
+<ThemedScreenshot name="25-optimizer" alt="5-Service 6-Tier Configuration Optimizer" lang="en" />
+
+### Real-Time Site & Panel Log Viewer
+
+<ThemedScreenshot name="27-logs" alt="Real-Time Site &amp; Panel Log Viewer" lang="en" />
+
+### Host Configuration Drift Monitoring & Repair
+
+<ThemedScreenshot name="30-drift" alt="Host Configuration Drift Monitoring &amp; Repair" lang="en" />
+
+### Alerting Channels (SSRF-Protected) & Outbound SMTP Relay
+
+<ThemedScreenshot name="34-alerts" alt="Alerting Channels (SSRF-Protected) &amp; Outbound SMTP Relay" lang="en" />

@@ -1,0 +1,88 @@
+---
+title: 安全架构与防护
+description: 零 sudo 双进程权限分离、ALTCHA 自适应 PoW、Session/CSRF/PAT 作用域隔离、防篡改审计链、独立纯 Go SFTP 与 SELinux Enforcing
+---
+
+## 权限分离架构（Zero-sudo）
+
+LLStack Panel v2.0 彻底摒弃了 `sudo` + Shell 脚本模式，采用双进程最小权限架构：
+
+- **`llstack`（非特权主进程 · `llstack_t`）**：以普通系统用户 `llstack` 运行，提供 Web UI、REST API、原生 `/mcp`、独立纯 Go SFTP 服务、计划任务调度与加密备份服务。
+- **`llstack-priv`（特权辅助守护进程 · `llstack_priv_t`）**：仅监听 `0660 root:llstack` Unix Socket（`/run/llstack/priv.sock`）并强制 `SO_PEERCRED` 身份校验；内置严格白名单 RPC 路由、`UMask=0077` 与 `RestrictSUIDSGID=yes`，拒绝一切任意命令执行。
+- **SELinux Enforcing**：提供原生 `llstack.te` 策略模块（`llstack-selinux` RPM 包），在 EL9 / EL10 上以 Enforcing 模式实测零 AVC 告警运行。
+
+## 认证、防爆破与会话安全
+
+### 内置 ALTCHA v1 自适应 PoW + 并发保护
+
+- 默认开箱启用零外联纯 Go **ALTCHA v1 自适应 PoW**（详见 [内置 ALTCHA v1 自适应 PoW](/guide/altcha/)），验证严格在 Argon2id 密码哈希之前执行。
+- 重放保护持久化于 SQLite `altcha_consumed` 表（跨重启防重放，满容 fail-closed）；支持 `always` / `adaptive` 模式与 Cloudflare Turnstile / Google reCAPTCHA 切换（外部提供商密钥缺失或解密失败时严格 fail-closed）。
+- 登录防爆破采用 **按 IP 独立硬限流（429）**，避免跨 IP 恶意锁死 `admin` 账号；账号维度失败计数仅用于动态抬升 PoW 难度档位，并辅以每 IP / 全局并发槽限制防止突发穿透 Argon2id。
+
+### HttpOnly Session Cookie + CSRF 防护
+
+- 密码使用 **Argon2id** 哈希；登录时对不存在的用户名执行恒定时间虚拟 Argon2id 验证，消除计时侧信道枚举。
+- 浏览器会话采用 `HttpOnly` + `SameSite=Strict` Cookie（在 HTTPS 或受信任代理 `X-Forwarded-Proto: https` 下自动启用 `Secure`）。
+- 所有会话写操作（包括强制首次改密与登出）均使用 `subtle.ConstantTimeCompare` 校验 `X-CSRF-Token`。
+
+### 双因素认证（TOTP 2FA）
+
+- 支持标准 RFC 6238 TOTP（Google Authenticator / Aegis 等）。
+- TOTP 密钥使用主密钥加密落盘；关闭 2FA 时必须再次验证 **当前密码 + 有效 TOTP 验证码**。
+
+### Personal Access Tokens（PAT）与作用域隔离
+
+- 面向 CLI / CI 与 AI Agent，支持 `Authorization: Bearer ap_<token>` 鉴权，使用恒定时间哈希比对并每次请求实时核验用户状态（禁用或删除账号后立即失效）。
+- **硬作用域边界**：任意 PAT 均禁止通过 API 自签新 PAT；未授予 `api:full` 的受限 MCP PAT（`mcp:read` / `mcp:write`）绝对禁止访问任何 `/api/v1/*` REST 接口，严格限定于 `/mcp`。
+
+### 防篡改哈希链审计日志与签名锚点
+
+- 所有安全敏感操作自动写入 SQLite SHA-256 哈希链审计表（携带 `X-Request-ID`、操作者、来源 IP、动作、目标、结果及前序哈希），支持通过 `llstack-ctl audit-verify` 与外部 Ed25519 Checkpoint 离线校验完整性。
+
+## 站点与文件系统隔离
+
+### Go 1.27 `os.Root` + `setuid` 文件引擎
+
+- 每个站点拥有独立系统账户 `www-<site>`、独立 `systemd` cgroup v2 切片（`llstack-site-<id>.slice`）与内核级 XFS/ext4 磁盘配额。
+- `llstack-priv` 执行站点文件读写、分片上传组装、归档解压与 `chmod`（严格拒绝 setuid/setgid/sticky 位）时，会降权为 `www-<site>` 并结合 Go 1.27 `os.Root` 防止符号链接逃逸、TOCTOU 竞态与 FIFO 阻塞。
+
+### 独立纯 Go SFTP 服务（`:2222`）
+
+- SFTP 账号由面板内置纯 Go SSH/SFTP 守护进程提供（默认监听 `:2222`，持久化 `0600` Ed25519 主机密钥），**绝不修改宿主机 `/etc/ssh/sshd_config.d/`**，也不创建宿主机登录 Shell。
+- 支持 Argon2id 密码与 SSH 公钥认证；拒绝 Shell / Exec / 端口转发请求；全部文件访问经由 `os.Root` 沙箱约束于站点目录内。
+
+### LiteHTTPD 策略签名与默认关闭 Web 终端
+
+- `.htaccess` 修改与发布前由 `litehttpd-audit --strict --json` 严格校验，并支持通过 `litehttpd-policy` 签发 Ed25519 策略签名。
+- Web Terminal **默认关闭（Opt-in）**，启用后采用 30 秒单次 Ticket、单站点最多 2 会话、全局最多 8 会话与 `PrivateNetwork` 隔离，关闭开关立即终止全部活跃会话。
+
+<Callout type="warn" title="安全威胁模型原文">
+  完整的威胁假设、信任边界与自动化验证断言详见仓库内的 [M5_SECURITY_THREAT_MODELS.md](https://github.com/web-casa/LLStack/blob/v2/docs/M5_SECURITY_THREAT_MODELS.md)。
+</Callout>
+
+## 控制台界面预览
+
+<ThemedScreenshot
+  name="18-security-profiles"
+  alt="站点安全档案（balanced / hardened、SELinux 与 open_basedir 隔离）"
+  lang="zh"
+/>
+
+<ThemedScreenshot
+  name="31-audit-jobs"
+  alt="SHA-256 防篡改审计链、Ed25519 签名锚点与持久化任务队列"
+  lang="zh"
+/>
+
+<ThemedScreenshot
+  name="32-advisor"
+  alt="LLStack 安全与健康巡检顾问（自动适配浅/深主题）"
+  hasDark
+  lang="zh"
+/>
+
+<ThemedScreenshot
+  name="26-terminal"
+  alt="沙箱 Web Terminal 默认禁用安全守卫"
+  lang="zh"
+/>

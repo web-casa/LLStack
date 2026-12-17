@@ -1,0 +1,173 @@
+---
+title: WordPress 工具箱
+description: WordPress 一键安装、插件主题管理、安全扫描、Smart Update
+---
+
+## 概述
+
+LLStack 提供完整的 WordPress 管理工具箱，功能对标 Plesk WP Toolkit：
+
+- 一键安装 WordPress
+- 插件/主题管理和批量更新
+- 安全扫描
+- Smart Update（安全更新）
+- Redis Object Cache 集成
+- SSO 免密登录
+
+## 安装 WordPress
+
+### 快速安装
+
+<Steps>
+
+<Step>
+### 进入站点详情 → WordPress 页面
+
+</Step>
+
+<Step>
+### 点击 **安装 WordPress**
+
+</Step>
+
+<Step>
+### 填写站点标题、管理员账号和密码
+
+</Step>
+
+<Step>
+### 选择数据库（本地或远程）
+
+</Step>
+
+<Step>
+### 点击安装，约 30 秒完成
+
+</Step>
+
+</Steps>
+
+安装过程自动完成：
+- 下载最新 WordPress
+- 创建数据库和用户
+- 配置 wp-config.php
+- 安装 WordPress
+- 配置 .htaccess 安全规则
+
+### 扫描已有实例
+
+如果服务器上已有 WordPress 安装，可以使用 **扫描** 功能自动发现并注册到面板。
+
+## 插件管理
+
+### 已安装插件
+
+- 查看所有已安装的插件及其版本
+- 启用/禁用插件
+- 更新到最新版本
+- 删除插件
+
+### 搜索和安装
+
+从 WordPress.org 插件目录搜索并一键安装：
+- 搜索结果展示评分、安装量、兼容性
+- 一键安装并激活
+
+### 批量更新
+
+一键更新所有过期的插件到最新版本。
+
+## 主题管理
+
+与插件管理类似，支持安装、激活、更新和删除主题。
+
+## 安全扫描
+
+安全扫描基于 **Wordfence Intelligence CVE 漏洞数据库**，精准检测已安装的插件和主题是否存在已知安全漏洞：
+
+- 对接 Wordfence Intelligence API，获取实时漏洞数据
+- 匹配已安装插件/主题的版本号与受影响版本范围
+- 展示 **CVSS 评分** 和 **CVE ID**
+- 按严重度分级标注：**Critical** / **High** / **Medium** / **Low**
+- 提供修复建议和安全更新链接
+
+<Callout type="info">
+建议配置 Wordfence API Token 以获取更高的请求配额。可在 **设置 → 漏洞数据库** 中配置 Token 和同步频率。
+</Callout>
+
+## 自动更新调度
+
+为 WordPress 实例配置自动更新计划，定期自动更新核心、插件和主题：
+
+| 选项 | 说明 |
+|------|------|
+| **更新频率** | 每日 / 每周 / 每月 |
+| **更新范围** | 可选核心、插件、主题（可多选） |
+| **失败回滚** | 更新失败时自动回滚到更新前状态 |
+
+<Callout type="warn">
+自动更新前系统会自动创建快照。如果更新后站点异常，将自动回滚并发送通知。
+</Callout>
+
+## Smart Update
+
+Smart Update 是安全的 WordPress 更新方案：
+
+<Steps>
+
+<Step>
+### 克隆
+
+在临时目录创建站点完整副本
+</Step>
+
+<Step>
+### 测试更新
+
+在副本上执行更新
+</Step>
+
+<Step>
+### 验证
+
+检查更新后的站点是否正常
+</Step>
+
+<Step>
+### 应用
+
+确认无误后将更新应用到正式站点
+</Step>
+
+</Steps>
+
+这样可以避免更新导致站点崩溃的风险。
+
+## Redis Object Cache
+
+一键为 WordPress 配置 Redis 对象缓存：
+
+- 自动安装 Redis Object Cache 插件
+- 配置 wp-config.php 中的 Redis 连接参数
+- 支持本地和远程 Redis 实例
+
+## SSO 登录
+
+通过面板一键登录 WordPress 后台，无需输入密码。使用临时 token 机制，安全可靠。
+
+## 用户管理
+
+查看和管理 WordPress 用户：
+- 用户列表（用户名、邮箱、角色）
+- 修改用户角色
+- 重置用户密码
+
+## 控制台界面预览
+
+### WordPress 工具箱总览与 Wordfence Intelligence v2 CVE 漏洞库
+
+<ThemedScreenshot name="23-wordpress-overview" alt="WordPress 工具箱总览与 Wordfence Intelligence v2 CVE 漏洞库" hasDark lang="zh" />
+
+### 已安装插件与主题管理（含 WooCommerce / Elementor / LSCache / Valkey 对象缓存）
+
+<ThemedScreenshot name="24-wordpress-extensions" alt="已安装插件与主题管理（含 WooCommerce / Elementor / LSCache / Valkey 对象缓存）" lang="zh" />

@@ -1,0 +1,15 @@
+{
+  "title": "参考文档",
+  "description": "实测矩阵、REST API、CLI 与排障手册",
+  "icon": "BookText",
+  "root": true,
+  "pages": [
+    "compatibility",
+    "api",
+    "cli",
+    "faq",
+    "troubleshooting",
+    "changelog",
+    "friends"
+  ]
+}

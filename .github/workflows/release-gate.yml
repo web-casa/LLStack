@@ -96,13 +96,13 @@ jobs:
           npm run test:unit
           npm run build
 
-      - name: Docs site build gate (Astro Starlight bilingual)
+      - name: Docs site build gate (Fumadocs bilingual static export)
         working-directory: docs
         run: |
           npm ci --no-fund
+          npm run typecheck
           npm run build
-          test -f dist/reference/compatibility/index.html
-          test -f dist/en/reference/compatibility/index.html
+          npm run verify
 
       - name: Go gates (zero-CGO, vet, test, race, failpoints, govulncheck, static bins)
         run: |

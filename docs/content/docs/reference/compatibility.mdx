@@ -1,0 +1,100 @@
+---
+title: 兼容性与实测验证矩阵
+description: LLStack v2 在真实 Enterprise Linux 9/10 系统（SELinux Enforcing）下的操作系统、真实应用、LiteHTTPD .htaccess 差分、故障容错、跨系统容灾与性能实测基线
+---
+
+本页所有数据均来自 **LLStack v2（`2.0.0-alpha.0`）** 在 Proxmox VE 独立虚拟机（全程 **SELinux `Enforcing`**、零放宽策略、强制 `ausearch --input-logs` 零 AVC 门禁）中执行的自动化实机验证，不依赖 Mock 估算。
+
+- **核心引擎**：LiteHTTPD (`LiteSpeed/1.9.5 Open`, `litehttpd_htaccess.so`, `litehttpd-audit 2.12.2`)
+- **面板运行栈**：Go 1.27 非特权主进程 (`llstack_t`) + Unix Socket `SO_PEERCRED` 特权辅助进程 (`llstack_priv_t`) + Vue 3 / Vite 8 + SQLite WAL
+- **架构与打包**：官方 CI 原生构建 `EL9 / EL10 × x86_64 / aarch64` RPM 与独立 `llstack-selinux` 策略包（GPG 签名验证）
+
+---
+
+## 一、已实机验证的操作系统与资源规格
+
+所有目标系统均从干净云镜像安装官方 RPM、通过 `llstack-ctl doctor` 全项检查与 25 项真实系统/安全验收（含 RPM 生命周期、SELinux 域隔离、独立纯 Go SFTP 沙箱、Web Terminal 沙箱与 Kill-Switch、WAF 实时同步、防火墙防锁死、加密备份与恢复、SHA-256 防篡改审计链）。
+
+| 发行版 | 内核版本 | 规格 (vCPU / RAM) | SELinux | 核心验收 | SELinux AVC | 备注 |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Rocky Linux 9.9** (Blue Onyx) | `5.14.0-741.35.1.el9_9.x86_64` | 2C / 3 GiB | `Enforcing` | **25/25 PASS** | **0** | 全套 6 应用 + 差分 + 混沌 + 生命周期 + `k6` 全量通过 |
+| **AlmaLinux 10.3** (Mauve Lion) | `6.12.0-264.25.1.el10_3.x86_64` | 2C / 3 GiB | `Enforcing` | **25/25 PASS** | **0** | 全套 6 应用 + 差分 + 混沌 + 生命周期 + `k6` 全量通过 |
+| **Rocky Linux 10.3** (Red Quartz) | `6.12.0-211.16.1.el10_2.0.1.x86_64` | 2C / 2 GiB | `Enforcing` | **25/25 PASS** | **0** | 150.18s 完成，`audit-verify` 32/32 有效 |
+| **CentOS Stream 10** (Coughlan) | `6.12.0-295.el10.x86_64` | 2C / 2 GiB | `Enforcing` | **25/25 PASS** | **0** | 157.32s 完成，`audit-verify` 60/60 有效 |
+| **AlmaLinux 10.3 低配规格** | `6.12.0-211.64.1.el10_2.x86_64` | **1C / 1 GiB** (+1 GiB `swapfile_t`) | `Enforcing` | **25/25 PASS** | **0** | 140.15s 完成，**0 OOM-killer**（实测占用 605 MiB RAM + 63.8 MiB Swap） |
+
+<Callout type="info" title="1 vCPU / 1 GiB 轻量实例部署建议">
+LLStack v2 已实测可在 **1 vCPU / 1024 MiB RAM** 主机上稳定运行并通过全量 25 项验收（零 OOM）。在 1 GiB 内存服务器上安装 `dnf` 依赖与 MariaDB 前，建议预先配置至少 **1 GiB Swap 文件**并赋予 SELinux `swapfile_t` 标签（`semanage fcontext -a -t swapfile_t /swapfile && restorecon /swapfile`），避免包管理阶段内存峰值触发内核 OOM。
+</Callout>
+
+---
+
+## 二、真实开源应用兼容性矩阵
+
+所有应用均部署于真实隔离 Linux 账户（`www-<site>`）+ `systemd` cgroup slice + SELinux `Enforcing` 环境，并完整跑通 **安装 → 真实 HTTP 读写 → 安全边界校验 → 全量加密备份 → 破坏/删除 → 恢复验证 → 卸载清理**。
+
+| 应用 | 实测版本 / 模板 | 运行时与缓存 | 数据库 | 验证范围 | EL9 | EL10 |
+| --- | --- | --- | --- | --- | --- | --- |
+| **WordPress** | 官方最新版（一键安装） | REMI PHP 8.5 (`lsphp`) + Per-User Valkey | MariaDB | 沙箱解包、固定链接写入、WP Toolkit 安全扫描与加固、备份恢复 | PASS | PASS |
+| **WooCommerce** | 官方最新版 | REMI PHP 8.5 (`lsphp`) + Per-User Valkey | MariaDB | 商品与测试订单写入、双客户端私有购物车/会话缓存隔离、备份恢复 | PASS | PASS |
+| **Laravel** | 官方 Composer 脚手架 | REMI PHP 8.5 (`lsphp`) | MariaDB (Unix Socket) | `public/` `.htaccess` 路由重写、`artisan migrate`、JSON API 读写、备份恢复 | PASS | PASS |
+| **Nextcloud** | **31.x** (`occ maintenance:install`) | REMI PHP **8.4** + Per-User Valkey (`requirepass`) | MariaDB | 8 MiB WebDAV PUT/GET SHA-256 完整性、`/data/` 零泄露拦截、备份恢复 | PASS | PASS |
+| **Drupal** | **11.x** (`drupal/legacy-project:^11`) | REMI PHP **8.4** | MariaDB **10.11+** | Clean URLs、`.htaccess` 保护 `composer.json`/`settings.php`、`0444`/`0555` 只读文件与目录恢复 | PASS* | PASS |
+| **Node.js** | 独立隔离后端服务 | Node.js + per-site systemd slice | 无 / 可选 | 租户端口池 `29000–29999` (`llstack_node_port_t`)、延迟端口就绪、`:80` 反向代理、端口越界 `400` / 冲突 `409` 防护 | PASS | PASS |
+
+<Callout type="info" title="EL9 部署 Drupal 11 的数据库版本说明（*）">
+Drupal 11 官方要求 **MariaDB ≥ 10.6**。EL10 默认 AppStream 已自带 **MariaDB 10.11.19**（开箱即用）；EL9 默认 AppStream 仍为 MariaDB 10.5.29，部署 Drupal 11 前需启用 EL9 官方模块流 `dnf module enable mariadb:10.11`（或使用 MariaDB 11.8 / 12.3 LTS 官方仓库）。同时在控制面板多租户托管场景下，推荐使用官方 `drupal/legacy-project:^11` 模板配合自带 `.htaccess` 保护敏感文件。
+</Callout>
+
+---
+
+## 三、LiteHTTPD vs Apache 2.4 `.htaccess` 差分测试矩阵
+
+LLStack 使用隔离的本机 Apache HTTPD 2.4 (`127.0.0.1:18080`) 作为参照基准，对 LiteHTTPD (`LiteSpeed/1.9.5 Open` + `litehttpd_htaccess.so`) 执行 **30 项双边差分检查**（EL9 与 EL10 双机一致通过，**0 回归**）：
+
+| 类别 | 校验项数 | 结论 | 说明 |
+| --- | --- | --- | --- |
+| `RewriteRule`（内部重写、捕获组 + `QSA`、`301`/`302` 重定向） | 4 | **4/4 PASS** | 与 Apache 2.4 状态码、响应头、响应体严格一致 |
+| `RewriteCond`（`!-f`/`!-d`、自定义 Header 与 Query `OR` 条件） | 5 | **5/5 PASS** | 与 Apache 2.4 行为完全一致 |
+| `DirectoryIndex`（多级子目录自定义入口） | 2 | **2/2 PASS** | 与 Apache 2.4 行为完全一致 |
+| `Redirect` / `RedirectMatch` | 2 | **2/2 PASS** | 与 Apache 2.4 行为完全一致 |
+| `FilesMatch`（拦截 `.env`、`wp-config.php`，放行公开文件） | 3 | **3/3 PASS** | 严格返回 `403` / `200` |
+| `Require` 访问控制（`all denied` / `local`） | 2 | **2/2 PASS** | 与 Apache 2.4 行为完全一致 |
+| `Header`（设置与追加自定义响应头） | 1 | **1/1 PASS** | 与 Apache 2.4 行为完全一致 |
+| `AuthType Basic`（`.htpasswd` 保护、`401` 无凭据、`401` 错密码、`200` 放行） | 4 | **4/4 PASS** | 需将 `.htpasswd` 置于 vhost docroot 边界内（见下方安全说明） |
+| 子目录继承与规则覆盖 | 2 | **2/2 PASS** | 与 Apache 2.4 行为完全一致 |
+| `ErrorDocument` 自定义错误页（`404` / `403`） | 2 | **1 PASS / 1 KNOWN_DIFF** | `404` 严格一致；`<Files> Require all denied` 的 `403` 返回空响应体（见下方说明） |
+| 畸形 `.htaccess` 故障隔离 | 1 | **1/1 ISOLATION_PASS** | 畸形规则不导致同机其他正常站点或同站正常子目录崩溃 |
+| LiteHTTPD 原生扩展（`LSCache` 登录 Cookie 绕过） | 2 | **2/2 EXTENSION_PASS** | 验证已登录会话不命中公共页面缓存 |
+
+<Callout type="warn" title="LiteHTTPD 与 Apache 2.4 的两项已知行为差异（设计预期）">
+1. **`AuthUserFile` 目录边界限制**：LiteHTTPD 出于多租户反 LFI（本地文件包含）隔离设计，默认限制 `AuthUserFile` 必须位于当前 vhost 文档根目录边界之内（指向 docroot 之外的路径将 fail-closed 返回 `500`，除非显式配置 `HTACCESS_VHROOT`）。将 `.htpasswd` 置于站点根目录内并配合 `<FilesMatch "^\.ht"> Require all denied </FilesMatch>` 即可与 Apache 2.4 行为 100% 对齐（`/.htpasswd` 返回 `403`）。
+2. **`ErrorDocument 403` 响应体差异 (`KNOWN_DIFF`)**：针对 `<Files>` / `Require all denied` 拦截，`LiteHTTPD` 正确返回 `HTTP 403` 且零内容泄露，但当前版本直接返回空响应体而非触发自定义 `ErrorDocument 403` 子请求；自定义 `ErrorDocument 404` 与 Apache 2.4 完全一致。
+</Callout>
+
+---
+
+## 四、生命周期、故障注入与跨系统容灾（L3 DR）
+
+| 验证维度 | 测试场景 | EL9 / EL10 实测结果 |
+| --- | --- | --- |
+| **RPM 升级与回滚** (`INS-008/009`) | 原子升级、合成崩溃 `--recover`、降级回滚 `-2 → -1 → -2`、`llstack_acme_t` 标签保留 | **EL9 & EL10 PASS**（0 AVC） |
+| **LLStack v1 迁移** (`INS-012`) | WAL v1 SQLite + AES-256-GCM 密文 → v2 XChaCha20-Poly1305 复加密 + `db-restore` 回滚 | **EL9 & EL10 PASS**（0 AVC） |
+| **内核级磁盘配额** | XFS (`uquota` / `xfs_quota`) 与 ext4 (`usrquota` / `setquota`) 真实 `EDQUOT` 硬拦截 | **EL9 & EL10 PASS**（0 AVC） |
+| **ACME HTTPS 与账户密钥复用** | 本地 Let's Encrypt Pebble（`PEBBLE_VA_ALWAYS_VALID=0`）HTTP-01、加密账户密钥跨重启复用 (`enc2:`)、`:443` SNI、证书续期 Serial 轮换 | **EL9 & EL10 PASS**（0 AVC） |
+| **单机混沌注入** | `SIGKILL llstack-priv` socket 唤醒、畸形配置隔离、`firewalld` 重启、cgroup CPU/PID 噪声邻居压测 | **EL9 & EL10 PASS**（健康兄弟站点持续 `200 OK`，0 AVC） |
+| **Toxiproxy S3 备份网络混沌** | 流中断（64 KiB `limit_data`）、上传黑洞（`timeout`）期间本机面板 `/api/v1/status` 与 `/api/v1/system/stats` `< 250 ms` 非阻塞、网络恢复后完整上传 + S3 `RehearseRestore`、0 孤儿对象与 0 残留临时文件 | **EL9 & EL10 PASS**（0 AVC） |
+| **跨系统 L3 异机容灾** (`EL9 → EL10`) | 4,707 文件（137.47 MB）WordPress + MariaDB 仅凭加密归档与 Ed25519 公钥离线恢复（含 1 字节篡改拒收校验） | **PASS**：L1 校验 `416–761 ms`；`dr-restore` 引擎耗时 **`1,681 ms`**；含 DB 凭据轮换至业务 HTTP `200 OK` 端到端 RTO **`7,822 ms`** |
+
+---
+
+## 五、本机 `k6` 性能基线
+
+使用 `k6 v0.57.0` 在目标虚拟机本机环回（消除跨网 SSH 隧道干扰）并发执行 **30 VUs × 20 秒**（`litehttpd_php` 20 VUs 压测 LiteHTTPD + REMI PHP 8.5 LSAPI，同时 `panel_api` 10 VUs 压测已认证面板 `/api/v1/status`、`/api/v1/sites`、`/api/v1/system/stats`）：
+
+| 测试主机（2 vCPU / 3 GiB RAM，SELinux `Enforcing`） | 总请求数 / 吞吐 | 错误率 | `litehttpd_php` (20 VUs) | `panel_api` (10 VUs) | SELinux AVC |
+| --- | --- | --- | --- | --- | --- |
+| **Rocky Linux 9.9** (`5.14.0-741.35.1`) | **159,386 reqs** (**7,966.5 RPS**) | **0.00%** | 125,525 reqs · p50 **2.72 ms** · p95 **6.77 ms** | 33,861 reqs · p50 **4.73 ms** · p95 **14.37 ms** | **0** |
+| **AlmaLinux 10.3** (`6.12.0-264.25.1`) | **132,775 reqs** (**6,637.0 RPS**) | **0.00%** | 85,711 reqs · p50 **3.62 ms** · p95 **10.66 ms** | 47,064 reqs · p50 **3.34 ms** · p95 **10.19 ms** | **0** |
+
+> 所有场景均大幅优于基线门禁阈值（`litehttpd_php` p95 < 200 ms、`panel_api` p95 < 250 ms、错误率 = 0%）。性能指标受宿主机虚拟化规格影响，上述基线用于同规格回归对比而非极限硬件跑分。

@@ -1,0 +1,66 @@
+---
+title: Panel Domain & Auto-HTTPS
+description: Bind a dedicated hostname to the LLStack control panel with automated Let's Encrypt HTTPS, HSTS, and emergency fallback access
+---
+
+For production servers, bind a dedicated subdomain (for example `panel.example.com`) with TLS instead of exposing plain HTTP. LLStack v2.0 includes native **Panel Domain & Auto-HTTPS (M7-a)** with zero manual reverse-proxy editing.
+
+<Callout type="warn" title="Anti-Lockout Emergency Access">
+  Binding a panel domain **always preserves the `:8080` emergency listener** (or local SSH tunnel `ssh -L 8080:127.0.0.1:8080 root@<server>`), ensuring administrators are never locked out even if DNS changes or certificate renewal fails.
+</Callout>
+
+## Binding a Panel Domain & Enabling Auto-HTTPS
+
+<Steps>
+<Step>
+### Point DNS to the Server
+Create an `A` / `AAAA` record for your panel hostname pointing to the server IP and ensure TCP `80` and `443` are open in `firewalld` and your cloud security group.
+</Step>
+
+<Step>
+### Run Built-in DNS Precheck
+Open **Settings → Panel Domain & Auto-HTTPS**, enter your hostname, and click **Precheck** (`POST /api/v1/panel-domain/precheck`) to verify live DNS resolution before requesting an ACME certificate.
+</Step>
+
+<Step>
+### Issue Certificate & Apply Managed Proxy Vhost
+Provide your ACME email, enable **Auto-HTTPS** (and optionally **HSTS `Strict-Transport-Security`**), then click **Bind Domain** (`PUT /api/v1/panel-domain`).
+
+`llstack-priv` atomically:
+1. Renders a hardened LiteHTTPD reverse-proxy vhost forwarding cleanly to `127.0.0.1:8080` (including WebSockets and `/mcp`).
+2. Obtains and auto-renews the Let's Encrypt TLS certificate via HTTP-01.
+3. Ensures session cookies carry `Secure` + `HttpOnly` + `SameSite=Strict` over HTTPS.
+</Step>
+
+<Step>
+### One-Click Unbind
+Click **Unbind** (`DELETE /api/v1/panel-domain`) at any time to cleanly remove the panel vhost and revert to direct port access.
+</Step>
+</Steps>
+
+## Fronting Behind an External Reverse Proxy
+
+When terminating TLS on an external load balancer or reverse proxy, explicitly list trusted proxy CIDRs in `/etc/llstack/llstack.yaml` so `X-Forwarded-For` and `X-Forwarded-Proto` are verified safely:
+
+```yaml
+listen:
+  addr: "127.0.0.1:8080"
+  trusted_proxies:
+    - "127.0.0.1/32"
+    - "::1/128"
+  tls_terminated: true
+```
+
+Restart the panel daemon after editing:
+
+```bash
+sudo systemctl restart llstack
+```
+
+## Console Preview
+
+<ThemedScreenshot
+  name="37-settings"
+  alt="Panel domain binding, DNS precheck, Auto-HTTPS, and HSTS controls in Settings"
+  lang="en"
+/>

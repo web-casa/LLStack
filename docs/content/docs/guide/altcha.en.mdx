@@ -1,0 +1,82 @@
+---
+title: Built-in ALTCHA v1 Adaptive PoW
+description: Zero-dependency pure-Go ALTCHA v1 Proof-of-Work login protection with SQLite replay persistence and strict CSP compatibility
+---
+
+LLStack v2.0 ships with a **pure-Go ALTCHA v1 SHA-256 Proof-of-Work** login shield enabled by default. It requires zero third-party accounts and makes zero outbound network calls — working reliably in **air-gapped intranets, private labs, and mainland China servers**.
+
+<Callout type="info" title="Why Built-in ALTCHA v1 by Default?">
+  1. **Zero External Calls & Full Privacy**: Challenge minting, HMAC signing, verification, and replay guards execute 100% locally inside `llstack` and SQLite.
+  2. **Runs Before Argon2id**: PoW verification executes strictly before CPU/memory-intensive Argon2id hashing, stopping unauthenticated hash-flooding DoS.
+  3. **Same-Origin Static Web Worker (CSP-Safe)**: The frontend bundles a static same-origin module worker (`altchaWorker.js`) using allocation-free pure-JS SHA-256 — no `blob:` URL required under strict `worker-src 'self'` CSP, with automatic chunked async fallback if Workers are blocked.
+</Callout>
+
+## Cryptographic Flow & Security Boundaries
+
+<Steps>
+<Step>
+### Minting Expiration- and Difficulty-Bound Challenges
+When the sign-in screen loads, it fetches `GET /api/v1/auth/captcha/challenge` (protected by an independent 60 req/min/IP rate limiter). The backend derives a challenge using a 32-byte HMAC key encrypted at rest in SQLite:
+- `salt = <24-hex-random>?expires=<unix>&max=<maxNumber>`
+- `secretNum` is drawn uniformly from `[maxNumber/5, maxNumber]` so trivial near-zero guesses cannot bypass PoW work
+- `challenge = SHA256(salt + secretNum)`, `signature = HMAC-SHA256(key, challenge)`
+- Returns standard ALTCHA v1 JSON plus relative `ttl_seconds: 120` (immune to client clock-skew refresh loops)
+</Step>
+
+<Step>
+### Silent Background Browser Solving
+`AltchaWidget` solves Tier 0 silently inside its dedicated Web Worker (~60–150 ms) with zero image puzzles. Typing a username with recent failures triggers a debounced tier refresh, and `ensureSolved()` re-validates wall-clock TTL after laptop sleep or tab freezing.
+</Step>
+
+<Step>
+### Constant-Time Verification & Cross-Restart SQLite Replay Guard
+On `POST /api/v1/auth/login`, the backend enforces:
+1. Strict payload size ceiling (≤ 4 KiB), `expires` window, and `saltMax >= minRequiredMax` (preventing pre-harvesting low-tier tokens before escalation).
+2. `subtle.ConstantTimeCompare` on both HMAC signature and `SHA256(salt + number) == challenge`.
+3. Atomic one-time insertion into SQLite `altcha_consumed` (**survives daemon restarts**, and fails closed when active capacity hits 16,384 — never evicting unexpired entries).
+</Step>
+</Steps>
+
+## Adaptive 4-Tier Difficulty Matrix
+
+Work factor scales automatically from recent failures within the 15-minute sliding window. Hard `429` throttling is strictly IP-scoped so remote attackers cannot lock out `admin` globally across all IPs; per-username failures escalate PoW tiers instead:
+
+| Base Profile | Tier 0 (0 failures) | Tier 1 (1–2) | Tier 2 (3–4) | Tier 3 (5+) |
+| --- | --- | --- | --- | --- |
+| `low` | `25,000` | `80,000` | `220,000` | `600,000` |
+| `medium` (**Default**) | `50,000` | `150,000` | `400,000` | `1,000,000` |
+| `high` | `120,000` | `300,000` | `750,000` | `1,500,000` |
+
+## Modes & Third-Party Providers
+
+Administrators configure Bot Protection under **Settings → Security** (committed atomically inside a single SQLite transaction):
+
+<Tabs items={['Always Mode (Default)', 'Adaptive Mode', 'Turnstile / reCAPTCHA']}>
+<Tab value="Always Mode (Default)">
+Requires an ALTCHA PoW solution on every login. Legitimate users clear Tier 0 invisibly in ~80 ms while credential-stuffing bots pay real CPU cost from attempt #1.
+</Tab>
+<Tab value="Adaptive Mode">
+Allows the first 2 attempts without a widget, then activates ALTCHA automatically after 2 failures in 15 minutes. Concurrency slots (max 2 in-flight logins/IP, 16 global) prevent parallel bursts from flooding Argon2id before failure counters update.
+</Tab>
+<Tab value="Turnstile / reCAPTCHA">
+Switch provider to `turnstile` or `recaptcha` with your Site Key and Secret Key (encrypted at rest with `enc2:` and never echoed back). External providers enforce **fail-closed** semantics: missing or undecryptable secrets reject sign-in (`503`) rather than silently bypassing verification.
+</Tab>
+</Tabs>
+
+<Callout type="warn" title="Automation & CLI Access">
+  Use scoped **Personal Access Tokens (PAT)** for REST API (`/api/v1`) and native `/mcp` automation instead of interactive cookie logins.
+</Callout>
+
+## Console Preview
+
+<ThemedScreenshot
+  name="01-login"
+  alt="Sign-in page with silent ALTCHA v1 verification strip"
+  lang="en"
+/>
+
+<ThemedScreenshot
+  name="37-settings"
+  alt="Bot protection provider, mode, and adaptive difficulty settings"
+  lang="en"
+/>

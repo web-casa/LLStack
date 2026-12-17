@@ -1,0 +1,31 @@
+---
+title: 更新日志
+description: LLStack Panel v2.0 与历史版本演进记录
+---
+
+## v2.0.0（纯 Go 重构 · EL9/EL10 · LiteHTTPD · AI 原生）
+
+### 最新里程碑（M6 / M7 / 安全加固与 Fumadocs 文档站）
+
+- **内置 ALTCHA v1 自适应 PoW 登录防护**：零外联纯 Go 算力挑战默认启用，配备 4 档自适应难度矩阵、SQLite `altcha_consumed` 跨重启防重放、同源静态 Web Worker（零 `blob:` 依赖，兼容严格 CSP）及分片异步降级；同时支持切换 Cloudflare Turnstile / Google reCAPTCHA（fail-closed）。
+- **原生 MCP Streamable HTTP (`2025-03-26`) 与 Agent Skills**：Go 二进制内置 `/mcp` 服务端与 26 项运维工具（17 只读 + 9 两阶段确认写操作），强制受限 PAT 作用域隔离，支持 Claude Code / Codex / Cursor 一键接入与内嵌 Skill 包导出。
+- **面板自身域名绑定与自动 HTTPS（M7-a）**：支持 DNS 预检、Let's Encrypt 自动签发与续期、HSTS，并始终保留 `:8080` 防锁死应急入口。
+- **v1 → v2 Web UI 迁移向导（M7-b）**：可视化三步迁移（上传 → Dry-Run 计划 → 原子应用与密文重加密），配合 `llstack-ctl db-restore` 快速回滚。
+- **双视角控制台（站点工作台 + WHM 目录）**：融合 Plesk 站点管理与 WHM 宿主机治理视角，支持浅/深主题、三语界面与 Cmd+K 全局命令面板。
+- **三模型交叉安全审查加固（Codex + Pi + ZCode）**：消除跨 IP 全局账号锁定 DoS、补齐挑战端点限流与配置原子事务、强化 `workspace.loadSites` 代次并发保护与 `AuditJobs` 签名锚点状态展示。
+- **全新 Fumadocs 官网与双语文档站**：迁移至 Next.js 16 + Fumadocs 17 纯静态架构，提供双语亮/暗实机预览、静态全文检索、`/llms.txt` 与 `/llms-full.txt`。
+
+### 核心架构升级（M1–M5）
+
+- **零 `sudo` 双进程权限分离**：`llstack` 非特权主进程 + `llstack-priv` Unix Socket (`SO_PEERCRED`) 特权助手 + Go 1.27 `os.Root` 沙箱。
+- **Enterprise Linux 9 / 10 + SELinux Enforcing**：原生 `llstack-selinux` 策略包，通过 Rocky 9.9 / AlmaLinux 10.3 / Rocky 10.3 / CentOS Stream 10 全量 25/25 验收（0 AVC）。
+- **LiteHTTPD 深度集成**：原生封装 `litehttpd-audit`、`litehttpd-explain`、`litehttpd-policy` Ed25519 策略签名、LSCache 与 5D BotChallenge。
+- **独立纯 Go SFTP (`:2222`)**：Argon2id + SSH 公钥认证，绝不修改宿主机 `sshd_config.d`。
+- **签名加密备份与 L1/L2/L3 容灾**：XChaCha20-Poly1305 AEAD + 独立 Ed25519 签名密钥环 + S3/R2 流式存储 + EL9 → EL10 跨机容灾实测 RTO `7.82s`。
+
+---
+
+## v0.8.x（Legacy v1 · Python/Flask 架构）
+
+- 完整的历史 v1 版本变更记录请参阅 [GitHub Releases](https://github.com/web-casa/LLStack/releases)。
+- 从 v1 升级至 v2.0 请参考 [v1 → v2 迁移指南](/guide/migration/)。

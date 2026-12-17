@@ -1,0 +1,67 @@
+---
+title: 面板自身域名与自动 HTTPS
+description: 为 LLStack 控制面板绑定专属域名、自动签发 Let's Encrypt HTTPS 证书、启用 HSTS 并保留应急直连口
+---
+
+生产环境强烈建议为 LLStack 面板绑定专属二级域名（如 `panel.example.com`）并通过 HTTPS 访问，避免明文传输会话凭据。LLStack v2.0 原生内置 **面板域名绑定与自动 HTTPS（M7-a）**，无需手工编写反向代理配置。
+
+<Callout type="warn" title="应急直连口防锁死设计">
+  绑定专属域名并启用自动 HTTPS 后，系统**始终保留 `:8080` 应急直连口**（或通过 SSH 端口转发 `ssh -L 8080:127.0.0.1:8080 root@<server>` 访问），即使 DNS 解析变更或证书续期异常，管理员也不会被锁在面板之外。
+</Callout>
+
+## 绑定面板域名并开启自动 HTTPS
+
+<Steps>
+<Step>
+### 配置域名 DNS 解析
+在您的 DNS 服务商为面板域名（例如 `panel.example.com`）添加 `A` / `AAAA` 记录，指向当前服务器公网 IP，并确保 `80` 与 `443` 端口已在云安全组与 `firewalld` 放行。
+</Step>
+
+<Step>
+### 在设置页执行 DNS 预检
+进入 **系统设置 → 面板自身域名与自动 HTTPS**，填入目标域名后点击 **DNS 预检**（调用 `POST /api/v1/panel-domain/precheck`），确认域名已正确解析到本机 IP。
+</Step>
+
+<Step>
+### 签发证书并自动接入 LiteHTTPD 反向代理
+填入 ACME 联系邮箱，勾选 **启用自动 HTTPS**（按需勾选 **HSTS `Strict-Transport-Security`**），点击 **绑定并应用**（`PUT /api/v1/panel-domain`）。
+
+`llstack-priv` 将自动完成：
+1. 生成受控面板反向代理 vhost 配置并接入 LiteHTTPD，自动反代至本机 `127.0.0.1:8080`（含 WebSocket 与 `/mcp` 透传）。
+2. 通过 Let's Encrypt HTTP-01 自动签发证书并在到期前自动续期。
+3. 在 `llstack` 配置中启用受信任本地代理识别，使浏览器 Session Cookie 自动附带 `Secure` 标志。
+</Step>
+
+<Step>
+### 随时一键解绑回退
+如需更换域名或取消托管，在同卡片点击 **解绑域名**（`DELETE /api/v1/panel-domain`）即可原子清理面板 vhost 并恢复裸端口访问。
+</Step>
+</Steps>
+
+## 使用外部反向代理（Nginx / Caddy / Cloudflare）
+
+若您希望由前置负载均衡或外部反代终结 TLS，请在 `/etc/llstack/llstack.yaml` 中显式声明受信任代理网段，否则面板会忽略伪造的 `X-Forwarded-For` 与 `X-Forwarded-Proto`：
+
+```yaml
+listen:
+  addr: "127.0.0.1:8080"
+  trusted_proxies:
+    - "127.0.0.1/32"
+    - "::1/128"
+    # 如前置内网反代网关，按需追加精确 CIDR
+  tls_terminated: true
+```
+
+修改配置后重启面板使配置生效：
+
+```bash
+sudo systemctl restart llstack
+```
+
+## 控制台界面预览
+
+<ThemedScreenshot
+  name="37-settings"
+  alt="系统设置页中的面板自身域名绑定、DNS 预检与自动 HTTPS / HSTS 配置"
+  lang="zh"
+/>

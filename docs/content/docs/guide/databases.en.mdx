@@ -1,0 +1,72 @@
+---
+title: Database Management
+description: Create and manage MariaDB, PostgreSQL databases, import/export, process monitoring
+---
+
+## Supported Databases
+
+| Database | Installation | Default Port |
+|----------|-------------|-------------|
+| MariaDB | Setup Wizard / Manual | 3306 |
+| MySQL | Setup Wizard / Manual | 3306 |
+| Percona Server | Setup Wizard / Manual | 3306 |
+| PostgreSQL | Setup Wizard / Manual | 5432 |
+| Remote | Panel registration | - |
+
+<Callout type="warn">
+MariaDB, MySQL, and Percona Server are mutually exclusive — only one can be installed at a time. PostgreSQL can coexist with any MySQL-compatible engine. Only one version per engine is supported.
+</Callout>
+
+<Callout type="info">
+MySQL 9.4 Innovation release is supported for users who want the latest MySQL features.
+</Callout>
+
+## Operations
+
+### Create Database
+
+Specify database name, charset (default `utf8mb4`), and collation (default `utf8mb4_unicode_ci`).
+
+### User Management
+
+- Create users with specific host access (`localhost` / `%` / specific IP)
+- MariaDB uses `mysql_native_password` authentication plugin
+
+### Import / Export
+
+<Tabs items={["Export","Import"]}>
+<Tab value="Export">
+Export as `.sql` file with options for structure, data, or both.
+</Tab>
+<Tab value="Import">
+Import `.sql` and `.sql.gz` files.
+</Tab>
+</Tabs>
+
+### Process Monitor
+
+Real-time database process list with the ability to kill slow queries.
+
+### Maintenance
+
+- **CHECK** — verify table integrity
+- **OPTIMIZE** — reclaim fragmented space
+- **REPAIR** — fix corrupted tables
+
+### Adminer SSO
+
+Integrated Adminer with single sign-on — manage databases without entering credentials.
+
+## Remote Databases
+
+Register and manage remote database connections (Alibaba Cloud RDS/PolarDB, AWS RDS/Aurora, etc.) for WordPress installation and query browsing.
+
+<Callout type="info">
+Remote databases do not support import/export/clone/maintenance operations that require local filesystem access.
+</Callout>
+
+## Console Screenshots
+
+### Multi-Engine MariaDB / PostgreSQL Management, Read-Only SQL & Import/Export
+
+<ThemedScreenshot name="14-databases" alt="Multi-Engine MariaDB / PostgreSQL Management, Read-Only SQL &amp; Import/Export" lang="en" />

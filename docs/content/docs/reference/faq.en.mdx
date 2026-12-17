@@ -1,0 +1,36 @@
+---
+title: Frequently Asked Questions
+description: Common answers covering Enterprise Linux support, ALTCHA PoW, native MCP, pure-Go SFTP, hardware requirements, and AGPLv3 licensing
+---
+
+<Accordions>
+<Accordion title="Which operating systems are supported? What about Debian or Ubuntu?">
+LLStack v2.0 is purpose-built for **Enterprise Linux 9 & 10** (AlmaLinux, Rocky Linux, RHEL, CentOS Stream across `x86_64` and `aarch64`) with full **SELinux Enforcing** verification. Debian and Ubuntu are not supported in v2.
+</Accordion>
+
+<Accordion title="Does built-in ALTCHA require internet access or third-party APIs?">
+**Zero external calls.** LLStack v2.0 implements ALTCHA v1 SHA-256 Proof-of-Work natively in Go + SQLite + a same-origin Web Worker. It works reliably in air-gapped intranets and mainland China servers (~80 ms invisible solve at Tier 0). Administrators can optionally switch to Cloudflare Turnstile or Google reCAPTCHA at any time.
+</Accordion>
+
+<Accordion title="How do I connect Claude Code, Codex, or Cursor safely?">
+Enable the opt-in native **MCP Streamable HTTP (`2025-03-26`)** endpoint in **MCP Hub** or via `llstack-ctl mcp enable`, mint a scoped PAT (`mcp:read` or `mcp:read,mcp:write`), and paste the generated client snippet. All mutating tools enforce atomic two-phase Propose-then-Confirm (`confirm_action`). See [Native MCP & Skills](/en/guide/mcp/).
+</Accordion>
+
+<Accordion title="How does SFTP work? Does it touch host OpenSSH?">
+**Never.** LLStack runs an isolated pure-Go SFTP server on port `:2222` (Argon2id password or SSH pubkey, login format `<site_id>-<username>`). It never edits `/etc/ssh/sshd_config.d/`, refuses shell/exec/port-forwarding, and confines every operation to the site's `os.Root` jail.
+</Accordion>
+
+<Accordion title="Which PHP, database, and cache runtimes are supported?">
+- **PHP**: REMI `php-litespeed` SAPI — **PHP 8.5** recommended, with 8.0–8.4 supported (EOL tags shown in UI).
+- **Databases**: MariaDB (12.3 LTS / EL10 10.11+), MySQL, Percona, and PostgreSQL 16–19.
+- **Object Cache**: Per-site isolated **Valkey / Redis** instances with individual credentials.
+</Accordion>
+
+<Accordion title="Can LLStack v2.0 run on a 1 vCPU / 1 GiB RAM VPS?">
+Yes. LLStack v2.0 passes all 25 real-OS acceptance and security checks on a **1 vCPU / 1 GiB RAM (+1 GiB `swapfile_t` swap)** AlmaLinux 10 VM with **0 OOM-killer events** (~605 MiB steady RAM footprint).
+</Accordion>
+
+<Accordion title="How do upgrades work, and what license does v2.0 use?">
+Upgrades ship via GPG-signed RPM packages (`sudo dnf upgrade -y llstack llstack-selinux`). LLStack v2.0 is licensed under **AGPL-3.0-or-later** at [GitHub (`web-casa/LLStack`)](https://github.com/web-casa/LLStack/tree/v2).
+</Accordion>
+</Accordions>

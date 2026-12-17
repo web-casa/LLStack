@@ -1,20 +1,21 @@
-# LLStack Panel v2.0 Documentation
+# LLStack v2.0 Official Website & Documentation (Fumadocs)
 
-Official Astro + Starlight documentation site for **LLStack Panel v2.0** (Go 1.27 + Vue 3 + Vite 8 + LiteHTTPD on EL9/EL10).
+Built with **Next.js 16 (App Router, `output: 'export'`) + Fumadocs 17 (`fumadocs-ui` Notebook & HomeLayout + `fumadocs-mdx/macro`) + Tailwind CSS v4**.
 
-## Local Development
+## Commands
 
 ```bash
-cd docs
 npm install
-npm run dev       # http://localhost:4321
-npm run build     # build static site to ./dist/
+npm run dev       # Local development server (http://localhost:3000)
+npm run typecheck # TypeScript strict check
+npm run build     # Static export to out/ and mirrored to dist/ (Cloudflare Pages compatible)
+npm run verify    # Verify all 54 bilingual HTML pages, search index, sitemap, llms.txt & screenshots
 ```
 
-## Key Technical Specs Documented
+## Structure
 
-- **Runtime**: Single-binary Go 1.27 daemon (`llstack`) + privilege-separated Unix-socket helper (`llstack-priv`, `os.Root` + `setuid www-<site>`) + embedded Vue 3 / Vite 8 SPA.
-- **Target OS**: Enterprise Linux 9 & 10 (Rocky Linux, AlmaLinux, RHEL, CentOS Stream) with SELinux Enforcing (`llstack.te` policy) and `firewalld`.
-- **Web Server**: LiteHTTPD (`openlitespeed-litehttpd`) with native `.htaccess` audit/explain/policy-sign, 5D BotChallenge, and LSCache.
-- **Auth & Security**: HttpOnly cookie sessions + constant-time CSRF (`X-CSRF-Token`), Argon2id passwords, TOTP 2FA, Personal Access Tokens (PAT), hash-chained signed audit logs, and standalone pure-Go SFTP (`:2222`).
-- **Backups**: XChaCha20-Poly1305 AEAD encrypted + Ed25519 signed backups with sandbox restore rehearsal (RPO/RTO) and verified live restore.
+- `content/docs/guide/` & `content/docs/reference/`: Bilingual MDX content (`*.mdx` for Simplified Chinese at `/`, `*.en.mdx` for English at `/en/`).
+- `public/screenshots/{zh,en}/`: 45 bilingual light/dark real-OS console captures.
+- `public/_redirects`: Preserved legacy 301 SEO redirects for Cloudflare Pages.
+- `src/app/api/search/route.ts`: Static full-text search index (`staticGET`).
+- `src/app/llms.txt/` & `src/app/llms-full.txt/`: AI-ready Markdown documentation endpoints.

@@ -1,0 +1,51 @@
+---
+title: Developer Guide
+description: Full-stack guide for indie developers — from server setup to app deployment and API usage
+---
+
+<Callout type="info">
+Indie developers often wear both the IT admin and site user hats. This guide follows the complete workflow from zero to production.
+</Callout>
+
+## Step 1: Prepare Server
+
+<Cards>
+  <Card title="Installation" description="One-click install LLStack on EL9/EL10" href="/en/guide/installation/" />
+  <Card title="LiteHttpd Engine" description="Learn about .htaccess compatibility and performance" href="/en/guide/litehttpd/" />
+</Cards>
+
+## Step 2: Deploy Application
+
+<Cards>
+  <Card title="Create Site" description="Create site, configure PHP, bind domain" href="/en/guide/sites/" />
+  <Card title="WordPress" description="One-click WP install, Redis Cache, security" href="/en/guide/wordpress/" />
+  <Card title="Databases" description="Create MariaDB/PG databases, user management" href="/en/guide/databases/" />
+  <Card title="SSL + HTTPS" description="Let's Encrypt one-click issue" href="/en/guide/ssl/" />
+</Cards>
+
+## Step 3: Development Workflow
+
+<Cards>
+  <Card title="Staging" description="Test on staging → Push to production" href="/en/guide/sites/#staging-environment" />
+  <Card title="API Reference" description="REST API (/api/v1) endpoints, Session/CSRF/PAT auth, response format" href="/en/reference/api/" />
+  <Card title="CLI Tools" description="llstack-ctl commands, shell scripts" href="/en/reference/cli/" />
+</Cards>
+
+## Step 4: Operations
+
+<Cards>
+  <Card title="Backup" description="restic auto-backup, selective restore" href="/en/guide/backup/" />
+  <Card title="Security" description="RBAC, 2FA, vulnerability scanning" href="/en/guide/security/" />
+  <Card title="Monitoring" description="System resources, Redis, cgroup" href="/en/guide/monitoring/" />
+  <Card title="CDN" description="Cloudflare CDN one-click integration" href="/en/guide/sites/#cdn-integration-cloudflare" />
+</Cards>
+
+## Console Screenshots
+
+### Git Repository Webhook Auto-Deploy & Branch Sync
+
+<ThemedScreenshot name="08-site-git-deploy" alt="Git Repository Webhook Auto-Deploy &amp; Branch Sync" lang="en" />
+
+### Isolated Port-Pool Node.js Application Hosting
+
+<ThemedScreenshot name="09-site-nodejs" alt="Isolated Port-Pool Node.js Application Hosting" lang="en" />

@@ -1,0 +1,77 @@
+---
+title: CLI Reference (v2.0)
+description: llstack and llstack-priv command-line flags, operational subcommands, and filesystem layout
+---
+
+## `llstack` Command
+
+LLStack Panel v2.0 ships as a single static pure-Go binary at `/usr/bin/llstack` providing both the panel daemon and operational subcommands:
+
+```bash
+# Show version and commit hash
+llstack -version
+
+# Start panel daemon (used by llstack.service)
+llstack -config /etc/llstack/llstack.yaml
+
+# Run system & dependency health diagnostics (via llstack-ctl or llstack ctl)
+llstack-ctl doctor
+
+# Verify hash-chained audit log integrity
+llstack-ctl audit-verify
+
+# WAL-safe SQLite snapshot & integrity verification
+llstack-ctl db-backup --out /var/lib/llstack/backups/panel.db
+llstack-ctl db-check
+
+# Migrate legacy LLStack v1 data into v2 (inspect | dry-run | apply)
+llstack-ctl migrate-v1 --help
+
+# Native MCP Streamable HTTP management & Agent Skill export
+llstack-ctl mcp status
+llstack-ctl mcp enable [--allow-write]
+llstack-ctl mcp disable
+llstack-ctl mcp snippet --url https://panel.example.com
+llstack-ctl mcp export-skill --out llstack-skill.tar.gz
+
+# Offline L3 cross-host disaster recovery (verifies Ed25519 signature first)
+llstack-ctl dr-restore --help
+
+# Emergency unlock for Ed25519 .htaccess policy signing
+llstack-ctl policy-unlock --help
+```
+
+## Services & RPM Upgrades
+
+LLStack Panel v2.0 is upgraded strictly via GPG-signed RPM packages (`dnf` / `llstack-upgrade.service`):
+
+```bash
+# Check core daemons
+sudo systemctl status llstack-priv llstack openlitespeed-litehttpd
+
+# Upgrade panel and SELinux policy packages
+sudo dnf upgrade -y llstack llstack-selinux
+
+# Trigger systemd upgrade service
+sudo systemctl start llstack-upgrade.service
+```
+
+## `llstack-priv` Privileged Helper
+
+`/usr/bin/llstack-priv` runs under `llstack-priv.service` (`UMask=0077`, `RestrictSUIDSGID=yes`) listening on `/run/llstack/priv.sock` (`0660 root:llstack`). It executes only allowlisted operations and exposes no arbitrary shell execution.
+
+## Core File Paths
+
+| Path | Mode / Owner | Purpose |
+|------|--------------|---------|
+| `/usr/bin/llstack` | `0755 root:root` | Main panel daemon (embedded Vue 3 SPA) |
+| `/usr/bin/llstack-priv` | `0755 root:root` | Minimal-privilege Unix socket helper |
+| `/etc/llstack/llstack.yaml` | `0640 root:llstack` | Main configuration (listen, trusted_proxies, SFTP, paths) |
+| `/var/lib/llstack/llstack.db` | `0600 llstack:llstack` | Pure-Go SQLite (WAL) state & audit database |
+| `/var/lib/llstack/keys/master.key` | `0600 llstack:llstack` | Master AEAD encryption key |
+| `/var/lib/llstack/keys/backup-signing-keyring.json` | `0600 llstack:llstack` | Separated Ed25519 backup & checkpoint signing keyring |
+| `/var/lib/llstack/sftp_host_ed25519_key` | `0600 llstack:llstack` | Standalone pure-Go SFTP Ed25519 host key |
+| `/var/lib/llstack/.initial-admin-credentials` | `0600 llstack:llstack` | First-boot bootstrap credentials (remove after password rotation) |
+| `/srv/llstack/sites/<site_id>/home/` | `www-<site>` | Isolated site document root directory |
+| `/run/llstack/priv.sock` | `0660 root:llstack` | Privilege-separated IPC socket |
+| `/usr/local/lsws/conf/` | LiteHTTPD | LiteHTTPD vhost and policy configuration |

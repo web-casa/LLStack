@@ -1,0 +1,139 @@
+---
+title: Site Management
+description: Create and manage web sites, configure virtual hosts, LSCache
+---
+
+## Creating a Site
+
+<Steps>
+
+<Step>
+### Go to **Sites** page, click **Create Site**
+
+</Step>
+
+<Step>
+### Enter the domain name (e.g., `example.com`)
+
+</Step>
+
+<Step>
+### Select PHP version
+
+</Step>
+
+<Step>
+### (Optional) Add domain aliases (e.g., `www.example.com`)
+
+</Step>
+
+<Step>
+### Confirm — the system automatically creates the document root, generates vhost config, configures PHP handler, and reloads the web server
+
+</Step>
+
+</Steps>
+
+### Document Root
+
+Site files are stored at:
+
+```
+/home/{system_user}/public_html/{domain}/
+```
+
+## Site Settings
+
+### PHP Configuration
+
+Each site has independent PHP configuration via LiteHttpd's `phpIniOverride`:
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `memory_limit` | 256M | PHP memory limit |
+| `upload_max_filesize` | 64M | Max upload file size |
+| `post_max_size` | 64M | Max POST data size |
+| `max_execution_time` | 300 | Max execution time (seconds) |
+
+#### disable_functions
+
+Configure disabled PHP functions per site with presets:
+
+- **Basic security** — `exec, passthru, shell_exec, system, proc_open, popen`
+- **Custom** — manually specify functions to disable
+
+<Callout type="info">
+`disable_functions` uses `php_admin_value`, which cannot be overridden in `.htaccess`.
+</Callout>
+
+### LSCache
+
+LLStack supports LiteHttpd's native LSCache module for server-side page caching:
+
+- **Enable/Disable** toggle
+- **Cache TTL** — default expiration time
+- **Private Cache** — for logged-in users
+- **Purge Cache** — clear all cached content
+
+Works best with the LiteSpeed Cache WordPress plugin.
+
+### Custom Configuration
+
+The vhost template provides 5 custom insertion points: `CUSTOM_HEAD`, `CUSTOM_HANDLER`, `CUSTOM_REWRITE`, `CUSTOM_PHP`, `CUSTOM_TAIL`.
+
+## PHP Version Switching
+
+Switching PHP version automatically updates the `scriptHandler` mapping and reloads LiteHttpd.
+
+<Callout type="warn">
+After switching PHP versions, verify that your application is compatible with the new version.
+</Callout>
+
+## Staging Environment
+
+Create a one-click staging copy of any site for safe testing before applying changes to production.
+
+- **Create Staging** — clones site files and database to a staging subdomain (`staging.example.com`)
+- **Push/Pull** — sync changes between staging and production in three modes:
+  - **All** — files + database
+  - **Files only** — sync site files without touching the database
+  - **Database only** — sync database without touching site files
+- **WordPress domain replacement** — automatically runs `wp search-replace` to update URLs when pushing or pulling between staging and production
+
+<Callout type="info">
+Always test updates, plugin changes, and theme modifications on the staging site before pushing to production.
+</Callout>
+
+## CDN Integration (Cloudflare)
+
+Connect your site to Cloudflare for CDN acceleration and cache management.
+
+- **Setup** — enter your Cloudflare API Token and Zone ID in site settings
+- **Cache Purge** — purge the entire Cloudflare cache or specific URLs from the panel
+- **CDN Removal** — disconnect Cloudflare integration and remove the stored credentials
+
+## Console Screenshots
+
+### Sites Overview & Multi-Runtime Status
+
+<ThemedScreenshot name="04-sites" alt="Sites Overview &amp; Multi-Runtime Status" lang="en" />
+
+### Site Dashboard (Tools Workbench, MultiPHP, Quotas & Subdomains)
+
+<ThemedScreenshot name="05-site-dashboard" alt="Site Dashboard (Tools Workbench, MultiPHP, Quotas &amp; Subdomains)" hasDark lang="en" />
+
+### Site Hosting: Domains, Redirects & Access Controls
+
+<ThemedScreenshot name="06-site-hosting-domains" alt="Site Hosting: Domains, Redirects &amp; Access Controls" lang="en" />
+
+### Staging Environment Clone & Sync
+
+<ThemedScreenshot name="10-site-staging" alt="Staging Environment Clone &amp; Sync" lang="en" />
+
+### LSCache Origin Cache Purge & CDN Management
+
+<ThemedScreenshot name="11-site-cdn-lscache" alt="LSCache Origin Cache Purge &amp; CDN Management" lang="en" />
+
+### Cloudflare Global & Site-Level Integration
+
+<ThemedScreenshot name="29-cloudflare" alt="Cloudflare Global &amp; Site-Level Integration" lang="en" />

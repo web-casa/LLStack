@@ -1,0 +1,75 @@
+---
+title: PHP 管理
+description: 安装和管理多版本 PHP，配置 PHP 参数
+---
+
+## PHP 版本管理
+
+LLStack 通过 REMI 仓库安装 PHP，使用 `php-litespeed` SAPI（非 php-fpm），充分发挥 LiteHttpd 的 LSAPI 协议优势：
+
+- 比 FastCGI (php-fpm) 减少约 30% 上下文切换
+- 共享内存模型，比 php-fpm prefork 更省内存
+- `.htaccess` 中的 `php_value` / `php_flag` 直接通过 LSAPI 传递
+
+### 支持的版本
+
+| 版本 | 状态 | 包前缀 |
+|------|------|--------|
+| PHP 7.4 | EOL (旧版兼容) | `php74` |
+| PHP 8.1 | 安全更新 | `php81` |
+| PHP 8.2 | 活跃维护 | `php82` |
+| PHP 8.3 | 活跃维护 (推荐) | `php83` |
+| PHP 8.4 | 最新版本 | `php84` |
+
+### 安装 PHP
+
+在面板的 **设置 → PHP 版本** 中点击安装，或通过命令行：
+
+```bash
+sudo /opt/llstack/scripts/php/php-install.sh --version 83
+```
+
+每个 PHP 版本安装后会自动：
+- 安装 litespeed SAPI + CLI + 14 个常用扩展
+- 配置 LiteHttpd extprocessor
+- 设置合理的 php.ini 默认值
+
+### 默认安装的扩展
+
+mysqlnd, pgsql, gd, mbstring, xml, curl, zip, intl, bcmath, opcache, soap, sodium
+
+### php.ini 默认值
+
+| 参数 | 默认值 |
+|------|--------|
+| `memory_limit` | 256M |
+| `upload_max_filesize` | 64M |
+| `post_max_size` | 64M |
+| `max_execution_time` | 300 |
+| `max_input_time` | 300 |
+
+## 全局 php.ini
+
+全局 php.ini 位于：
+
+```
+/etc/opt/remi/php{VERSION}/php.ini
+```
+
+<Callout type="info">
+建议使用面板的 per-site PHP 配置功能，而非直接编辑全局 php.ini。Per-site 配置通过 `phpIniOverride` 实现，优先级高于全局设置。
+</Callout>
+
+## PHP 二进制路径
+
+| 类型 | 路径 |
+|------|------|
+| lsphp (SAPI) | `/opt/remi/php{VER}/root/usr/bin/lsphp` |
+| php (CLI) | `/opt/remi/php{VER}/root/usr/bin/php` |
+| php.ini | `/etc/opt/remi/php{VER}/php.ini` |
+
+## 控制台界面预览
+
+### 站点级 MultiPHP INI 参数调优与只读扩展清单
+
+<ThemedScreenshot name="07-site-hosting-php" alt="站点级 MultiPHP INI 参数调优与只读扩展清单" lang="zh" />

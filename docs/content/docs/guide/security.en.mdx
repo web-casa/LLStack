@@ -1,0 +1,73 @@
+---
+title: Security Architecture
+description: Zero-sudo privilege separation, adaptive ALTCHA PoW, Cookie/CSRF/PAT scope isolation, tamper-evident audit chain, standalone SFTP, and SELinux Enforcing
+---
+
+## Dual-Process Privilege Separation (Zero-sudo)
+
+LLStack Panel v2.0 eliminates `sudo` and shell-script orchestration in favor of a two-process least-privilege architecture:
+
+- **`llstack` (Unprivileged Daemon · `llstack_t`)**: Runs as non-root user `llstack`, serving the Vue 3 SPA, REST API (`/api/v1`), native `/mcp`, standalone pure-Go SFTP, scheduler, and encrypted backup engine.
+- **`llstack-priv` (Minimal Privileged Helper · `llstack_priv_t`)**: Listens strictly on a `0660 root:llstack` Unix socket (`/run/llstack/priv.sock`) with `SO_PEERCRED` verification, strict JSON RPC allowlisting, `UMask=0077`, and `RestrictSUIDSGID=yes`. Arbitrary command execution is impossible by design.
+- **SELinux Enforcing**: Ships with an official `llstack-selinux` RPM (`llstack.te`), verified at **0 AVC denials** across EL9 and EL10 under Enforcing mode.
+
+## Authentication, Bot Defense & Session Hardening
+
+### Built-in Adaptive ALTCHA v1 PoW & Concurrency Limits
+
+- Ships enabled out-of-the-box with zero external calls (see [Built-in ALTCHA v1 Adaptive PoW](/en/guide/altcha/)), always executing before Argon2id password verification.
+- Replay guards persist in SQLite `altcha_consumed` (surviving restarts, failing closed at capacity); supports `always` / `adaptive` modes and optional Turnstile / reCAPTCHA (strictly fail-closed on missing/invalid secrets).
+- Hard `429` lockouts are strictly IP-scoped so remote attackers cannot lock out `admin` across all IPs; per-username failures escalate PoW difficulty tiers instead, backed by per-IP and global auth concurrency slots.
+
+### HttpOnly Session Cookie + Constant-Time CSRF
+
+- Passwords use **Argon2id** with constant-time dummy verification for unknown usernames to neutralize timing enumeration.
+- Browser sessions set `HttpOnly` + `SameSite=Strict` cookies (`Secure` enabled automatically over TLS or trusted reverse proxies).
+- All state-changing session requests (including mandatory initial password change and logout) enforce `subtle.ConstantTimeCompare` on `X-CSRF-Token`.
+
+### Two-Factor Authentication (TOTP 2FA) & Scoped PATs
+
+- Standard RFC 6238 TOTP secrets encrypted at rest with the panel master key; disabling 2FA requires re-verifying both current password and a valid TOTP code.
+- Personal Access Tokens (`Authorization: Bearer ap_<token>`) enforce real-time user-status checks and hard scope boundaries: no PAT can self-mint new PATs, and MCP-scoped PATs (`mcp:read` / `mcp:write`) without `api:full` can never access REST `/api/v1/*` routes.
+
+### Tamper-Evident Hash-Chained Audit Logs
+
+- Every security-sensitive action appends to an SQLite SHA-256 hash chain with `X-Request-ID`, actor, IP, target, and previous hash, verifiable offline via `llstack-ctl audit-verify` and Ed25519 signed checkpoints.
+
+## Site, Filesystem & SFTP Isolation
+
+- Each site runs under a dedicated Linux user `www-<site>`, its own `systemd` cgroup v2 slice (`llstack-site-<id>.slice`), and kernel XFS/ext4 disk quotas.
+- File manager operations, chunked uploads, archive extraction, and `chmod` (strictly rejecting setuid/setgid/sticky bits) drop privileges to `www-<site>` inside Go 1.27 `os.Root` jails.
+- Built-in standalone pure-Go SFTP (`:2222`) supports Argon2id passwords and SSH public keys, refuses shell/exec/port-forwarding, and **never modifies host `/etc/ssh/sshd_config.d/`**.
+- Web Terminal is **disabled by default (Opt-in)** with 30s single-use tickets, per-site (2) and global (8) session caps, `PrivateNetwork` isolation, and immediate kill-switch termination.
+
+<Callout type="warn" title="Threat Model Specification">
+  Review the complete trust boundaries and assertions in [M5_SECURITY_THREAT_MODELS.md](https://github.com/web-casa/LLStack/blob/v2/docs/M5_SECURITY_THREAT_MODELS.md).
+</Callout>
+
+## Console Preview
+
+<ThemedScreenshot
+  name="18-security-profiles"
+  alt="Site security profiles (balanced / hardened, SELinux & open_basedir isolation)"
+  lang="en"
+/>
+
+<ThemedScreenshot
+  name="31-audit-jobs"
+  alt="SHA-256 tamper-evident audit chain, Ed25519 checkpoints, and durable jobs"
+  lang="en"
+/>
+
+<ThemedScreenshot
+  name="32-advisor"
+  alt="LLStack Security & Health Advisor (auto light/dark)"
+  hasDark
+  lang="en"
+/>
+
+<ThemedScreenshot
+  name="26-terminal"
+  alt="Sandboxed Web Terminal default-disabled security guard"
+  lang="en"
+/>

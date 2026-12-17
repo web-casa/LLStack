@@ -1,0 +1,199 @@
+'use client';
+
+import { useState } from 'react';
+import Link from 'next/link';
+import { ArrowUpRight } from 'lucide-react';
+import type { Locale } from '@/lib/i18n';
+import { localeHref } from '@/lib/i18n';
+
+interface ShowcaseTab {
+  id: string;
+  shot: string;
+  hasDark: boolean;
+  route: string;
+  docPath: string;
+  label: { zh: string; en: string };
+  summary: { zh: string; en: string };
+}
+
+const SHOWCASE_TABS: ShowcaseTab[] = [
+  {
+    id: 'dashboard',
+    shot: '02-dashboard',
+    hasDark: true,
+    route: 'panel.example.com/',
+    docPath: '/guide/console-overview/',
+    label: { zh: '控制台总览', en: 'Dashboard' },
+    summary: {
+      zh: '全局站点态势、实时 CPU/内存/磁盘遥测与安全巡检快捷入口，原生支持亮/暗双色与三语界面。',
+      en: 'Unified site telemetry, host resource gauges, and security posture overview with native light/dark modes.',
+    },
+  },
+  {
+    id: 'whm',
+    shot: '03-whm-directory',
+    hasDark: false,
+    route: 'panel.example.com/whm',
+    docPath: '/guide/for-admins/',
+    label: { zh: 'WHM 服务目录', en: 'WHM Directory' },
+    summary: {
+      zh: '面向服务器管理员的 cPanel/WHM 风格全局运维目录：套餐配额、多租户用户、审计链、漂移自愈与升级中心。',
+      en: 'Admin-centric host operations directory covering plans, multi-tenant users, audit chain, drift repair, and upgrades.',
+    },
+  },
+  {
+    id: 'site',
+    shot: '05-site-dashboard',
+    hasDark: true,
+    route: 'panel.example.com/sites/shop/dashboard',
+    docPath: '/guide/sites/',
+    label: { zh: '站点工作台', en: 'Site Workspace' },
+    summary: {
+      zh: '面向站长与开发者的 Plesk 风格单站点工作台：域名、MultiPHP、Git/Node.js、Staging、文件沙箱与 SFTP 一屏触达。',
+      en: 'Per-site workspace uniting domains, MultiPHP, Git/Node.js, Staging, os.Root file sandbox, and pure-Go SFTP.',
+    },
+  },
+  {
+    id: 'litehttpd',
+    shot: '19-litehttpd-audit',
+    hasDark: true,
+    route: 'panel.example.com/litehttpd',
+    docPath: '/guide/litehttpd/',
+    label: { zh: 'LiteHTTPD 审计', en: 'LiteHTTPD Audit' },
+    summary: {
+      zh: '直接调用原生 litehttpd-audit / explain / policy CLI，提供 .htaccess 严格审计、规则追踪与 Ed25519 策略签名。',
+      en: 'Native integration with litehttpd-audit, explain, and policy CLIs for .htaccess verification and Ed25519 signing.',
+    },
+  },
+  {
+    id: 'wordpress',
+    shot: '23-wordpress-overview',
+    hasDark: true,
+    route: 'panel.example.com/wordpress',
+    docPath: '/guide/wordpress/',
+    label: { zh: 'WordPress 工具箱', en: 'WordPress Toolkit' },
+    summary: {
+      zh: '一键安装、Wordfence CVE 漏洞扫描、Smart Update、插件主题管理、Valkey 对象缓存与免密 SSO 登录。',
+      en: 'One-click provisioning, Wordfence CVE scanning, Smart Updates, plugin/theme control, and per-site Valkey cache.',
+    },
+  },
+  {
+    id: 'mcp',
+    shot: '35-mcp-hub',
+    hasDark: true,
+    route: 'panel.example.com/mcp-hub',
+    docPath: '/guide/mcp/',
+    label: { zh: 'MCP & AI Hub', en: 'MCP & AI Hub' },
+    summary: {
+      zh: '内置符合 MCP 2025-03-26 标准的 Streamable HTTP 端点，支持 Claude Code / Codex / Cursor 安全两阶段确认调度。',
+      en: 'Built-in MCP 2025-03-26 Streamable HTTP server with scoped PATs and two-phase Propose-then-Confirm for AI agents.',
+    },
+  },
+];
+
+export function ConsoleShowcase({ locale }: { locale: Locale }) {
+  const [activeId, setActiveId] = useState(SHOWCASE_TABS[0].id);
+  const current = SHOWCASE_TABS.find((t) => t.id === activeId) ?? SHOWCASE_TABS[0];
+  const lightSrc = `/screenshots/${locale}/${current.shot}.webp`;
+  const darkSrc = `/screenshots/${locale}/${current.shot}-dark.webp`;
+
+  return (
+    <div className="w-full">
+      {/* Fumadocs-style segmented tab bar */}
+      <div
+        role="tablist"
+        aria-label={locale === 'en' ? 'Console Views' : '控制台视图切换'}
+        className="flex flex-wrap items-center gap-1.5 border-b border-fd-border bg-fd-muted/30 px-4 py-3 sm:px-6"
+      >
+        {SHOWCASE_TABS.map((tab) => {
+          const isActive = tab.id === activeId;
+          return (
+            <button
+              key={tab.id}
+              role="tab"
+              aria-selected={isActive}
+              type="button"
+              onClick={() => setActiveId(tab.id)}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors sm:text-[13px] ${
+                isActive
+                  ? 'bg-fd-background text-fd-foreground shadow-2xs ring-1 ring-fd-border'
+                  : 'text-fd-muted-foreground hover:bg-fd-accent/60 hover:text-fd-foreground'
+              }`}
+            >
+              {tab.label[locale]}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Browser-chrome showcase frame */}
+      <div className="p-4 sm:p-6">
+        <div className="overflow-hidden rounded-xl border border-fd-border bg-fd-card">
+          <div className="flex items-center justify-between gap-3 border-b border-fd-border bg-fd-muted/40 px-4 py-2.5">
+            <div className="flex items-center gap-2">
+              <span className="flex items-center gap-1.5" aria-hidden="true">
+                <span className="size-2.5 rounded-full bg-fd-border" />
+                <span className="size-2.5 rounded-full bg-fd-border" />
+                <span className="size-2.5 rounded-full bg-fd-border" />
+              </span>
+              <span className="ml-2 rounded-md border border-fd-border bg-fd-background px-2.5 py-0.5 font-mono text-[11px] text-fd-muted-foreground">
+                https://{current.route}
+              </span>
+            </div>
+            <Link
+              href={localeHref(locale, current.docPath)}
+              className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-fd-primary transition-opacity hover:opacity-80"
+            >
+              <span>{locale === 'en' ? 'Read guide' : '查看文档'}</span>
+              <ArrowUpRight className="size-3.5" />
+            </Link>
+          </div>
+
+          <div className="relative aspect-[16/10] w-full bg-fd-muted/20">
+            {current.hasDark ? (
+              <>
+                <img
+                  src={lightSrc}
+                  alt={current.label[locale]}
+                  width={1920}
+                  height={1200}
+                  className="ll-shot-light h-full w-full object-cover object-top"
+                />
+                <img
+                  src={darkSrc}
+                  alt={`${current.label[locale]} (Dark)`}
+                  width={1920}
+                  height={1200}
+                  className="ll-shot-dark h-full w-full object-cover object-top"
+                />
+              </>
+            ) : (
+              <img
+                src={lightSrc}
+                alt={current.label[locale]}
+                width={1920}
+                height={1200}
+                className="h-full w-full object-cover object-top"
+              />
+            )}
+          </div>
+
+          <div className="flex flex-col gap-1 border-t border-fd-border bg-fd-card px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-xs leading-relaxed text-fd-muted-foreground sm:text-[13px]">
+              {current.summary[locale]}
+            </p>
+            <span className="shrink-0 font-mono text-[11px] text-fd-muted-foreground">
+              {current.hasDark
+                ? locale === 'en'
+                  ? 'Auto Light / Dark'
+                  : '自动适配浅/深主题'
+                : locale === 'en'
+                  ? 'Real EL10 Capture'
+                  : 'EL10 实机截图'}
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

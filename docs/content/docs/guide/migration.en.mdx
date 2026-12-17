@@ -1,0 +1,57 @@
+---
+title: Migration Guide (v1 → v2 & Third-Party Panels)
+description: Upgrade cleanly from LLStack v1 using the built-in Web UI wizard, or migrate from cPanel, CyberPanel, BT Panel, and Apache
+---
+
+## Upgrading from LLStack v1 via Built-in Web UI Wizard
+
+LLStack v2.0 includes an interactive **v1 → v2 Migration Wizard** (`/migrate`) alongside `llstack-ctl migrate-v1`. It inspects legacy Python/Flask v1 SQLite databases, re-encrypts AES-256-GCM secrets into v2 XChaCha20-Poly1305, and verifies the plan before mutating state.
+
+<Steps>
+<Step>
+### Upload Legacy v1 State Bundle
+Navigate to **WHM Directory → v1 → v2 Migration Wizard** and upload your legacy v1 `llstack.db` and encryption key (`POST /api/v1/migrate-v1/upload`).
+</Step>
+
+<Step>
+### Run Non-Destructive Dry-Run Plan
+Click **Dry-Run** (`POST /api/v1/migrate-v1/dry-run`) to inspect mapped sites, domains, PHP version upgrades, database records, and certificates without modifying live v2 tables.
+</Step>
+
+<Step>
+### Atomic Apply with Pre-Migration Snapshot
+Confirm the plan (`POST /api/v1/migrate-v1/apply`). LLStack automatically snapshots the current v2 SQLite database first so `llstack-ctl db-restore` can roll back instantaneously if required.
+</Step>
+</Steps>
+
+<ThemedScreenshot
+  name="36-migrate-v1"
+  alt="LLStack v1 to v2 three-step Web UI Migration Wizard"
+  lang="en"
+/>
+
+---
+
+## Migrating from Third-Party Panels
+
+Keep the legacy server running for at least 48 hours after DNS cutover for zero-risk rollback:
+
+<Tabs items={['cPanel / WHM', 'CyberPanel', 'BT Panel', 'Apache HTTPD']}>
+<Tab value="cPanel / WHM">
+Download a cPanel Full Backup (`.tar.gz`), extract `homedir/public_html/` and `mysql/*.sql`, create the matching site in LLStack, upload files via the `os.Root` File Manager or standalone SFTP (`:2222`), and import SQL dumps. Re-create any directory password rules under **Site Hosting → Directory Privacy**.
+</Tab>
+<Tab value="CyberPanel">
+CyberPanel also uses OpenLiteSpeed, so `.htaccess` rules transfer directly — and LiteHTTPD supports a broader Apache directive set than stock OLS:
+```bash
+tar czf mysite.tar.gz /home/domain.com/public_html/
+mysqldump -u root -p mysite_db > mysite_db.sql
+```
+Restore files and SQL into LLStack, verify with **LiteHTTPD Audit**, issue SSL, and switch DNS.
+</Tab>
+<Tab value="BT Panel">
+Export site files from `/www/wwwroot/<domain>` and dump MariaDB/MySQL databases. If your site used Nginx-only rewrite snippets, translate them to `.htaccess` (WordPress works out-of-the-box) and validate via `litehttpd-audit` before switching DNS.
+</Tab>
+<Tab value="Apache HTTPD">
+LiteHTTPD is verified against Apache 2.4 across **30 differential `.htaccess` checks** (see [Compatibility Matrix](/en/reference/compatibility/)). Copy document roots and databases into LLStack, run **LiteHTTPD Audit & Route Explain**, and issue Let's Encrypt TLS.
+</Tab>
+</Tabs>

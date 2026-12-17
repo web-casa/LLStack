@@ -1,0 +1,31 @@
+{
+  "title": "使用指南",
+  "description": "安装部署、双视角控制台、安全与 AI 调度",
+  "icon": "BookOpen",
+  "root": true,
+  "pages": [
+    "---入门与安装---",
+    "getting-started",
+    "installation",
+    "console-overview",
+    "---按角色导览---",
+    "for-admins",
+    "for-users",
+    "for-developers",
+    "---核心运维管理---",
+    "sites",
+    "php",
+    "databases",
+    "wordpress",
+    "ssl",
+    "panel-https",
+    "backup",
+    "monitoring",
+    "migration",
+    "---安全、引擎与 AI---",
+    "security",
+    "altcha",
+    "litehttpd",
+    "mcp"
+  ]
+}

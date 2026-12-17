@@ -1,0 +1,101 @@
+---
+title: API Reference (v2.0)
+description: LLStack Panel v2.0 REST API (/api/v1) reference
+---
+
+## Overview
+
+All LLStack Panel v2.0 REST API endpoints are served under `/api/v1`, returning JSON payloads directly and using standard HTTP status codes with `{"error": "..."}` on failure.
+
+### Authentication
+
+1. **Browser Sessions (recommended)**: Call `POST /api/v1/auth/login` to obtain an `HttpOnly` session cookie and `csrf_token`. Every state-changing request (`POST`/`PUT`/`PATCH`/`DELETE`) must include `X-CSRF-Token`.
+2. **Personal Access Tokens (PAT)**: Issue a token in Settings and pass:
+
+```http
+Authorization: Bearer ap_<token>
+```
+
+## Core Endpoints
+
+### Auth & Account (`/api/v1/auth`)
+
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/api/v1/auth/login` | Login and create session (supports TOTP & CAPTCHA) |
+| POST | `/api/v1/auth/logout` | Logout and revoke current session |
+| GET | `/api/v1/auth/me` | Get authenticated user and role |
+| POST | `/api/v1/auth/change-password` | Change password (revokes other active sessions) |
+| POST | `/api/v1/auth/change-username` | Update username |
+| GET | `/api/v1/auth/mfa/start` | Generate TOTP secret & `otpauth://` URI |
+| POST | `/api/v1/auth/mfa/enable` | Verify code and enable 2FA |
+| POST | `/api/v1/auth/mfa/disable` | Disable 2FA (requires password + valid TOTP code) |
+| GET / POST | `/api/v1/auth/pat` | List / create PAT (default 90-day expiry) |
+| DELETE | `/api/v1/auth/pat/{id}` | Revoke PAT |
+
+### Sites, Files & Chunked Uploads (`/api/v1/sites`, `/api/v1/upload`)
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET / POST | `/api/v1/sites` | List / create site (PHP / Node.js) |
+| DELETE | `/api/v1/sites/{id}` | Delete site and isolated resources |
+| PUT | `/api/v1/sites/{id}/limits` | Update cgroup & disk limits |
+| GET / PUT | `/api/v1/sites/{id}/files/content` | Read / optimistic-locked write |
+| GET | `/api/v1/sites/{id}/files` | List directory contents |
+| POST | `/api/v1/upload/{init,chunk,finalize,abort}` | Site-bound chunked file uploads |
+| POST | `/api/v1/sites/{id}/archive` | Create / extract zip or tar.gz inside site root |
+
+### Databases & Valkey/Redis
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/v1/databases/engines` | Query MariaDB / MySQL / Percona / PostgreSQL availability |
+| GET / POST / DELETE | `/api/v1/sites/{id}/databases` | List / create / drop site databases |
+| POST | `/api/v1/sites/{id}/databases/{db}/query` | Execute read-only SQL query |
+| GET / POST / DELETE | `/api/v1/sites/{id}/redis` | Manage isolated per-site Valkey/Redis instance |
+
+### Standalone Pure-Go SFTP (`/api/v1/sites/{id}/sftp`)
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/v1/sites/{id}/sftp` | List SFTP accounts for a site |
+| POST | `/api/v1/sites/{id}/sftp` | Create SFTP account (returns one-time password, `login_username`, port `2222`, optional `ssh_pubkey`) |
+| DELETE | `/api/v1/sites/{id}/sftp/{username}` | Remove SFTP account |
+
+### Signed Encrypted Backups, Rehearsal & Restore (`/api/v1/sites/{id}/backups`)
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/v1/sites/{id}/backups` | List backup history |
+| POST | `/api/v1/sites/{id}/backups/run` | Run AEAD-encrypted + Ed25519-signed backup (`files`, `db`, `full`; `local` or `s3`) |
+| POST | `/api/v1/sites/{id}/backups/{backupId}/rehearse` | Run non-destructive sandbox restore rehearsal (RPO/RTO evidence) |
+| POST | `/api/v1/sites/{id}/backups/{backupId}/restore` | Verify signature/AEAD/stream, then restore live files/DBs (requires `{"confirm":"RESTORE-BACKUP-<id>"}`) |
+| GET | `/api/v1/backups/signing-key` | Admin view current Ed25519 signing public key & version |
+| POST | `/api/v1/backups/signing-key/rotate` | Admin rotate Ed25519 signing keyring |
+
+### LiteHTTPD Integration, Git Webhooks & Staging
+
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/api/v1/sites/{id}/litehttpd/audit` | Run `litehttpd-audit --strict --json` on site `.htaccess` |
+| POST | `/api/v1/sites/{id}/litehttpd/policy/sign` | Sign LiteHTTPD policy with Ed25519 (rejects `DetectionOnly`) |
+| POST | `/api/v1/sites/{id}/webhooks/git` | Git deployment webhook (recommended, secret-free URL; enforces `X-Hub-Signature-256` HMAC or `X-Gitlab-Token` + replay dedup; legacy `/api/v1/webhooks/git/{secret}` retained) |
+| GET / POST / DELETE | `/api/v1/sites/{id}/staging` | Manage staging environments (strictly scoped to `production_site_id`) |
+
+### Admin Settings, Panel HTTPS, v1 Migration, MCP & Audit
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/v1/auth/captcha/challenge` | Public ALTCHA v1 adaptive PoW challenge endpoint (includes `ttl_seconds`, 60 req/min/IP) |
+| GET / POST | `/api/v1/settings` | Admin atomic settings update (`captcha_provider/mode/difficulty`, encrypted `captcha_secret`, `clear_captcha_secret`) |
+| GET | `/api/v1/settings/public` | Public metadata (version, commit, AGPL source URL, CAPTCHA provider & `captcha_required`) |
+| GET / PUT / DELETE | `/api/v1/panel-domain` | Bind/unbind dedicated panel domain & Auto-HTTPS / HSTS (`POST /api/v1/panel-domain/precheck` for DNS check) |
+| POST | `/api/v1/migrate-v1/{upload,dry-run,apply}` | LLStack v1 → v2 three-step Web UI migration wizard APIs |
+| GET / POST / DELETE | `/mcp` & `/mcp/tools` | Native MCP Streamable HTTP (`2025-03-26`) endpoint (scoped PAT only; cookies rejected) |
+| GET / PUT | `/api/v1/mcp/{status,config,proposals,skill.tar.gz}` | Toggle MCP, inspect two-phase proposals, and download the embedded Agent Skill bundle |
+| GET | `/api/v1/server/{metrics,services,firewall}` | Host metrics, services, and `firewalld` rules |
+| GET | `/api/v1/audit/{logs,verify,checkpoints}` | Query audit logs, verify hash-chain integrity, and list signed checkpoints (`POST /api/v1/audit/checkpoint` to emit) |
+
+<Callout type="info">
+Destructive endpoints (backup restore, firewalld flush) require explicit confirmation tokens and emit hash-chained audit records with `X-Request-ID`.
+</Callout>

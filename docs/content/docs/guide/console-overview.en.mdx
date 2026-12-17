@@ -1,0 +1,71 @@
+---
+title: Dual-Perspective Console Tour
+description: Explore LLStack v2.0's unified console combining a per-site workspace and a WHM host operations directory
+---
+
+LLStack v2.0 unifies two proven server-control paradigms inside a single fast Vue 3 interface:
+
+- **Site Workspace Perspective**: Built for site owners and developers. Select a site once from the top-bar switcher to manage its domains, MultiPHP, Git/Node.js, Staging, LSCache/CDN, Cloudflare, `os.Root` File Manager, databases, SSL, SFTP, and cron timers.
+- **WHM Directory Perspective**: Built for system administrators. Access host telemetry, service plans, multi-tenant users, hash-chained audit logs, configuration drift repair, Advisor scorecard, MCP Hub, v1 Migration Wizard, and upgrades from one structured grid.
+
+<Callout type="info" title="Command Palette & Trilingual UI">
+  Press <kbd>Cmd</kbd> / <kbd>Ctrl</kbd> + <kbd>K</kbd> anywhere in the panel to jump between sites, pages, and perspectives. The console ships with **English, Simplified Chinese, and Traditional Chinese** plus instant Light/Dark theme switching.
+</Callout>
+
+## Sign-In & Global Dashboard
+
+Fresh installations protect the sign-in screen out-of-the-box with zero-CDN **ALTCHA v1 adaptive Proof-of-Work**, Argon2id password verification, and optional RFC 6238 TOTP 2FA.
+
+<ThemedScreenshot
+  name="01-login"
+  alt="LLStack v2 sign-in screen with built-in adaptive ALTCHA v1 PoW and theme switcher"
+  lang="en"
+/>
+
+After authentication, the dashboard summarizes real-time CPU, RAM, disk, service liveness (`llstack`, `llstack-priv`, `lshttpd`, database, Valkey), and site health.
+
+<ThemedScreenshot
+  name="02-dashboard"
+  alt="LLStack v2 Console Dashboard (automatically matches light and dark themes)"
+  hasDark
+  lang="en"
+/>
+
+## Per-Site Workspace
+
+Use the top-bar **Site Switcher** to scope all hosting tools to the active site cleanly without re-selecting site IDs on every screen.
+
+<ThemedScreenshot
+  name="05-site-dashboard"
+  alt="Per-site dashboard aggregating domains, MultiPHP, Git, Staging, files, databases, and SSL"
+  hasDark
+  lang="en"
+/>
+
+<Cards>
+  <Card title="Site Hosting & MultiPHP" description="Domains, redirects, directory privacy, IP rules, reverse proxies, and PHP INI tuning" href="/en/guide/sites/" />
+  <Card title="os.Root File Manager" description="Symlink-safe sandboxed file operations with integrated Monaco editor" href="/en/guide/for-users/" />
+  <Card title="LiteHTTPD Native Console" description=".htaccess strict audit, route explain, 5D BotChallenge, and Ed25519 signing" href="/en/guide/litehttpd/" />
+  <Card title="WordPress Toolkit" description="One-click install, Wordfence CVE scan, Smart Update, and Valkey object cache" href="/en/guide/wordpress/" />
+</Cards>
+
+## WHM Host Operations Directory
+
+Administrators can toggle into the **WHM Directory** to organize host-wide governance across Server & Security, Accounts & Quotas, Automation & AI, and Backup & Maintenance.
+
+<ThemedScreenshot
+  name="03-whm-directory"
+  alt="Host WHM Operations Directory (Admin perspective)"
+  lang="en"
+/>
+
+### Security & Health Advisor
+
+The built-in **0–100 Advisor scorecard** continuously audits SELinux enforcement, forced HTTPS, backup rehearsal coverage, audit-chain validity, firewall state, and runtime updates with safe one-click remediations.
+
+<ThemedScreenshot
+  name="32-advisor"
+  alt="LLStack Security & Health Advisor (auto light/dark)"
+  hasDark
+  lang="en"
+/>

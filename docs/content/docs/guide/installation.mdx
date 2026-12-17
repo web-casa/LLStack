@@ -1,0 +1,98 @@
+---
+title: 安装部署 (v2.0)
+description: LLStack Panel v2.0 在 EL9/EL10 上的 GPG 签名 RPM 安装、目录布局与端口配置指南
+---
+
+## 通过 GPG 签名 RPM 安装
+
+LLStack Panel v2.0 面向 **Enterprise Linux 9 / 10**（AlmaLinux、Rocky Linux、RHEL、CentOS Stream）通过 GPG 签名的原生 RPM 包分发与原子升级，不再使用无签名脚本覆写二进制：
+
+```bash
+# 配置 LLStack EL9/EL10 RPM 仓库与 LiteHTTPD / REMI 仓库后安装
+sudo dnf install -y llstack llstack-selinux
+sudo systemctl enable --now llstack-priv llstack
+```
+
+### 安装后系统初始化流程
+
+<Steps>
+<Step>
+### 系统账户与配置文件
+RPM 自动创建非特权 `llstack` 用户/组、`/etc/llstack/llstack.yaml`（`0640 root:llstack`）以及 `/var/lib/llstack`、`/srv/llstack/sites`。
+</Step>
+
+<Step>
+### SELinux 策略加载
+`llstack-selinux` 自动编译并装载 `llstack.te` 策略模块，在 SELinux `Enforcing` 模式下零 AVC 告警运行。
+</Step>
+
+<Step>
+### 数据库管理授权
+若安装时 `mariadb.service` 已启动，`%post` 会自动为非特权 `llstack` 用户创建 `unix_socket` 管理账号；若后续再安装 MariaDB，可执行：
+
+```bash
+sudo mariadb -e "CREATE USER IF NOT EXISTS 'llstack'@'localhost' IDENTIFIED VIA unix_socket; GRANT ALL PRIVILEGES ON *.* TO 'llstack'@'localhost' WITH GRANT OPTION; FLUSH PRIVILEGES;"
+sudo -u llstack llstack-ctl doctor
+```
+</Step>
+
+<Step>
+### 双进程启动与初始凭据
+`llstack-priv.service` 监听 `0660 root:llstack` Unix Socket（`/run/llstack/priv.sock`），`llstack.service` 提供 Web UI、`/api/v1`、`/mcp` 与独立纯 Go SFTP 服务。首次启动将随机初始密码写入 `0600` 文件 `/var/lib/llstack/.initial-admin-credentials`（不写入明文日志）。
+</Step>
+</Steps>
+
+## 系统目录与文件布局
+
+<Files>
+  <Folder name="/etc/llstack" defaultOpen>
+    <File name="llstack.yaml (0640 root:llstack — 主配置文件)" />
+  </Folder>
+  <Folder name="/var/lib/llstack" defaultOpen>
+    <File name="llstack.db (纯 Go SQLite WAL 状态库)" />
+    <File name=".initial-admin-credentials (0600 一次性初始密码)" />
+    <File name="sftp_host_ed25519_key (0600 纯 Go SFTP 主机密钥)" />
+    <Folder name="keys">
+      <File name="master.key (0600 32 字节加密主密钥)" />
+    </Folder>
+    <Folder name="state/certs">
+      <File name="ACME 证书与加密账户密钥" />
+    </Folder>
+  </Folder>
+  <Folder name="/run/llstack" defaultOpen>
+    <File name="priv.sock (0660 root:llstack 特权助手 Socket)" />
+  </Folder>
+  <Folder name="/srv/llstack/sites" defaultOpen>
+    <Folder name="<site-id>">
+      <Folder name="home">
+        <File name="public_html/ (属主 www-<site>)" />
+      </Folder>
+      <File name="auth/ (0750 目录保护 htpasswd)" />
+    </Folder>
+  </Folder>
+</Files>
+
+## 端口说明
+
+| 端口 | 协议 | 用途 |
+| --- | --- | --- |
+| `80` / `443` | TCP / UDP | LiteHTTPD 站点 HTTP / HTTPS / HTTP3 及面板绑定域名 |
+| `8080` | TCP | LLStack 面板 Web UI、`/api/v1` 与应急直连口 |
+| `2222` | TCP | 独立纯 Go SFTP 服务（Argon2id / SSH 公钥，不修改宿主机 `sshd`） |
+| `7080` | TCP | LiteHTTPD WebAdmin（仅建议按需或经 SSH 隧道访问） |
+
+<Callout type="warn" title="首次登录后的必做加固步骤">
+  1. 读取 `/var/lib/llstack/.initial-admin-credentials` 登录面板并立即强制修改为 12 位以上强密码。
+  2. 在 **设置** 中启用 **TOTP 2FA**，并绑定 [面板自身域名与自动 HTTPS](/guide/panel-https/)。
+  3. 确认内置 **ALTCHA v1 自适应 PoW** 处于开启状态，按需配置 S3 / Cloudflare R2 加密备份目标。
+</Callout>
+
+## 升级与卸载
+
+```bash
+# 通过 GPG 签名仓库原地原子升级
+sudo dnf upgrade -y llstack llstack-selinux
+
+# 仅卸载面板二进制（保留 /srv/llstack/sites 站点与数据库数据）
+sudo dnf remove -y llstack llstack-selinux
+```

@@ -1,0 +1,40 @@
+---
+title: 常见问题 (FAQ)
+description: LLStack Panel v2.0 系统支持、ALTCHA、MCP、SFTP、升级与开源协议常见问题解答
+---
+
+<Accordions>
+<Accordion title="LLStack v2.0 支持哪些操作系统？支持 Debian / Ubuntu 吗？">
+LLStack v2.0 专注并深度优化 **Enterprise Linux 9 / 10**（AlmaLinux、Rocky Linux、RHEL、CentOS Stream，同时提供 `x86_64` 与 `aarch64` RPM 仓库），并在 **SELinux Enforcing** 模式下完成全量实机验收。v2 不再兼容 Debian / Ubuntu 系发行版。
+</Accordion>
+
+<Accordion title="默认开启的 ALTCHA 验证码需要连接外网吗？会被国内网络阻断吗？">
+**完全不需要外网。** LLStack v2.0 内置纯 Go 实现的 ALTCHA v1 SHA-256 Proof-of-Work，挑战生成、签名、校验与 SQLite 防重放 100% 在本机完成，不依赖 Cloudflare / Google CDN；纯内网、离线机房和中国大陆服务器均可 ~80ms 无感通过。你也可以在设置中随时切换为 Cloudflare Turnstile 或 Google reCAPTCHA。
+</Accordion>
+
+<Accordion title="如何在 Claude Code 或 Codex 中安全接入 LLStack？">
+LLStack v2.0 原生内置 **MCP Streamable HTTP (`2025-03-26`)** 服务端（默认关闭，按需开启）。开启后签发受限作用域 PAT（推荐先用只读 `mcp:read`，需要变更时再加 `mcp:write`），通过 `claude mcp add --transport http` 或 `~/.codex/config.toml` 连接即可。所有变更操作均强制走两阶段「预案提案 → `confirm_action` 原子确认」，详见 [原生 MCP 与 Skills](/guide/mcp/)。
+</Accordion>
+
+<Accordion title="SFTP 如何连接？会修改宿主机的 OpenSSH 配置吗？">
+**绝不修改宿主机 `/etc/ssh/sshd_config.d/`。** LLStack 内置独立纯 Go SSH/SFTP 守护进程（默认端口 `:2222`），使用 Argon2id 密码或 SSH 公钥认证，登录用户名形如 `<site_id>-<username>`，全部文件操作经由 `llstack-priv` 在站点 `os.Root` 沙箱内隔离执行，并拒绝 Shell / Exec / 端口转发。
+</Accordion>
+
+<Accordion title="支持哪些 PHP、数据库与缓存版本？">
+- **PHP**：基于 REMI 仓库的 `php-litespeed` SAPI，默认推荐 **PHP 8.5**，同时兼容 8.0–8.4（界面清晰标注 EOL 状态）。
+- **数据库**：MariaDB（默认推荐 12.3 LTS / EL10 10.11+）、MySQL、Percona 与 PostgreSQL 16–19。
+- **对象缓存**：支持单站点独立隔离的 **Valkey / Redis** 实例（含 `requirepass` 隔离）。
+</Accordion>
+
+<Accordion title="1 核 1 GB 内存的低配 VPS 能跑 LLStack v2.0 吗？">
+可以。LLStack v2.0 已在 **1 vCPU / 1 GiB RAM（+1 GiB Swap，SELinux `swapfile_t`）** 的 AlmaLinux 10 虚拟机上实测跑通全部 25 项核心与安全验收，**零 OOM-killer**（实测占用约 605 MiB RAM）。建议 1 GiB 机器安装前配置 1 GiB Swap 文件。
+</Accordion>
+
+<Accordion title="如何安全升级 LLStack v2.0？">
+所有版本均通过 GPG 签名 RPM 仓库分发，执行 `sudo dnf upgrade -y llstack llstack-selinux` 即可原子升级，或在控制台设置页查看升级状态。
+</Accordion>
+
+<Accordion title="LLStack v2.0 采用什么开源协议？">
+LLStack v2.0 采用 **AGPL-3.0-or-later** 开源协议，完整源码公开托管于 [GitHub (`web-casa/LLStack`)](https://github.com/web-casa/LLStack/tree/v2)。
+</Accordion>
+</Accordions>

@@ -1,0 +1,31 @@
+{
+  "title": "Guide",
+  "description": "Install, dual-perspective console, security & AI",
+  "icon": "BookOpen",
+  "root": true,
+  "pages": [
+    "---Getting Started---",
+    "getting-started",
+    "installation",
+    "console-overview",
+    "---By Role---",
+    "for-admins",
+    "for-users",
+    "for-developers",
+    "---Core Operations---",
+    "sites",
+    "php",
+    "databases",
+    "wordpress",
+    "ssl",
+    "panel-https",
+    "backup",
+    "monitoring",
+    "migration",
+    "---Security, Engine & AI---",
+    "security",
+    "altcha",
+    "litehttpd",
+    "mcp"
+  ]
+}

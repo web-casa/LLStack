@@ -40,7 +40,7 @@ jobs:
           retention-days: 3
 
   docs-quality:
-    name: Astro Starlight Docs (zh-CN + en)
+    name: Fumadocs Website & Docs (zh-CN + en)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -49,13 +49,13 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: docs/package-lock.json
-      - name: Build bilingual Astro Starlight docs site
+      - name: Typecheck, build & verify bilingual Fumadocs static export
         working-directory: docs
         run: |
           npm ci --no-fund
+          npm run typecheck
           npm run build
-          test -f dist/reference/compatibility/index.html
-          test -f dist/en/reference/compatibility/index.html
+          npm run verify
 
   web-e2e:
     name: Web E2E (Playwright + Real LLStack Binary)

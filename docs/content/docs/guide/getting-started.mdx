@@ -1,0 +1,88 @@
+---
+title: 快速开始
+description: 5 分钟内完成 LLStack Panel v2.0 在 EL9/EL10 上的 RPM 安装与初始配置
+---
+
+## 系统要求
+
+| 项目 | 最低要求 | 推荐配置 |
+|------|---------|---------|
+| 操作系统 | EL9 (Rocky/Alma/RHEL/CentOS Stream 9) | EL9 / EL10 (AlmaLinux / Rocky Linux) |
+| CPU | 1 核 | 2 核+ |
+| 内存 | 1 GB | 2 GB+ |
+| 磁盘 | 5 GB | 20 GB+ |
+| 安全模式 | SELinux Enforcing + firewalld | SELinux Enforcing + firewalld |
+
+## 安装
+
+<Steps>
+
+<Step>
+### 准备一台全新的 EL9 / EL10 服务器
+
+确保服务器是全新安装的 EL9 或 EL10 系统，未安装其他 Web 面板。
+</Step>
+
+<Step>
+### 通过 GPG 签名 RPM 仓库安装
+
+```bash
+sudo dnf install -y llstack llstack-selinux
+sudo systemctl enable --now llstack-priv llstack
+```
+
+服务启动后会自动初始化：
+- `/etc/llstack/llstack.yaml`（`0640 root:llstack`）
+- `/var/lib/llstack/llstack.db`（纯 Go SQLite WAL）
+- `/var/lib/llstack/master.key` 与独立 Ed25519 备份签名密钥环
+- `/var/lib/llstack/sftp_host_ed25519_key`（独立纯 Go SFTP `:2222` 主机密钥）
+- `/var/lib/llstack/.initial-admin-credentials`（`0600` 一次性初始管理员密码）
+</Step>
+
+<Step>
+### 访问面板并修改初始密码
+
+使用浏览器访问默认端口 `http://<your-server-ip>:8080`（生产环境建议前置 HTTPS 反向代理并在 `/etc/llstack/llstack.yaml` 配置 `listen.trusted_proxies`），登录后按提示立即修改初始管理员密码并开启 TOTP 2FA。
+</Step>
+
+<Step>
+### 检查健康状态
+
+```bash
+sudo -u llstack llstack -config /etc/llstack/llstack.yaml doctor
+sudo -u llstack llstack -config /etc/llstack/llstack.yaml audit-verify
+```
+</Step>
+
+</Steps>
+
+## 安装后
+
+- [创建第一个站点](/guide/sites/)
+- [管理多版本 PHP](/guide/php/)
+- [配置数据库与 Valkey/Redis](/guide/databases/)
+- [部署 SSL 证书与自动续期](/guide/ssl/)
+- [配置加密签名备份与演练](/guide/backup/)
+
+## 面板架构 (v2.0)
+
+```
+浏览器 / CLI
+  ├── :8080  → llstack (Go 1.27 非特权主进程, 内嵌 Vue 3 SPA + /api/v1)
+  │              └── /run/llstack/priv.sock (0660 root:llstack)
+  │                    └── llstack-priv (最小特权辅助进程, os.Root + setuid www-<site>)
+  ├── :2222  → llstack 内置独立纯 Go SFTP 服务 (Argon2id / SSH 公钥, 不改宿主机 sshd)
+  └── :80/443 → LiteHTTPD (openlitespeed-litehttpd + lsphp + 5D BotChallenge)
+```
+
+所有配置状态持久化于纯 Go SQLite (WAL 模式)，系统特权操作全部通过白名单 RPC 交由 `llstack-priv` 执行，零 `sudo` 依赖。
+
+## 控制台界面预览
+
+### LLStack v2 登录界面（Argon2id + TOTP 2FA）
+
+<ThemedScreenshot name="01-login" alt="LLStack v2 登录界面（Argon2id + TOTP 2FA）" lang="zh" />
+
+### LLStack v2 控制台总览（浅色主题）
+
+<ThemedScreenshot name="02-dashboard" alt="LLStack v2 控制台总览（浅色主题）" hasDark lang="zh" />

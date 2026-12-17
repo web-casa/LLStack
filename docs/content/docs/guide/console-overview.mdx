@@ -1,0 +1,71 @@
+---
+title: 双视角控制台导览
+description: 深入了解 LLStack v2.0 融合站点工作台与 WHM 宿主机运维目录的双视角企业级控制台
+---
+
+LLStack v2.0 采用 **双视角统一控制台**，在同一套轻量 Vue 3 界面中同时覆盖两类运维习惯：
+
+- **站点视角（Site Workspace）**：面向站长与业务开发者，围绕单一站点聚合域名、MultiPHP、Git/Node.js、Staging、CDN/LSCache、Cloudflare、文件管理器、数据库、SSL、SFTP 与计划任务。
+- **宿主机视角（WHM Directory）**：面向服务器管理员，以功能目录矩阵直观管理全机服务状态、多租户套餐与用户、防篡改审计链、配置漂移、安全巡检顾问、MCP 调度中心、v1 迁移向导与系统升级。
+
+<Callout type="info" title="全局快捷入口与多语言">
+  按下 <kbd>Cmd</kbd> / <kbd>Ctrl</kbd> + <kbd>K</kbd> 可随时呼出命令面板，快速跳转任意站点、功能模块或切换视角。控制台内置 **简体中文 / 繁體中文 / English** 三语与浅色/深色主题无缝切换。
+</Callout>
+
+## 全局总览与登录体验
+
+首次访问面板默认启用零外联 **ALTCHA v1 自适应 PoW** 登录保护，并支持 Argon2id 密码哈希与 TOTP 2FA 双因素认证。
+
+<ThemedScreenshot
+  name="01-login"
+  alt="LLStack v2 登录界面（内置 ALTCHA v1 自适应 PoW、TOTP 2FA 与浅/深主题切换）"
+  lang="zh"
+/>
+
+登录后首先进入全局总览，实时呈现 CPU / 内存 / 磁盘 / 负载、核心服务健康度（`llstack`、`llstack-priv`、`lshttpd`、数据库与 Valkey）以及站点状态摘要。
+
+<ThemedScreenshot
+  name="02-dashboard"
+  alt="LLStack v2 控制台总览（支持自动跟随网站浅色/深色主题）"
+  hasDark
+  lang="zh"
+/>
+
+## 站点工作台（Site Workspace）
+
+在顶栏左侧的 **站点切换器** 中可一键切换当前上下文站点，无需在不同菜单间重复选择站点 ID。
+
+<ThemedScreenshot
+  name="05-site-dashboard"
+  alt="单站点工作台：域名、PHP、Git、Staging、文件、数据库与 SSL 一屏聚合"
+  hasDark
+  lang="zh"
+/>
+
+<Cards>
+  <Card title="主机与 MultiPHP 管理" description="域名别名、重定向、目录密码、IP 规则、反向代理与 PHP INI 参数" href="/guide/sites/" />
+  <Card title="安全文件管理器" description="基于 Go 1.27 os.Root + setuid 沙箱与 Monaco 在线编辑器" href="/guide/for-users/" />
+  <Card title="LiteHTTPD 原生控制台" description=".htaccess 严格审计、路由解释、5D BotChallenge 与策略签名" href="/guide/litehttpd/" />
+  <Card title="WordPress 工具箱" description="一键安装、Wordfence CVE 扫描、Smart Update 与 Valkey 对象缓存" href="/guide/wordpress/" />
+</Cards>
+
+## WHM 宿主机运维目录（Host Operations）
+
+管理员点击视角开关切入 **WHM 目录** 后，可按「服务器与安全」「账号与配额」「自动化与 AI」「备份与维护」四大分组直达全部宿主机治理能力。
+
+<ThemedScreenshot
+  name="03-whm-directory"
+  alt="WHM 宿主机运维目录（管理员视角）"
+  lang="zh"
+/>
+
+### 安全与健康巡检顾问（Advisor）
+
+内置 **0–100 分安全与可靠性评分引擎**，自动扫描 SELinux 模式、强制 HTTPS、加密备份演练覆盖度、审计链完整性、防火墙与服务版本，并提供受控的一键修复建议。
+
+<ThemedScreenshot
+  name="32-advisor"
+  alt="LLStack 安全与健康巡检顾问（支持浅/深色主题）"
+  hasDark
+  lang="zh"
+/>

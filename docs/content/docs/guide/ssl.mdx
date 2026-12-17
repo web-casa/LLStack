@@ -1,0 +1,93 @@
+---
+title: SSL 证书
+description: Let's Encrypt 自动证书、手动上传、强制 HTTPS
+---
+
+## Let's Encrypt 证书
+
+LLStack 使用 acme.sh 自动签发和续期 Let's Encrypt 免费 SSL 证书。
+
+### 签发证书
+
+<Steps>
+
+<Step>
+### 确保域名已正确解析到服务器 IP
+
+</Step>
+
+<Step>
+### 进入站点详情 → SSL 页面
+
+</Step>
+
+<Step>
+### 点击 **签发 Let's Encrypt 证书**
+
+</Step>
+
+<Step>
+### 系统自动完成域名验证和证书签发
+
+</Step>
+
+</Steps>
+
+### 自动续期
+
+证书默认 90 天有效期，面板会通过 cron 任务自动续期：
+
+```
+0 2 * * * /root/.acme.sh/acme.sh --cron --home /root/.acme.sh
+```
+
+### 证书存储
+
+证书文件存放在：
+
+```
+/usr/local/lsws/conf/ssl/{domain}/
+├── privkey.pem      # 私钥
+└── fullchain.pem    # 证书链
+```
+
+## 手动上传证书
+
+如果使用其他 CA（如商业证书），可以手动上传：
+
+- 上传私钥文件 (PEM 格式)
+- 上传证书文件 (PEM 格式，含证书链)
+
+<Callout type="warn">
+上传的证书文件权限会被自动设置为 0600，确保私钥安全。
+</Callout>
+
+## 强制 HTTPS
+
+启用后，所有 HTTP 请求会自动 301 重定向到 HTTPS。
+
+## SNI 支持
+
+LLStack 支持 SNI (Server Name Indication)，每个站点可以使用独立的 SSL 证书：
+
+- 每个站点有自己的 `vhssl` 配置块
+- SSL 监听器通过 `map` 指令将域名映射到对应的虚拟主机
+- 支持多域名共用一个 IP 地址
+
+## 面板 SSL
+
+面板本身（端口 30333）也支持 SSL：
+
+- 默认使用自签名证书
+- 可以通过 Let's Encrypt 签发正式证书
+- 在 **设置 → 面板 SSL** 中配置
+
+## 控制台界面预览
+
+### SSL/TLS 证书签发、自动续期与强制 HTTPS 管理
+
+<ThemedScreenshot name="15-ssl" alt="SSL/TLS 证书签发、自动续期与强制 HTTPS 管理" lang="zh" />
+
+### 面板自身 HTTPS 域名绑定、S3 存储与升级中心设置
+
+<ThemedScreenshot name="37-settings" alt="面板自身 HTTPS 域名绑定、S3 存储与升级中心设置" lang="zh" />

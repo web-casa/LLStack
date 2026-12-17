@@ -1,0 +1,133 @@
+---
+title: WordPress Toolkit
+description: One-click WordPress install, plugin/theme management, security scanning, Smart Update
+---
+
+## Overview
+
+LLStack provides a complete WordPress management toolkit on par with Plesk WP Toolkit:
+
+- One-click installation
+- Plugin/theme management and bulk updates
+- Security scanning
+- Smart Update (safe update workflow)
+- Redis Object Cache integration
+- SSO passwordless login
+
+## Installing WordPress
+
+<Steps>
+
+<Step>
+### Go to site details → WordPress tab
+
+</Step>
+
+<Step>
+### Click **Install WordPress**
+
+</Step>
+
+<Step>
+### Enter site title, admin username and password
+
+</Step>
+
+<Step>
+### Select database (local or remote)
+
+</Step>
+
+<Step>
+### Click install — completes in ~30 seconds
+
+</Step>
+
+</Steps>
+
+The installer automatically downloads WordPress, creates the database, configures wp-config.php, and sets up .htaccess security rules.
+
+## Plugin & Theme Management
+
+- View installed plugins/themes with version info
+- Enable/disable, update, or delete
+- Search and install from WordPress.org directory
+- Bulk update all outdated plugins
+
+## Security Scanning
+
+Security scanning uses the **Wordfence Intelligence** CVE vulnerability database to check installed plugins, themes, and WordPress core against known vulnerabilities.
+
+Each vulnerability report includes:
+
+- **CVE ID** — unique vulnerability identifier (e.g., CVE-2024-1234)
+- **CVSS Score** — numerical severity rating (0.0 - 10.0)
+- **Severity Level** — Critical, High, Medium, or Low
+- **Affected versions** — version range impacted by the vulnerability
+- **Recommendation** — update target version or mitigation steps
+
+<Callout type="info">
+A free Wordfence API token is required. Obtain one at [wordfence.com](https://www.wordfence.com/threat-intel/) and enter it in **Settings → Vulnerability Database**.
+</Callout>
+
+## Smart Update
+
+A safe WordPress update workflow:
+
+<Steps>
+
+<Step>
+### Clone
+
+create a full site copy in a temporary directory
+</Step>
+
+<Step>
+### Test
+
+apply the update on the clone
+</Step>
+
+<Step>
+### Verify
+
+check the updated clone works correctly
+</Step>
+
+<Step>
+### Apply
+
+apply the update to the live site
+</Step>
+
+</Steps>
+
+## Redis Object Cache
+
+One-click Redis object cache setup: installs the plugin, configures wp-config.php, supports local and remote Redis instances.
+
+## Auto-Update Schedule
+
+Configure automatic updates for WordPress core, plugins, and themes on a schedule:
+
+- **Frequency** — daily, weekly, or monthly
+- **Scope toggles** — independently enable/disable auto-updates for core, plugins, and themes
+- **Auto-rollback** — if an update causes a site error (HTTP 500), the panel automatically restores the pre-update backup
+
+<Callout type="warn">
+Auto-rollback requires incremental backup to be initialized for the site.
+</Callout>
+
+## SSO Login
+
+One-click WordPress admin login from the panel using temporary secure tokens.
+
+## Console Screenshots
+
+### WordPress Toolkit Overview & Wordfence Intelligence v2 CVE Database
+
+<ThemedScreenshot name="23-wordpress-overview" alt="WordPress Toolkit Overview &amp; Wordfence Intelligence v2 CVE Database" hasDark lang="en" />
+
+### Installed Plugins & Themes Management (WooCommerce, Elementor, LSCache & Valkey Object Cache)
+
+<ThemedScreenshot name="24-wordpress-extensions" alt="Installed Plugins &amp; Themes Management (WooCommerce, Elementor, LSCache &amp; Valkey Object Cache)" lang="en" />

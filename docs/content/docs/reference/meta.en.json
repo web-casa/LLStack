@@ -1,0 +1,15 @@
+{
+  "title": "Reference",
+  "description": "Verified matrix, REST API, CLI & FAQ",
+  "icon": "BookText",
+  "root": true,
+  "pages": [
+    "compatibility",
+    "api",
+    "cli",
+    "faq",
+    "troubleshooting",
+    "changelog",
+    "friends"
+  ]
+}

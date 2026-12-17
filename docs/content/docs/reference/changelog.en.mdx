@@ -1,0 +1,31 @@
+---
+title: Changelog
+description: LLStack Panel v2.0 milestones and release history
+---
+
+## v2.0.0 (Pure-Go Rewrite · EL9/EL10 · LiteHTTPD · AI-Native)
+
+### Latest Milestones (M6 / M7 / Security Hardening & Fumadocs Portal)
+
+- **Built-in ALTCHA v1 Adaptive PoW**: Zero-CDN pure-Go Proof-of-Work enabled by default with 4-tier adaptive escalation, SQLite cross-restart replay protection (`altcha_consumed`), CSP-safe same-origin static Web Worker with chunked fallback, and fail-closed Turnstile / reCAPTCHA switching.
+- **Native MCP Streamable HTTP (`2025-03-26`) & Agent Skills**: Embedded `/mcp` server with 26 tools (17 read + 9 two-phase Propose-then-Confirm write tools), scoped PAT isolation, client snippets for Claude Code / Codex / Cursor, and downloadable embedded Skill bundle.
+- **Panel Domain & Auto-HTTPS (M7-a)**: Built-in DNS precheck, automated Let's Encrypt issuance & renewal, optional HSTS, and always-preserved `:8080` anti-lockout emergency listener.
+- **v1 → v2 Web UI Migration Wizard (M7-b)**: Three-step guided upload, non-destructive dry-run plan, and atomic secret re-encryption (AES-256-GCM → XChaCha20-Poly1305).
+- **Dual-Perspective Console**: Unified Site Workspace + WHM Host Operations Directory with Light/Dark themes, trilingual UI, and Cmd+K command palette.
+- **Three-Model Cross-Review Hardening (Codex + Pi + ZCode)**: Eliminated cross-IP username lockout DoS, added challenge rate limiting and atomic settings commits, hardened `workspace.loadSites` generation concurrency guards, and fixed `AuditJobs` checkpoint mapping.
+- **Fumadocs Official Website & Bilingual Docs**: Rebuilt on Next.js 16 + Fumadocs 17 static export with interactive light/dark console showcase, static full-text search, `/llms.txt`, and `/llms-full.txt`.
+
+### Foundation Architecture (M1–M5)
+
+- **Zero-sudo Privilege Separation**: Unprivileged `llstack` (`llstack_t`) + `llstack-priv` (`SO_PEERCRED`) + Go 1.27 `os.Root` jails.
+- **Enterprise Linux 9 / 10 + SELinux Enforcing**: Official `llstack-selinux` RPM verified across Rocky 9.9, AlmaLinux 10.3, Rocky 10.3, and CentOS Stream 10 with 0 AVC denials.
+- **Native LiteHTTPD Toolchain**: Integrated `litehttpd-audit`, `litehttpd-explain`, Ed25519 `litehttpd-policy`, LSCache, and 5D BotChallenge.
+- **Standalone Pure-Go SFTP (`:2222`)**: Argon2id & SSH pubkey authentication without touching host `sshd_config.d`.
+- **Signed AEAD Backups & L1/L2/L3 DR**: XChaCha20-Poly1305 + separated Ed25519 signing keyring + streaming S3/R2 + verified EL9 → EL10 cross-OS restore RTO `7.82s`.
+
+---
+
+## v0.8.x (Legacy v1 · Python/Flask)
+
+- See [GitHub Releases](https://github.com/web-casa/LLStack/releases) for full legacy v1 history.
+- Upgrading from v1? Follow the [v1 → v2 Migration Guide](/en/guide/migration/).
