@@ -10,6 +10,7 @@ import {
 import { BrandMark } from '@/components/brand-mark';
 import { InstallCommandBar } from './install-command';
 import { ConsoleShowcase } from './console-showcase';
+import { V2BentoShowcase } from './v2-bento-showcase';
 import { FeatureBento } from './feature-bento';
 import { VerificationLedger } from './verification-ledger';
 import type { Locale } from '@/lib/i18n';
@@ -234,7 +235,23 @@ export function HomePageView({ locale }: { locale: Locale }) {
           <ConsoleShowcase locale={locale} />
         </section>
 
-        {/* 3. SPACIOUS 4-CELL CORE CAPABILITIES */}
+        {/* 3. AT-A-GLANCE 9-ELEMENT VISUAL BENTO */}
+        <section id="highlights" className="relative border-b border-fd-border bg-fd-background">
+          <SectionCrosshairs />
+          <div className="border-b border-fd-border px-6 py-9 sm:px-8 sm:py-11">
+            <h2 className="text-2xl font-semibold tracking-[-0.025em] text-fd-foreground sm:text-3xl">
+              {isEn ? 'LLStack v2.0 at a Glance' : '九大特性一览 LLStack v2.0'}
+            </h2>
+            <p className="mt-2 text-[15px] text-fd-muted-foreground">
+              {isEn
+                ? 'From kernel-enforced isolation and modern runtimes to built-in PoW and AI-native operations.'
+                : '从零 sudo 权限边界、全新企业级运行时到内置算力防护与原生 AI 运维，一屏尽览。'}
+            </p>
+          </div>
+          <V2BentoShowcase locale={locale} />
+        </section>
+
+        {/* 4. SPACIOUS 4-CELL INTERACTIVE CAPABILITIES */}
         <section id="features" className="relative border-b border-fd-border">
           <SectionCrosshairs />
           <div className="border-b border-fd-border px-6 py-9 sm:px-8 sm:py-11">
