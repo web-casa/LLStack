@@ -18,9 +18,9 @@ import type { Locale } from '@/lib/i18n';
 import { localeHref } from '@/lib/i18n';
 
 const STACK_UPGRADES = [
-  { name: 'go', prev: '1.24', next: '1.27', pct: '68%' },
-  { name: 'php', prev: '8.3', next: '8.5', pct: '80%' },
-  { name: 'mariadb', prev: '11.4', next: '12.3', pct: '88%' },
+  { name: 'php', prev: '8.3', next: '8.6', pct: '82%' },
+  { name: 'pg', prev: '16', next: '19', pct: '86%' },
+  { name: 'mariadb', prev: '11.4', next: '12.3', pct: '90%' },
 ];
 
 export function V2BentoShowcase({ locale }: { locale: Locale }) {
@@ -121,8 +121,8 @@ export function V2BentoShowcase({ locale }: { locale: Locale }) {
             </div>
             <p className="mt-1.5 text-sm leading-relaxed text-fd-muted-foreground">
               {isEn
-                ? 'REMI PHP 8.5, MariaDB 12.3 LTS & PostgreSQL 17'
-                : '原生托管 PHP 8.5、MariaDB 12.3 与 PostgreSQL 17'}
+                ? 'REMI PHP 8.6, PostgreSQL 19 & MariaDB 12.3 LTS'
+                : '原生托管 PHP 8.6、PostgreSQL 19 与 MariaDB 12.3 LTS'}
             </p>
           </div>
         </Link>
