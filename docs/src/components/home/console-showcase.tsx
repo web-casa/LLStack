@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { ArrowUpRight } from 'lucide-react';
+import { ArrowUpRight, Moon, Sun, Monitor } from 'lucide-react';
 import type { Locale } from '@/lib/i18n';
 import { localeHref } from '@/lib/i18n';
 
@@ -37,7 +37,7 @@ const SHOWCASE_TABS: ShowcaseTab[] = [
     docPath: '/guide/for-admins/',
     label: { zh: 'WHM 服务目录', en: 'WHM Directory' },
     summary: {
-      zh: '面向服务器管理员的 cPanel/WHM 风格全局运维目录：套餐配额、多租户用户、审计链、漂移自愈与升级中心。',
+      zh: '面向服务器管理员的 WHM 风格全局运维目录：套餐配额、多租户用户、审计链、漂移自愈与升级中心。',
       en: 'Admin-centric host operations directory covering plans, multi-tenant users, audit chain, drift repair, and upgrades.',
     },
   },
@@ -49,7 +49,7 @@ const SHOWCASE_TABS: ShowcaseTab[] = [
     docPath: '/guide/sites/',
     label: { zh: '站点工作台', en: 'Site Workspace' },
     summary: {
-      zh: '面向站长与开发者的 Plesk 风格单站点工作台：域名、MultiPHP、Git/Node.js、Staging、文件沙箱与 SFTP 一屏触达。',
+      zh: '面向站长与开发者的单站点工作台：域名、MultiPHP、Git/Node.js、Staging、文件沙箱与 SFTP 一屏触达。',
       en: 'Per-site workspace uniting domains, MultiPHP, Git/Node.js, Staging, os.Root file sandbox, and pure-Go SFTP.',
     },
   },
@@ -61,7 +61,7 @@ const SHOWCASE_TABS: ShowcaseTab[] = [
     docPath: '/guide/litehttpd/',
     label: { zh: 'LiteHTTPD 审计', en: 'LiteHTTPD Audit' },
     summary: {
-      zh: '直接调用原生 litehttpd-audit / explain / policy CLI，提供 .htaccess 严格审计、规则追踪与 Ed25519 策略签名。',
+      zh: '直接调用原生 litehttpd-audit / explain / policy CLI，提供 .htaccess 严格审计、路由解释与 Ed25519 策略签名。',
       en: 'Native integration with litehttpd-audit, explain, and policy CLIs for .htaccess verification and Ed25519 signing.',
     },
   },
@@ -92,105 +92,143 @@ const SHOWCASE_TABS: ShowcaseTab[] = [
 ];
 
 export function ConsoleShowcase({ locale }: { locale: Locale }) {
+  const isEn = locale === 'en';
   const [activeId, setActiveId] = useState(SHOWCASE_TABS[0].id);
+  const [previewTheme, setPreviewTheme] = useState<'auto' | 'light' | 'dark'>('auto');
+
   const current = SHOWCASE_TABS.find((t) => t.id === activeId) ?? SHOWCASE_TABS[0];
   const lightSrc = `/screenshots/${locale}/${current.shot}.webp`;
   const darkSrc = `/screenshots/${locale}/${current.shot}-dark.webp`;
 
   return (
     <div className="w-full">
-      {/* Fumadocs-style segmented tab bar */}
-      <div
-        role="tablist"
-        aria-label={locale === 'en' ? 'Console Views' : '控制台视图切换'}
-        className="flex flex-wrap items-center gap-1.5 border-b border-fd-border bg-fd-muted/30 px-4 py-3 sm:px-6"
-      >
-        {SHOWCASE_TABS.map((tab) => {
-          const isActive = tab.id === activeId;
-          return (
-            <button
-              key={tab.id}
-              role="tab"
-              aria-selected={isActive}
-              type="button"
-              onClick={() => setActiveId(tab.id)}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors sm:text-[13px] ${
-                isActive
-                  ? 'bg-fd-background text-fd-foreground shadow-2xs ring-1 ring-fd-border'
-                  : 'text-fd-muted-foreground hover:bg-fd-accent/60 hover:text-fd-foreground'
-              }`}
-            >
-              {tab.label[locale]}
-            </button>
-          );
-        })}
+      {/* Top interactive tab strip + inline preview-theme selector */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-fd-border bg-fd-muted/25 px-4 py-3 sm:px-8">
+        <div
+          role="tablist"
+          aria-label={isEn ? 'Console Views' : '控制台视图切换'}
+          className="flex flex-wrap items-center gap-1"
+        >
+          {SHOWCASE_TABS.map((tab) => {
+            const isActive = tab.id === activeId;
+            return (
+              <button
+                key={tab.id}
+                role="tab"
+                aria-selected={isActive}
+                type="button"
+                onClick={() => setActiveId(tab.id)}
+                className={`ll-spring rounded-md px-3 py-1.5 text-xs font-medium transition-all sm:text-[13px] ${
+                  isActive
+                    ? 'bg-fd-background text-fd-foreground ring-1 ring-fd-border'
+                    : 'text-fd-muted-foreground hover:bg-fd-accent/60 hover:text-fd-foreground'
+                }`}
+              >
+                {tab.label[locale]}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Independent Light / Dark / Auto toggle for the console frame */}
+        {current.hasDark && (
+          <div
+            role="group"
+            aria-label={isEn ? 'Preview color mode' : '预览画布配色'}
+            className="inline-flex items-center rounded-md border border-fd-border bg-fd-background p-0.5 text-xs"
+          >
+            {(
+              [
+                { k: 'auto', icon: Monitor, label: isEn ? 'Auto' : '跟随' },
+                { k: 'light', icon: Sun, label: isEn ? 'Light' : '浅色' },
+                { k: 'dark', icon: Moon, label: isEn ? 'Dark' : '深色' },
+              ] as const
+            ).map(({ k, icon: Icon, label }) => {
+              const active = previewTheme === k;
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setPreviewTheme(k)}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                    active
+                      ? 'bg-fd-secondary text-fd-foreground'
+                      : 'text-fd-muted-foreground hover:text-fd-foreground'
+                  }`}
+                >
+                  <Icon className="size-3" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
-      {/* Browser-chrome showcase frame */}
-      <div className="p-4 sm:p-6">
-        <div className="overflow-hidden rounded-xl border border-fd-border bg-fd-card">
-          <div className="flex items-center justify-between gap-3 border-b border-fd-border bg-fd-muted/40 px-4 py-2.5">
-            <div className="flex items-center gap-2">
-              <span className="flex items-center gap-1.5" aria-hidden="true">
-                <span className="size-2.5 rounded-full bg-fd-border" />
-                <span className="size-2.5 rounded-full bg-fd-border" />
-                <span className="size-2.5 rounded-full bg-fd-border" />
-              </span>
-              <span className="ml-2 rounded-md border border-fd-border bg-fd-background px-2.5 py-0.5 font-mono text-[11px] text-fd-muted-foreground">
-                https://{current.route}
-              </span>
+      {/* Concentric double-bezel machined showcase container */}
+      <div className="p-4 sm:p-8">
+        <div
+          className="ll-bezel-outer"
+          data-preview-theme={previewTheme === 'auto' ? undefined : previewTheme}
+        >
+          <div className="ll-bezel-inner">
+            <div className="flex items-center justify-between gap-3 border-b border-fd-border bg-fd-muted/35 px-4 py-2.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="hidden shrink-0 items-center gap-1.5 sm:flex" aria-hidden="true">
+                  <span className="size-2.5 rounded-full bg-fd-border" />
+                  <span className="size-2.5 rounded-full bg-fd-border" />
+                  <span className="size-2.5 rounded-full bg-fd-border" />
+                </span>
+                <span className="truncate rounded-md border border-fd-border bg-fd-background px-2.5 py-0.5 font-mono text-[11px] text-fd-muted-foreground">
+                  https://{current.route}
+                </span>
+              </div>
+              <Link
+                href={localeHref(locale, current.docPath)}
+                className="group inline-flex shrink-0 items-center gap-1 text-xs font-medium text-fd-primary transition-opacity hover:opacity-80"
+              >
+                <span>{isEn ? 'Read guide' : '查阅专题'}</span>
+                <ArrowUpRight className="size-3.5 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+              </Link>
             </div>
-            <Link
-              href={localeHref(locale, current.docPath)}
-              className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-fd-primary transition-opacity hover:opacity-80"
-            >
-              <span>{locale === 'en' ? 'Read guide' : '查看文档'}</span>
-              <ArrowUpRight className="size-3.5" />
-            </Link>
-          </div>
 
-          <div className="relative aspect-[16/10] w-full bg-fd-muted/20">
-            {current.hasDark ? (
-              <>
+            <div key={current.id} className="ll-shot-fade relative aspect-[16/10] w-full bg-fd-muted/15">
+              {current.hasDark ? (
+                <>
+                  <img
+                    src={lightSrc}
+                    alt={current.label[locale]}
+                    width={1920}
+                    height={1200}
+                    className="ll-shot-light h-full w-full object-cover object-top"
+                  />
+                  <img
+                    src={darkSrc}
+                    alt={`${current.label[locale]} (Dark)`}
+                    width={1920}
+                    height={1200}
+                    className="ll-shot-dark h-full w-full object-cover object-top"
+                  />
+                </>
+              ) : (
                 <img
                   src={lightSrc}
                   alt={current.label[locale]}
                   width={1920}
                   height={1200}
-                  className="ll-shot-light h-full w-full object-cover object-top"
+                  className="h-full w-full object-cover object-top"
                 />
-                <img
-                  src={darkSrc}
-                  alt={`${current.label[locale]} (Dark)`}
-                  width={1920}
-                  height={1200}
-                  className="ll-shot-dark h-full w-full object-cover object-top"
-                />
-              </>
-            ) : (
-              <img
-                src={lightSrc}
-                alt={current.label[locale]}
-                width={1920}
-                height={1200}
-                className="h-full w-full object-cover object-top"
-              />
-            )}
-          </div>
+              )}
+            </div>
 
-          <div className="flex flex-col gap-1 border-t border-fd-border bg-fd-card px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-xs leading-relaxed text-fd-muted-foreground sm:text-[13px]">
-              {current.summary[locale]}
-            </p>
-            <span className="shrink-0 font-mono text-[11px] text-fd-muted-foreground">
-              {current.hasDark
-                ? locale === 'en'
-                  ? 'Auto Light / Dark'
-                  : '自动适配浅/深主题'
-                : locale === 'en'
-                  ? 'Real EL10 Capture'
-                  : 'EL10 实机截图'}
-            </span>
+            <div className="flex flex-col gap-1.5 border-t border-fd-border bg-fd-card px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-xs leading-relaxed text-fd-muted-foreground sm:text-[13px]">
+                {current.summary[locale]}
+              </p>
+              <span className="shrink-0 font-mono text-[11px] text-fd-muted-foreground">
+                AlmaLinux 10 · 1440×900@2x
+              </span>
+            </div>
           </div>
         </div>
       </div>
