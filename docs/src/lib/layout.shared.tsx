@@ -2,7 +2,7 @@ import type { BaseLayoutProps } from 'fumadocs-ui/layouts/shared';
 import { BookOpen, Cpu, ExternalLink, ShieldCheck, TableProperties } from 'lucide-react';
 import { BrandMark } from '@/components/brand-mark';
 import { LanguageSwitcher } from '@/components/language-switcher';
-import { DEMO_URL, GITHUB_URL } from './site-config';
+import { demoHref, GITHUB_URL } from './site-config';
 import type { Locale } from './i18n';
 import { localeHref } from './i18n';
 
@@ -40,7 +40,7 @@ export function baseOptions(locale: Locale): BaseLayoutProps {
       {
         icon: <ExternalLink className="size-4" />,
         text: isEn ? 'Live Demo' : '在线演示',
-        url: DEMO_URL,
+        url: demoHref(locale),
         external: true,
       },
       {
@@ -65,7 +65,7 @@ export function docsOptions(locale: Locale): BaseLayoutProps {
       {
         icon: <ExternalLink className="size-4" />,
         text: isEn ? 'Demo' : '在线演示',
-        url: DEMO_URL,
+        url: demoHref(locale),
         external: true,
       },
       {

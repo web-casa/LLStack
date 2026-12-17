@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "next dev --turbopack",
-    "build": "next build && rm -rf dist && cp -a out dist",
+    "build": "node scripts/ensure-demo.mjs && next build && rm -rf dist && cp -a out dist",
+    "build:demo": "FORCE_REBUILD_DEMO=1 node scripts/ensure-demo.mjs",
     "start": "npx serve out",
     "typecheck": "tsc --noEmit",
     "verify": "node scripts/verify-static-export.mjs"

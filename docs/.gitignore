@@ -3,6 +3,7 @@
 .source/
 out/
 dist/
+public/demo/
 next-env.d.ts
 *.tsbuildinfo
 

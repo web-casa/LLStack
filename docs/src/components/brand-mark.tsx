@@ -16,7 +16,7 @@ export function BrandMark({ compact = false }: { compact?: boolean }) {
         LLStack
       </span>
       {!compact && (
-        <span className="rounded-md border border-fd-border bg-fd-secondary px-1.5 py-0.5 font-mono text-[10px] font-semibold text-fd-muted-foreground">
+        <span className="rounded-md border border-fd-border bg-fd-secondary px-1.5 py-0.5 font-mono text-xs font-semibold text-fd-muted-foreground">
           v2.0
         </span>
       )}

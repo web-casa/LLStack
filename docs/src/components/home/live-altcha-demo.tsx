@@ -71,7 +71,6 @@ interface PoWResult {
   number: number;
   tookMs: number;
   rateKhs: number;
-  hashPrefix: string;
 }
 
 export function LiveAltchaDemo({ locale }: { locale: Locale }) {
@@ -83,7 +82,6 @@ export function LiveAltchaDemo({ locale }: { locale: Locale }) {
   async function runLiveChallenge() {
     if (running) return;
     setRunning(true);
-    // Yield one frame so running state renders cleanly before hashing
     await new Promise((r) => setTimeout(r, 16));
 
     const enc = new TextEncoder();
@@ -130,22 +128,19 @@ export function LiveAltchaDemo({ locale }: { locale: Locale }) {
     }
 
     const elapsed = Math.max(1, Math.round(performance.now() - t0));
-    const rateKhs = Math.round((found / Math.max(elapsed, 1)));
-    const hashPrefix =
-      target[0].toString(16).padStart(8, '0') + target[1].toString(16).padStart(8, '0');
-
-    setResult({ number: found, tookMs: elapsed, rateKhs, hashPrefix });
+    const rateKhs = Math.round(found / Math.max(elapsed, 1));
+    setResult({ number: found, tookMs: elapsed, rateKhs });
     setRunning(false);
   }
 
   return (
-    <div className="mt-5 rounded-xl border border-fd-border bg-fd-background p-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-fd-border pb-2.5">
-        <div className="inline-flex items-center gap-1 rounded-md border border-fd-border bg-fd-muted/35 p-0.5 font-mono text-[11px]">
+    <div className="mt-6 rounded-xl border border-fd-border bg-fd-background p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-fd-border pb-3.5">
+        <div className="inline-flex items-center gap-1 rounded-lg border border-fd-border bg-fd-muted/35 p-1 font-mono text-[13px]">
           <button
             type="button"
             onClick={() => setTier(25000)}
-            className={`rounded px-2 py-0.5 transition-colors ${
+            className={`rounded-md px-2.5 py-1 transition-colors ${
               tier === 25000
                 ? 'bg-fd-background font-semibold text-fd-foreground'
                 : 'text-fd-muted-foreground hover:text-fd-foreground'
@@ -156,7 +151,7 @@ export function LiveAltchaDemo({ locale }: { locale: Locale }) {
           <button
             type="button"
             onClick={() => setTier(50000)}
-            className={`rounded px-2 py-0.5 transition-colors ${
+            className={`rounded-md px-2.5 py-1 transition-colors ${
               tier === 50000
                 ? 'bg-fd-background font-semibold text-fd-foreground'
                 : 'text-fd-muted-foreground hover:text-fd-foreground'
@@ -170,12 +165,12 @@ export function LiveAltchaDemo({ locale }: { locale: Locale }) {
           type="button"
           onClick={runLiveChallenge}
           disabled={running}
-          className="ll-spring inline-flex items-center gap-1.5 rounded-md bg-fd-primary px-2.5 py-1 text-xs font-medium text-fd-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-60"
+          className="ll-spring inline-flex items-center gap-1.5 rounded-lg bg-fd-primary px-3.5 py-1.5 text-sm font-medium text-fd-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-60"
         >
           {running ? (
-            <RotateCw className="size-3 animate-spin" />
+            <RotateCw className="size-3.5 animate-spin" />
           ) : (
-            <Play className="size-3 fill-current" />
+            <Play className="size-3.5 fill-current" />
           )}
           <span>
             {running
@@ -193,30 +188,23 @@ export function LiveAltchaDemo({ locale }: { locale: Locale }) {
         </button>
       </div>
 
-      <div className="mt-3 font-mono text-[11px] leading-relaxed">
+      <div className="mt-3.5 text-sm">
         {result ? (
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-fd-primary">
-              <span className="inline-flex items-center gap-1.5 font-semibold">
-                <CheckCircle2 className="size-3.5" />
-                {isEn ? 'VERIFIED · ZERO EXTERNAL CALLS' : '本地校验通过 · 零外联请求'}
-              </span>
-              <span className="ll-nums font-semibold">{result.tookMs} ms</span>
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 text-fd-muted-foreground">
-              <span className="ll-nums">nonce={result.number.toLocaleString()}</span>
-              <span className="ll-nums">~{result.rateKhs} kH/s</span>
-              <span>sha256={result.hashPrefix}…</span>
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 font-medium text-fd-primary">
+              <CheckCircle2 className="size-4 shrink-0" />
+              <span>{isEn ? 'Verified locally · 0 external calls' : '本机验证通过 · 零外联请求'}</span>
+            </span>
+            <span className="ll-nums font-mono text-[13px] text-fd-muted-foreground">
+              <strong className="text-fd-foreground">{result.tookMs} ms</strong> · nonce {result.number.toLocaleString()}
+            </span>
           </div>
         ) : (
           <div className="flex items-center justify-between gap-3 text-fd-muted-foreground">
             <span>
-              {isEn
-                ? 'Click to solve a real SHA-256 challenge locally'
-                : '点击立即在当前浏览器运行一次真实 SHA-256 挑战'}
+              {isEn ? 'Test a real SHA-256 challenge right in your browser.' : '点击在当前浏览器运行一次真实 SHA-256 挑战。'}
             </span>
-            <span className="ll-nums shrink-0 text-fd-foreground">~80 ms</span>
+            <span className="ll-nums shrink-0 font-mono text-[13px] text-fd-foreground">~80 ms</span>
           </div>
         )}
       </div>

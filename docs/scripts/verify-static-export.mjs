@@ -53,6 +53,7 @@ function assert(cond, msg) {
 assert(fs.existsSync(path.join(ROOT, 'out', 'index.html')), 'missing out/index.html');
 assert(fs.existsSync(path.join(OUT, 'index.html')), 'missing dist/index.html');
 assert(fs.existsSync(path.join(OUT, 'en', 'index.html')), 'missing dist/en/index.html');
+assert(fs.existsSync(path.join(OUT, 'demo', 'index.html')), 'missing interactive console demo: dist/demo/index.html');
 
 // Check homepages SEO metadata
 for (const [label, file, expectedLang, expectedCanonical] of [

@@ -49,6 +49,11 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: docs/package-lock.json
+      - name: Build live Vue 3 console demo into docs/public/demo
+        working-directory: web
+        run: |
+          npm ci --no-fund
+          npm run build:demo
       - name: Typecheck, build & verify bilingual Fumadocs static export
         working-directory: docs
         run: |

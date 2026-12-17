@@ -4,6 +4,13 @@ import { ref, computed } from 'vue'
 const STORAGE_KEY = 'llstack_theme'
 
 function resolveInitialTheme() {
+  if (import.meta.env.VITE_DEMO_MODE === 'true' && typeof window !== 'undefined') {
+    const qTheme = new URLSearchParams(window.location.search).get('theme')
+    if (qTheme === 'dark' || qTheme === 'light') {
+      try { localStorage.setItem(STORAGE_KEY, qTheme) } catch {}
+      return qTheme
+    }
+  }
   try {
     const saved = localStorage.getItem(STORAGE_KEY)
     if (saved === 'dark' || saved === 'light') return saved

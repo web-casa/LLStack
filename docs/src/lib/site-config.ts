@@ -3,7 +3,16 @@ import type { Locale } from './i18n';
 export const SITE_URL = 'https://www.llstack.com';
 export const GITHUB_URL = 'https://github.com/web-casa/LLStack';
 export const GITHUB_V2_URL = 'https://github.com/web-casa/LLStack/tree/v2';
-export const DEMO_URL = 'https://demo.llstack.com';
+export const DEMO_URL = '/demo/';
+
+export function demoHref(locale: Locale, opts?: { embed?: boolean; theme?: 'light' | 'dark'; route?: string }): string {
+  const params = new URLSearchParams();
+  params.set('lang', locale === 'en' ? 'en' : 'zh');
+  if (opts?.embed) params.set('embed', '1');
+  if (opts?.theme) params.set('theme', opts.theme);
+  const hash = opts?.route ? `#${opts.route}` : '#/';
+  return `/demo/?${params.toString()}${hash}`;
+}
 
 export function canonicalUrl(pathname: string): string {
   const normalized = pathname === '/' ? '/' : pathname.endsWith('/') ? pathname : `${pathname}/`;

@@ -1,237 +1,376 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowUpRight, Moon, Sun, Monitor } from 'lucide-react';
+import {
+  ArrowUpRight,
+  Image as ImageIcon,
+  Maximize2,
+  Moon,
+  Play,
+  Sun,
+  X,
+} from 'lucide-react';
 import type { Locale } from '@/lib/i18n';
 import { localeHref } from '@/lib/i18n';
+import { demoHref } from '@/lib/site-config';
 
-interface ShowcaseTab {
+interface ShowcaseView {
   id: string;
   shot: string;
   hasDark: boolean;
   route: string;
+  perspective: 'sites' | 'whm';
   docPath: string;
   label: { zh: string; en: string };
   summary: { zh: string; en: string };
 }
 
-const SHOWCASE_TABS: ShowcaseTab[] = [
+const SHOWCASE_VIEWS: ShowcaseView[] = [
   {
     id: 'dashboard',
     shot: '02-dashboard',
     hasDark: true,
-    route: 'panel.example.com/',
+    route: '/',
+    perspective: 'sites',
     docPath: '/guide/console-overview/',
-    label: { zh: '控制台总览', en: 'Dashboard' },
+    label: { zh: '站点总览', en: 'Dashboard' },
     summary: {
-      zh: '全局站点态势、实时 CPU/内存/磁盘遥测与安全巡检快捷入口，原生支持亮/暗双色与三语界面。',
-      en: 'Unified site telemetry, host resource gauges, and security posture overview with native light/dark modes.',
+      zh: '可直接点击任意站点卡片、切换深浅配色与专业/管理员双视角。',
+      en: 'Click any site card, toggle light/dark mode, or switch between Site and WHM perspectives.',
     },
   },
   {
     id: 'whm',
     shot: '03-whm-directory',
     hasDark: false,
-    route: 'panel.example.com/whm',
+    route: '/whm',
+    perspective: 'whm',
     docPath: '/guide/for-admins/',
-    label: { zh: 'WHM 服务目录', en: 'WHM Directory' },
+    label: { zh: 'WHM 运维目录', en: 'WHM Directory' },
     summary: {
-      zh: '面向服务器管理员的 WHM 风格全局运维目录：套餐配额、多租户用户、审计链、漂移自愈与升级中心。',
-      en: 'Admin-centric host operations directory covering plans, multi-tenant users, audit chain, drift repair, and upgrades.',
+      zh: '宿主机管理员视角：安全巡检、套餐配额、多租户用户、审计链与系统升级。',
+      en: 'Admin host operations directory for advisor, quota plans, users, audit chain, and upgrades.',
     },
   },
   {
     id: 'site',
     shot: '05-site-dashboard',
     hasDark: true,
-    route: 'panel.example.com/sites/shop/dashboard',
+    route: '/sites/shop/dashboard',
+    perspective: 'sites',
     docPath: '/guide/sites/',
     label: { zh: '站点工作台', en: 'Site Workspace' },
     summary: {
-      zh: '面向站长与开发者的单站点工作台：域名、MultiPHP、Git/Node.js、Staging、文件沙箱与 SFTP 一屏触达。',
-      en: 'Per-site workspace uniting domains, MultiPHP, Git/Node.js, Staging, os.Root file sandbox, and pure-Go SFTP.',
+      zh: '单站点工作台：域名、MultiPHP、SSL、文件管理器、数据库与 SFTP 一屏管理。',
+      en: 'Per-site workspace uniting domains, MultiPHP, SSL, os.Root files, databases, and SFTP.',
     },
   },
   {
     id: 'litehttpd',
     shot: '19-litehttpd-audit',
     hasDark: true,
-    route: 'panel.example.com/litehttpd',
+    route: '/litehttpd',
+    perspective: 'sites',
     docPath: '/guide/litehttpd/',
     label: { zh: 'LiteHTTPD 审计', en: 'LiteHTTPD Audit' },
     summary: {
-      zh: '直接调用原生 litehttpd-audit / explain / policy CLI，提供 .htaccess 严格审计、路由解释与 Ed25519 策略签名。',
-      en: 'Native integration with litehttpd-audit, explain, and policy CLIs for .htaccess verification and Ed25519 signing.',
+      zh: '原生集成 .htaccess 严格审计、请求路由追踪与 5D BotChallenge 防护。',
+      en: 'Built-in .htaccess strict audit, request route explain, and 5D BotChallenge controls.',
     },
   },
   {
     id: 'wordpress',
     shot: '23-wordpress-overview',
     hasDark: true,
-    route: 'panel.example.com/wordpress',
+    route: '/wordpress',
+    perspective: 'sites',
     docPath: '/guide/wordpress/',
     label: { zh: 'WordPress 工具箱', en: 'WordPress Toolkit' },
     summary: {
-      zh: '一键安装、Wordfence CVE 漏洞扫描、Smart Update、插件主题管理、Valkey 对象缓存与免密 SSO 登录。',
-      en: 'One-click provisioning, Wordfence CVE scanning, Smart Updates, plugin/theme control, and per-site Valkey cache.',
+      zh: '一键安装、Wordfence CVE 扫描、安全加固、插件管理与单站点 Valkey 对象缓存。',
+      en: 'One-click provisioning, Wordfence CVE scanning, hardening, and per-site Valkey cache.',
     },
   },
   {
     id: 'mcp',
     shot: '35-mcp-hub',
     hasDark: true,
-    route: 'panel.example.com/mcp-hub',
+    route: '/mcp-hub',
+    perspective: 'whm',
     docPath: '/guide/mcp/',
-    label: { zh: 'MCP & AI Hub', en: 'MCP & AI Hub' },
+    label: { zh: 'MCP 调度中心', en: 'MCP Hub' },
     summary: {
-      zh: '内置符合 MCP 2025-03-26 标准的 Streamable HTTP 端点，支持 Claude Code / Codex / Cursor 安全两阶段确认调度。',
-      en: 'Built-in MCP 2025-03-26 Streamable HTTP server with scoped PATs and two-phase Propose-then-Confirm for AI agents.',
+      zh: '内置 MCP 2025-03-26 端点与受限 PAT 签发，直接接入 Claude Code 与 Codex。',
+      en: 'Embedded MCP 2025-03-26 endpoint with scoped PAT minting for Claude Code & Codex.',
     },
   },
 ];
 
 export function ConsoleShowcase({ locale }: { locale: Locale }) {
   const isEn = locale === 'en';
-  const [activeId, setActiveId] = useState(SHOWCASE_TABS[0].id);
-  const [previewTheme, setPreviewTheme] = useState<'auto' | 'light' | 'dark'>('auto');
+  const [mode, setMode] = useState<'interactive' | 'gallery'>('interactive');
+  const [activeId, setActiveId] = useState(SHOWCASE_VIEWS[0].id);
+  const [canvasTheme, setCanvasTheme] = useState<'light' | 'dark'>('light');
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const initialSrcRef = useRef<string>(
+    demoHref(locale, { embed: true, theme: 'light', route: '/' }),
+  );
 
-  const current = SHOWCASE_TABS.find((t) => t.id === activeId) ?? SHOWCASE_TABS[0];
-  const lightSrc = `/screenshots/${locale}/${current.shot}.webp`;
-  const darkSrc = `/screenshots/${locale}/${current.shot}-dark.webp`;
+  const current = SHOWCASE_VIEWS.find((v) => v.id === activeId) ?? SHOWCASE_VIEWS[0];
+  const shotSrc =
+    canvasTheme === 'dark' && current.hasDark
+      ? `/screenshots/${locale}/${current.shot}-dark.webp`
+      : `/screenshots/${locale}/${current.shot}.webp`;
+
+  // Sync page dark mode on initial mount so the embedded console matches the visitor's theme
+  useEffect(() => {
+    const syncFromDoc = () => {
+      const dark = document.documentElement.classList.contains('dark');
+      setCanvasTheme(dark ? 'dark' : 'light');
+    };
+    syncFromDoc();
+    const obs = new MutationObserver(syncFromDoc);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    return () => obs.disconnect();
+  }, []);
+
+  // Push live theme & language changes into the embedded Vue 3 console
+  useEffect(() => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win) return;
+    win.postMessage({ type: 'llstack-demo:theme', theme: canvasTheme }, window.location.origin);
+  }, [canvasTheme]);
+
+  useEffect(() => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win) return;
+    win.postMessage({ type: 'llstack-demo:lang', lang: locale === 'en' ? 'en' : 'zh' }, window.location.origin);
+  }, [locale]);
+
+  // Listen for route updates when the visitor navigates inside the live console
+  useEffect(() => {
+    function onMsg(ev: MessageEvent) {
+      if (ev.origin !== window.location.origin) return;
+      const msg = ev.data;
+      if (!msg || msg.type !== 'llstack-demo:route' || typeof msg.route !== 'string') return;
+      const matched = SHOWCASE_VIEWS.find((v) =>
+        v.route === '/' ? msg.route === '/' : msg.route.startsWith(v.route),
+      );
+      if (matched) setActiveId(matched.id);
+    }
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, []);
+
+  function selectView(view: ShowcaseView) {
+    setActiveId(view.id);
+    if (mode === 'interactive') {
+      iframeRef.current?.contentWindow?.postMessage(
+        {
+          type: 'llstack-demo:navigate',
+          route: view.route,
+          perspective: view.perspective,
+          siteId: 'shop',
+        },
+        window.location.origin,
+      );
+    }
+  }
+
+  function handleIframeLoad() {
+    const win = iframeRef.current?.contentWindow;
+    if (!win) return;
+    win.postMessage({ type: 'llstack-demo:theme', theme: canvasTheme }, window.location.origin);
+    win.postMessage({ type: 'llstack-demo:lang', lang: locale === 'en' ? 'en' : 'zh' }, window.location.origin);
+    win.postMessage(
+      {
+        type: 'llstack-demo:navigate',
+        route: current.route,
+        perspective: current.perspective,
+        siteId: 'shop',
+      },
+      window.location.origin,
+    );
+  }
 
   return (
     <div className="w-full">
-      {/* Top interactive tab strip + inline preview-theme selector */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-fd-border bg-fd-muted/25 px-4 py-3 sm:px-8">
+      {/* Clean single-row control bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-fd-border bg-fd-muted/20 px-5 py-3.5 sm:px-8">
+        {/* Mode switcher: Interactive Sandbox vs 2880x1800 Lossless Gallery */}
         <div
-          role="tablist"
-          aria-label={isEn ? 'Console Views' : '控制台视图切换'}
-          className="flex flex-wrap items-center gap-1"
+          role="group"
+          aria-label={isEn ? 'Preview mode' : '体验模式切换'}
+          className="inline-flex items-center rounded-lg border border-fd-border bg-fd-background p-1"
         >
-          {SHOWCASE_TABS.map((tab) => {
-            const isActive = tab.id === activeId;
-            return (
-              <button
-                key={tab.id}
-                role="tab"
-                aria-selected={isActive}
-                type="button"
-                onClick={() => setActiveId(tab.id)}
-                className={`ll-spring rounded-md px-3 py-1.5 text-xs font-medium transition-all sm:text-[13px] ${
-                  isActive
-                    ? 'bg-fd-background text-fd-foreground ring-1 ring-fd-border'
-                    : 'text-fd-muted-foreground hover:bg-fd-accent/60 hover:text-fd-foreground'
-                }`}
-              >
-                {tab.label[locale]}
-              </button>
-            );
-          })}
+          <button
+            type="button"
+            onClick={() => setMode('interactive')}
+            className={`ll-spring inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors ${
+              mode === 'interactive'
+                ? 'bg-fd-primary text-fd-primary-foreground'
+                : 'text-fd-muted-foreground hover:text-fd-foreground'
+            }`}
+          >
+            <Play className="size-3.5 fill-current" />
+            <span>{isEn ? 'Interactive Console' : '在线操作体验'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('gallery')}
+            className={`ll-spring inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors ${
+              mode === 'gallery'
+                ? 'bg-fd-secondary text-fd-foreground'
+                : 'text-fd-muted-foreground hover:text-fd-foreground'
+            }`}
+          >
+            <ImageIcon className="size-3.5" />
+            <span>{isEn ? 'Retina Screenshots' : '高清实机图集'}</span>
+          </button>
         </div>
 
-        {/* Independent Light / Dark / Auto toggle for the console frame */}
-        {current.hasDark && (
-          <div
-            role="group"
-            aria-label={isEn ? 'Preview color mode' : '预览画布配色'}
-            className="inline-flex items-center rounded-md border border-fd-border bg-fd-background p-0.5 text-xs"
-          >
-            {(
-              [
-                { k: 'auto', icon: Monitor, label: isEn ? 'Auto' : '跟随' },
-                { k: 'light', icon: Sun, label: isEn ? 'Light' : '浅色' },
-                { k: 'dark', icon: Moon, label: isEn ? 'Dark' : '深色' },
-              ] as const
-            ).map(({ k, icon: Icon, label }) => {
-              const active = previewTheme === k;
-              return (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setPreviewTheme(k)}
-                  className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
-                    active
-                      ? 'bg-fd-secondary text-fd-foreground'
-                      : 'text-fd-muted-foreground hover:text-fd-foreground'
-                  }`}
-                >
-                  <Icon className="size-3" />
-                  <span>{label}</span>
-                </button>
-              );
-            })}
+        {/* Right controls: Canvas Light/Dark + Fullscreen Demo */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="inline-flex items-center rounded-lg border border-fd-border bg-fd-background p-1">
+            <button
+              type="button"
+              onClick={() => setCanvasTheme('light')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[13px] font-medium transition-colors ${
+                canvasTheme === 'light'
+                  ? 'bg-fd-secondary text-fd-foreground'
+                  : 'text-fd-muted-foreground hover:text-fd-foreground'
+              }`}
+            >
+              <Sun className="size-3.5" />
+              <span>{isEn ? 'Light' : '浅色'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCanvasTheme('dark')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[13px] font-medium transition-colors ${
+                canvasTheme === 'dark'
+                  ? 'bg-fd-secondary text-fd-foreground'
+                  : 'text-fd-muted-foreground hover:text-fd-foreground'
+              }`}
+            >
+              <Moon className="size-3.5" />
+              <span>{isEn ? 'Dark' : '深色'}</span>
+            </button>
           </div>
-        )}
+
+          <a
+            href={demoHref(locale, { theme: canvasTheme, route: current.route })}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="ll-spring inline-flex items-center gap-1.5 rounded-lg border border-fd-border bg-fd-background px-3.5 py-1.5 text-[13px] font-medium text-fd-foreground transition-colors hover:bg-fd-accent"
+          >
+            <Maximize2 className="size-3.5 text-fd-primary" />
+            <span>{isEn ? 'Full-Screen Demo' : '全屏独立体验'}</span>
+          </a>
+        </div>
       </div>
 
-      {/* Concentric double-bezel machined showcase container */}
+      {/* Quick jump views strip */}
+      <div className="flex items-center gap-1.5 overflow-x-auto border-b border-fd-border px-5 py-3 sm:px-8">
+        {SHOWCASE_VIEWS.map((view) => {
+          const isActive = view.id === activeId;
+          return (
+            <button
+              key={view.id}
+              type="button"
+              onClick={() => selectView(view)}
+              className={`ll-spring shrink-0 whitespace-nowrap rounded-lg px-3.5 py-1.5 text-sm font-medium transition-all ${
+                isActive
+                  ? 'bg-fd-secondary text-fd-foreground ring-1 ring-fd-border'
+                  : 'text-fd-muted-foreground hover:bg-fd-accent/60 hover:text-fd-foreground'
+              }`}
+            >
+              {view.label[locale]}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Concentric double-bezel stage */}
       <div className="p-4 sm:p-8">
-        <div
-          className="ll-bezel-outer"
-          data-preview-theme={previewTheme === 'auto' ? undefined : previewTheme}
-        >
+        <div className="ll-bezel-outer">
           <div className="ll-bezel-inner">
-            <div className="flex items-center justify-between gap-3 border-b border-fd-border bg-fd-muted/35 px-4 py-2.5">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <span className="hidden shrink-0 items-center gap-1.5 sm:flex" aria-hidden="true">
-                  <span className="size-2.5 rounded-full bg-fd-border" />
-                  <span className="size-2.5 rounded-full bg-fd-border" />
-                  <span className="size-2.5 rounded-full bg-fd-border" />
-                </span>
-                <span className="truncate rounded-md border border-fd-border bg-fd-background px-2.5 py-0.5 font-mono text-[11px] text-fd-muted-foreground">
-                  https://{current.route}
-                </span>
-              </div>
-              <Link
-                href={localeHref(locale, current.docPath)}
-                className="group inline-flex shrink-0 items-center gap-1 text-xs font-medium text-fd-primary transition-opacity hover:opacity-80"
-              >
-                <span>{isEn ? 'Read guide' : '查阅专题'}</span>
-                <ArrowUpRight className="size-3.5 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-              </Link>
-            </div>
-
-            <div key={current.id} className="ll-shot-fade relative aspect-[16/10] w-full bg-fd-muted/15">
-              {current.hasDark ? (
-                <>
-                  <img
-                    src={lightSrc}
-                    alt={current.label[locale]}
-                    width={1920}
-                    height={1200}
-                    className="ll-shot-light h-full w-full object-cover object-top"
-                  />
-                  <img
-                    src={darkSrc}
-                    alt={`${current.label[locale]} (Dark)`}
-                    width={1920}
-                    height={1200}
-                    className="ll-shot-dark h-full w-full object-cover object-top"
-                  />
-                </>
-              ) : (
-                <img
-                  src={lightSrc}
-                  alt={current.label[locale]}
-                  width={1920}
-                  height={1200}
-                  className="h-full w-full object-cover object-top"
+            {mode === 'interactive' ? (
+              <div className="relative h-[580px] w-full bg-fd-background sm:h-[740px]">
+                <iframe
+                  ref={iframeRef}
+                  src={initialSrcRef.current}
+                  onLoad={handleIframeLoad}
+                  title={isEn ? 'LLStack v2 Live Interactive Console Demo' : 'LLStack v2 实时可操作控制台演示'}
+                  className="h-full w-full border-0"
                 />
-              )}
-            </div>
+              </div>
+            ) : (
+              <div className="relative aspect-[16/10] w-full bg-fd-muted/15">
+                <img
+                  key={`${current.id}-${canvasTheme}`}
+                  src={shotSrc}
+                  alt={current.label[locale]}
+                  width={2880}
+                  height={1800}
+                  onClick={() => setLightboxOpen(true)}
+                  className="ll-shot-fade h-full w-full cursor-zoom-in object-cover object-top"
+                />
+                <button
+                  type="button"
+                  onClick={() => setLightboxOpen(true)}
+                  className="absolute right-4 bottom-4 inline-flex items-center gap-1.5 rounded-lg border border-fd-border bg-fd-background/90 px-3 py-1.5 text-[13px] font-medium text-fd-foreground backdrop-blur-xs transition-colors hover:bg-fd-background"
+                >
+                  <Maximize2 className="size-3.5 text-fd-primary" />
+                  <span>{isEn ? 'Zoom 2880×1800' : '查看 2880×1800 原图'}</span>
+                </button>
+              </div>
+            )}
 
-            <div className="flex flex-col gap-1.5 border-t border-fd-border bg-fd-card px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-xs leading-relaxed text-fd-muted-foreground sm:text-[13px]">
+            {/* Calm, legible single-line caption footer */}
+            <div className="flex flex-col gap-2 border-t border-fd-border bg-fd-card px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-sm leading-relaxed text-fd-muted-foreground">
                 {current.summary[locale]}
               </p>
-              <span className="shrink-0 font-mono text-[11px] text-fd-muted-foreground">
-                AlmaLinux 10 · 1440×900@2x
-              </span>
+              <Link
+                href={localeHref(locale, current.docPath)}
+                className="group inline-flex shrink-0 items-center gap-1 text-sm font-medium text-fd-primary hover:underline"
+              >
+                <span>{isEn ? 'Read docs' : '阅读文档'}</span>
+                <ArrowUpRight className="size-4 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+              </Link>
             </div>
           </div>
         </div>
       </div>
+
+      {/* Fullscreen lossless 2880x1800 image Lightbox */}
+      {lightboxOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={current.label[locale]}
+          onClick={() => setLightboxOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs sm:p-8"
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxOpen(false)}
+            aria-label={isEn ? 'Close' : '关闭'}
+            className="absolute top-5 right-5 inline-flex size-10 items-center justify-center rounded-full bg-white/15 text-white transition-colors hover:bg-white/25"
+          >
+            <X className="size-5" />
+          </button>
+          <img
+            src={shotSrc}
+            alt={current.label[locale]}
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[90vh] max-w-[95vw] rounded-xl border border-white/15 object-contain shadow-2xl"
+          />
+        </div>
+      )}
     </div>
   );
 }

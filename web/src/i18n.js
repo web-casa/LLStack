@@ -6,6 +6,13 @@ import zhTW from './locales/zh-TW.json'
 const SUPPORTED_LOCALES = ['en', 'zh', 'zh-TW']
 
 function resolveInitialLocale() {
+  if (import.meta.env.VITE_DEMO_MODE === 'true' && typeof window !== 'undefined') {
+    const qLang = new URLSearchParams(window.location.search).get('lang')
+    if (qLang && SUPPORTED_LOCALES.includes(qLang)) {
+      localStorage.setItem('llstack_lang', qLang)
+      return qLang
+    }
+  }
   const saved = localStorage.getItem('llstack_lang')
   if (saved && SUPPORTED_LOCALES.includes(saved)) {
     return saved

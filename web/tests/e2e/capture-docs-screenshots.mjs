@@ -26,7 +26,7 @@ const BASE_URL = (process.env.LLSTACK_BASE_URL || 'http://127.0.0.1:18880').repl
 const ADMIN_USER = process.env.LLSTACK_ADMIN_USER || 'admin';
 const ADMIN_PASS = process.env.LLSTACK_ADMIN_PASS || 'LLStackDemo!2026#Admin';
 const RAW_OUT_DIR = process.env.LLSTACK_RAW_SHOTS_DIR || path.join(process.env.HOME, '.cache/qa-verify/llstack-ovh-20261217/screenshots');
-const DOCS_ASSETS_DIR = path.join(REPO_ROOT, 'docs', 'src', 'assets', 'screenshots');
+const DOCS_ASSETS_DIR = path.join(REPO_ROOT, 'docs', 'public', 'screenshots');
 const PILOT_MODE = process.argv.includes('--pilot');
 const ONLY_ARG = (process.argv.find((a) => a.startsWith('--only=')) || '').slice('--only='.length);
 const ONLY_IDS = ONLY_ARG ? new Set(ONLY_ARG.split(',').map((s) => s.trim()).filter(Boolean)) : null;
@@ -144,10 +144,7 @@ function convertPngToWebp(pngPath, webpPath) {
 from PIL import Image
 import sys
 im = Image.open(sys.argv[1]).convert("RGB")
-if im.width > 1920:
-    h = int(im.height * (1920 / im.width))
-    im = im.resize((1920, h), Image.Resampling.LANCZOS)
-im.save(sys.argv[2], "WEBP", quality=84, method=6)
+im.save(sys.argv[2], "WEBP", lossless=True, quality=100, method=6)
 `;
   execFileSync('python3', ['-c', py, pngPath, webpPath]);
 }

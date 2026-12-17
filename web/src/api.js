@@ -11,7 +11,11 @@ export async function api(path, opts = {}) {
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
   })
   if (res.status === 401 && !path.startsWith('/auth/login')) {
-    window.location = '/login'
+    if (import.meta.env.VITE_DEMO_MODE === 'true') {
+      window.location.hash = '#/login'
+    } else {
+      window.location = '/login'
+    }
     throw new Error('session required')
   }
   const data = await res.json().catch(() => ({}))
