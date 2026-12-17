@@ -683,7 +683,7 @@ onUnmounted(() => {
   border-right: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 13px;
   color: var(--ink);
   text-decoration: none !important;
@@ -713,11 +713,14 @@ onUnmounted(() => {
 
 .dp-cell-desc {
   font-size: 11.5px;
+  line-height: 1.45;
   color: var(--muted);
-  margin-top: 2px;
-  white-space: nowrap;
+  margin-top: 3px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
+  text-wrap: pretty;
 }
 
 /* Host Telemetry Strip */
@@ -839,8 +842,7 @@ onUnmounted(() => {
   word-break: break-word;
 }
 
-@media (max-width: 1024px) {
-  .proj-grid,
+@media (max-width: 1180px) {
   .dp-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -849,6 +851,18 @@ onUnmounted(() => {
   }
   .dp-cell:nth-child(2n) {
     border-right: 0;
+  }
+  .dp-cell:nth-last-child(-n + 3) {
+    border-bottom: 1px solid var(--border);
+  }
+  .dp-cell:last-child {
+    border-bottom: 0;
+  }
+}
+
+@media (max-width: 1024px) {
+  .proj-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .telemetry-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -373,7 +373,7 @@ onMounted(loadStats)
 
 .sec-item {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 13px;
   padding: 15px 18px;
   border-right: 1px solid var(--border);
@@ -402,8 +402,10 @@ onMounted(loadStats)
 
 .sec-item-desc {
   font-size: 11.8px;
+  line-height: 1.45;
   color: var(--muted);
-  margin-top: 2px;
+  margin-top: 3px;
+  text-wrap: pretty;
 }
 
 @media (max-width: 960px) {

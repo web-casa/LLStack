@@ -191,6 +191,23 @@ body {
 }
 
 /* Typography Hierarchy */
+html:lang(zh) h1,
+html:lang(zh) h2,
+html:lang(zh) h3,
+html:lang(zh) h4 {
+  text-wrap: balance;
+}
+
+html:lang(zh) p,
+html:lang(zh) .muted,
+html:lang(zh) .card-desc,
+html:lang(zh) .sec-item-desc,
+html:lang(zh) .dp-cell-desc {
+  text-wrap: pretty;
+  word-break: auto-phrase;
+  overflow-wrap: break-word;
+}
+
 a {
   color: var(--ink);
   text-decoration: none;

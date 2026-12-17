@@ -16,7 +16,9 @@
           <span class="kicker-rule" aria-hidden="true"></span>
           <span>INFRASTRUCTURE CONTROL PLANE</span>
         </div>
-        <h1 class="aside-title">{{ $t('login.headline') }}</h1>
+        <h1 class="aside-title">
+          <span class="title-chunk">{{ $t('login.headline_prefix') }}</span>{{ ' ' }}<span class="title-chunk">{{ $t('login.headline_accent') }}</span>
+        </h1>
         <p class="aside-lead">{{ $t('login.lead') }}</p>
       </div>
 
@@ -204,7 +206,7 @@ async function submit() {
 }
 
 .aside-hero {
-  max-width: 560px;
+  max-width: 580px;
 }
 
 .aside-kicker {
@@ -230,13 +232,18 @@ async function submit() {
 }
 
 .aside-title {
-  font-size: 36px;
+  font-size: clamp(26px, 2.35vw, 34px);
   font-weight: 800;
-  line-height: 1.18;
-  letter-spacing: -0.03em;
+  line-height: 1.24;
+  letter-spacing: -0.025em;
   color: var(--ink);
   margin: 0 0 16px;
   text-wrap: balance;
+}
+
+.title-chunk {
+  display: inline-block;
+  white-space: nowrap;
 }
 
 .aside-lead {
@@ -244,7 +251,7 @@ async function submit() {
   font-size: 14.5px;
   line-height: 1.65;
   color: var(--ink-secondary);
-  text-wrap: pretty;
+  text-wrap: balance;
 }
 
 .aside-specs {
@@ -281,7 +288,7 @@ async function submit() {
 }
 
 .spec-v {
-  font-size: 12px;
+  font-size: clamp(10.5px, 0.9vw, 12px);
   font-weight: 650;
   color: var(--ink);
 }

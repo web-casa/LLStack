@@ -652,7 +652,9 @@
     "totp_placeholder": "6 位數字驗證碼",
     "username": "使用者名稱",
     "headline": "安全優先的企業級 Linux 控制平面",
-    "lead": "專為 EL9 / EL10 打造，融合 LiteHTTPD LSAPI、SELinux Enforcing 強制域隔離與零信任特權分離架構。",
+    "headline_prefix": "安全優先的企業級",
+    "headline_accent": "Linux 控制平面",
+    "lead": "專為 EL9 / EL10 打造，內建 LiteHTTPD LSAPI、SELinux Enforcing 與零信任特權分離。",
     "spec_selinux_k": "強制存取控制",
     "spec_selinux_v": "SELinux Enforcing",
     "spec_engine_k": "核心引擎",
@@ -1280,7 +1282,7 @@
     "system_health_label": "健康檢查通過",
     "whm_title": "伺服器管理員工具目錄（WHM）",
     "whm_subtitle": "面向伺服器管理員的平鋪工具總覽，一站涵蓋託管環境、資料容災、安全邊界與系統治理。",
-    "whm_search_placeholder": "3 秒檢索全部 18 項管理模組...",
+    "whm_search_placeholder": "3 秒檢索全部 24 項管理模組...",
     "whm_categories": "工具分組",
     "no_matching_tools": "找不到符合的管理工具。",
     "cat_hosting": "託管與執行環境",
@@ -1318,8 +1320,8 @@
     "tool_alerts_desc": "防 SSRF 的 Webhook/Telegram/SMTP 中繼及 SPF/DKIM/DMARC 診斷",
     "tab_mcp": "MCP / Skills",
     "tab_migrate": "v1 遷移",
-    "tool_mcp_desc": "內建 Streamable HTTP MCP 服務端，供 Claude Code / Codex 直連調度並下載 Agent Skill 技能包。",
-    "tool_migrate_desc": "視覺化 v1 → v2 SQLite 遷移精靈，支援唯讀衝突預檢與不可變快照原子匯入。"
+    "tool_mcp_desc": "內建 Streamable HTTP MCP 服務與 Agent Skill 套件，支援 Claude Code / Codex 直連",
+    "tool_migrate_desc": "v1 → v2 SQLite 遷移精靈，支援衝突預檢與快照原子匯入"
   },
   "site_dashboard": {
     "multiphp_title": "MultiPHP 執行環境",
