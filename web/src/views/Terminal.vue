@@ -20,12 +20,12 @@
       <div v-if="notice" class="alert ok">{{ notice }}</div>
 
       <div class="card security-banner">
-        <div class="row" style="align-items: center; gap: 12px; flex-wrap: wrap">
-          <div style="flex: 1">
+        <div class="row" style="align-items: center; gap: 16px; flex-wrap: wrap">
+          <div style="flex: 1; min-width: 280px">
             <strong>{{ $t('terminal.sandbox_notice_title') }}</strong>
-            <p class="muted" style="margin: 4px 0 0; font-size: 13px">{{ $t('terminal.sandbox_notice_desc') }}</p>
+            <p class="muted" style="margin: 4px 0 0; font-size: 13px; text-wrap: pretty; line-height: 1.55">{{ $t('terminal.sandbox_notice_desc') }}</p>
           </div>
-          <label class="inline-check">
+          <label class="inline-check" style="white-space: nowrap; flex-shrink: 0">
             <input type="checkbox" :checked="privateNetwork" :disabled="toggling" @change="togglePrivateNet" style="width: auto" />
             <span>PrivateNetwork=yes</span>
           </label>

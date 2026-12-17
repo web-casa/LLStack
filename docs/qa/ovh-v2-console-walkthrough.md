@@ -1,6 +1,6 @@
 # LLStack Panel v2 — OVH-PVE 多机真实性测试、全量 34 路由控制台走查与双语配图验收报告
 
-- **测试基线**：`v2` 分支（初始 CI 构建基线 `f590520` / GitHub Actions Run `49905150383`，经走查修复 11 项真实缺陷后双机热部署与全仓库回归复验通过）
+- **测试基线**：`v2` 分支（初始 CI 构建基线 `f590520` / GitHub Actions Run `49905150383`，经走查与逐图审计修复 15 项真实缺陷及排版体验优化后双机热部署与全仓库回归复验通过）
 - **目标版本**：`LLStack 2.0.0-alpha.0` + `LiteHTTPD (LiteSpeed/1.9.5 Open)` + `litehttpd-audit 2.12.2`
 - **测试基础设施**：OVH 裸金属 Proxmox VE 9.3.1（`ns5020718`，`zfs-data` 池，仅操作白名单 VMID `601–603` 及只读模板 `690–691`，零触碰存量生产 VM/CT）
 - **安全红线**：全程 **SELinux `Enforcing`**、零放宽 SSRF/RBAC/沙箱边界、所有测试机最终 `ausearch --input-logs -m avc` 均为 **`0` 条拒绝**
@@ -18,7 +18,7 @@
 | 异机 L3 灾备 + v1 迁移 + Pebble ACME + Chaos（VM 603） | 6 | 6 | **6** | 0 | 0 | **100% 执行 / 100% 通过** |
 | Rocky Linux 9.9 EL9 矩阵 + M5 安全 + 30 项 `.htaccess` 差分（VM 602） | 26 | 26 | **26** | 0 | 0 | **100% 执行 / 100% 通过** |
 | 外部公网联动项（公网 Alert Webhook/SMTP、Cloudflare 真实 Zone API、公网 Let's Encrypt DNS） | 3 | 0 | 0 | 0 | **3** | 诚实标记 `BLOCKED`（内网 SSRF 拦截与本地 Mailpit/Pebble 均已实测 `PASS`） |
-| 双语文档高清 WebP 配图（`zh` + `en`） | 45 组 (90 张) | 45 组 | **45 组** | 0 | 0 | **90/90 通过**（总计 `5.15 MiB`，单张最大 `104.9 KiB`，28 篇文档已嵌入并构建通过） |
+| 双语文档高清 WebP 配图（`zh` + `en`） | 45 组 (90 张) | 45 组 | **45 组** | 0 | 0 | **90/90 通过**（总计 `5.30 MiB`，单张最大 `99.1 KiB`，28 篇文档已嵌入并构建通过） |
 
 ---
 
@@ -121,9 +121,9 @@
 
 ---
 
-## 五、本次真实测试发现并已修复的缺陷台账（11 项产品 Bug）
+## 五、本次真实测试发现并已修复的缺陷台账（15 项产品 Bug + 排版断句专项优化）
 
-所有问题均来自真实 OVH EL9/EL10 VM 与复杂业务走查，已全部修复、补充单测/CI 守卫并在实机复验通过：
+所有问题均来自真实 OVH EL9/EL10 VM、复杂业务走查及 90 张双语高清截图逐图目视审计，已全部修复、补充单测/CI 守卫并在实机复验通过：
 
 | 编号 | 级别 | 现象与根因 | 修复位置与验证结果 |
 |---|---|---|---|
@@ -134,10 +134,16 @@
 | **BUG-05** | P1 | vhost 未声明每站点独立 `module cache { storagePath .../lscache }`，导致缓存写入全局目录且面板 `lscache.purge` 清理 0 字节 | `internal/ols/{render.go,templates/vhconf.conf.tmpl}` + `internal/priv/{ops.go,m6_ops.go}` 独立每站点 `lscache/` 并保留 `.cacheman.shm/.lock`；实测成功清理 `163,477 bytes` |
 | **BUG-06** | P1 | `/api/v1/health` 探测 `http://127.0.0.1:7080` 跟随 `301` 跳转至无 IP SAN 的自签 `https://127.0.0.1:7080`，导致所有真实服务器首页与 WHM 持续 `503` | `internal/health/checker.go` 配置 `CheckRedirect: ErrUseLastResponse`（零放宽 TLS 校验）+ 新增 `checker_test.go`；VM 601/602 均恢复 `200 overall:true` |
 | **BUG-07** | P1 | `locales/{en,zh,zh-TW}.json` 中 `repo_url_placeholder` 与 `ssh_updated` 含未转义 `@`，触发 `vue-i18n` `SyntaxError: 10`，导致 `/sites/:id/git` 白屏崩溃 | 全部转义为 `{'@'}` 并在 `scripts/i18n-check.mjs` 增加永久 CI `[UNESCAPED_AT]` 门禁；`/sites/shop/git` 恢复正常 |
-| **BUG-08** | P2 | `Cloudflare.vue` 仍含大量上游硬编码土耳其语文案（`Cloudflare Yönetimi` 等） | 完整重构 `web/src/views/Cloudflare.vue` 与三语 locale 文件（`1421` 键严格对齐）；EN/ZH 实测 0 土耳其语 |
+| **BUG-08** | P2 | `Cloudflare.vue` 仍含大量上游硬编码土耳其语文案（`Cloudflare Yönetimi` 等） | 完整重构 `web/src/views/Cloudflare.vue` 与三语 locale 文件（`1422` 键严格对齐）；EN/ZH 实测 0 土耳其语 |
 | **BUG-10** | P1 | `drift.Repair` 在云镜像默认 `noquota` XFS 根分区上因 `quota.set` 报错直接中止，无法继续修复 `ols.vhost` | `internal/drift/repair.go` 对齐 `site.create` 的 `noquota` best-effort 语义 + 新增 `TestRepairBestEffortNoQuota` 单测 |
 | **BUG-11** | P1 | LiteHTTPD 初始化 `lscache/` 时设置 SGID（`2770`），`llstack-priv.service` 启用了 `RestrictSUIDSGID=yes`，导致二次 `site.prepare`/`drift.Repair` 执行 `chmod 0750 lscache` 报 `EPERM` | `internal/priv/ops.go` 保留 `mkdirMode 0750` + `chown` 并移除二次 `chmod`；`staging` Drift 修复与全站复扫 `found: 0` 通过 |
 | **BUG-12** | P2 | `SiteDashboard.vue` 未按已安装 PHP 过滤且未通过 `php_version_id` 映射，导致 `PHP 8.4` 站点错误显示未安装的 `PHP 8.6`；`Cron.vue` 标题含原始 Emoji | 修复 `web/src/views/SiteDashboard.vue` 版本解析与已安装过滤，清理 `Cron.vue` 标题；双语截图复验准确 |
+| **BUG-13** | P2 | 审计日志表格（`AuditJobs.vue`）读取 `created_at`/`actor`，而后端 `store.AuditLog` JSON 字段为 `timestamp`/`user`，导致每行时间与操作人全显示 `-` | 兼容映射 `l.timestamp` / `l.user` 并加入检索字段与防换行样式；双语截图复验完整展示时间戳与 `admin` |
+| **BUG-14** | P1 | `php.extensions`（`internal/priv/m6_3_ops.go`）直接调用 `lsphp -m`，而 LiteSpeed SAPI 不支持 `-m` 参数，导致将 `Usage: php` 帮助文本渲染为扩展胶囊 | 优先调用同版本 REMI CLI `php -m`（无 CLI 时降级 `lsphp -q` stdin `get_loaded_extensions()`），去重排序并新增 `TestParsePHPExtensionsOutput`；VM 601 实测准确返回 58 个扩展、0 SELinux AVC |
+| **BUG-15** | P1 | Pinia `workspace.loadSites()` 在并发冷加载时对后续调用直接返回空数组 `[]`，导致 `<SiteSwitcher>` 与站点级页面（`Security`/`FileManager`/`SSL`/`SFTP`/`Cron`）同时挂载时站点页停留在未选站点空状态 | 共享 `inflightLoadSites` Promise 实现并发请求去重（并在 `reset()` 清理），新增 `useSiteContext.spec.js` 并发冷加载单测；实机冷加载全部自动定位至 `shop` |
+| **BUG-16** | P2 | 文件管理器（`FileManager.vue`）第 4 列实际渲染文件修改时间 `ModTime`，但表头误复用 `files.perms`（「权限 / Perms」） | 新增三语 `files.modified`（「修改时间 / Modified」）并对齐表格列头与等宽不换行样式 |
+
+- **中英文排版断句与截断体验专项优化**：逐图复查全部 90 张双语截图后，同步修复了 `Login.vue`（中文主标题孤字 `平/面` 与 `服务/器面板` 断词、`text-wrap: balance/pretty`）、`SiteDashboard.vue`（工具卡描述单行 `P...`/`rehea...` 截断改为 2 行优雅截断）、`Optimizer.vue`（6 档位卡片由窄 6 列改为 `3 × 2` 响应式网格消除孤词）、`Terminal.vue`（安全横幅断行与 `PrivateNetwork=yes` 不换行）、`LiteHttpdAdvancedSecurity.vue`（去除 `verified-bots.conf:` 重复前缀与粘连）、`SiteHosting.vue`（修复主域名行 `<td>` Flex 导致的底边框错位）、`Cron.vue` / `Security.vue`（`word-break: break-all` 替换为 `overflow-wrap: anywhere`）、以及 `Drift.vue` / `Cloudflare.vue` / `LiteHttpd.vue` 的单行省略号与悬停 `:title` 完整提示，并在 VM 601 上重拍更新全部 15 组（30 张）受影响双语高清截图。
 
 *(注：序号跳过 `BUG-09` 系走查中曾怀疑的跨租户 `/api/v1/sites/shop` 返回 200，经核查该路径未注册路由而落入 SPA HTML，实际 5 个站点业务接口 `/files` `/databases` `/backups` `/ssl` `/sftp` 对非本人用户 `sarah` 均严格返回 `403 Forbidden`，确认无越权漏洞。)*
 
@@ -159,6 +165,6 @@
 ## 七、双语文档截图资产清单
 
 - **生成脚本**：[capture-docs-screenshots.mjs](../../web/tests/e2e/capture-docs-screenshots.mjs)
-- **资产目录**：`docs/src/assets/screenshots/{zh,en}/*.webp`（45 组 = **90 张高清 WebP**，1440×900@2x 采集后 Lanczos 缩放至 1920×1200 q84，总大小 **`5.15 MiB`**，单张峰值 **`104.9 KiB`**）
+- **资产目录**：`docs/src/assets/screenshots/{zh,en}/*.webp`（45 组 = **90 张高清 WebP**，1440×900@2x 采集后 Lanczos 缩放至 1920×1200 q84，总大小 **`5.30 MiB`**，单张峰值 **`99.1 KiB`**）
 - **索引元数据**：[manifest.json](../src/assets/screenshots/manifest.json)
 - **已嵌入文档**：全部 14 篇中文指南（`docs/src/content/docs/guide/*.mdx`）与 14 篇英文指南（`docs/src/content/docs/en/guide/*.mdx`）共 **28 篇 Starlight 文档**，且 `cd docs && npm run build` 完整通过（47 页 + 81 张 Astro 优化图，0 错误）。

@@ -389,7 +389,7 @@ onMounted(loadData)
   color: inherit;
   transition: border-color var(--t-fast) ease, background-color var(--t-fast) ease;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 13px;
 }
 
@@ -409,12 +409,15 @@ onMounted(loadData)
 }
 
 .tool-card p {
-  margin: 2px 0 0;
+  margin: 3px 0 0;
   font-size: 11.8px;
+  line-height: 1.45;
   color: var(--muted);
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
+  text-wrap: pretty;
 }
 
 .subdomains-col {

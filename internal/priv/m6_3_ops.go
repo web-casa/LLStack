@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -254,7 +255,9 @@ type phpExtArgs struct {
 	PHPVersion string `json:"php_version"`
 }
 
-// runPHPExtensions lists loaded modules of an allowlisted lsphp binary via `lsphp -m`.
+// runPHPExtensions lists loaded PHP modules for an allowlisted PHP version.
+// Prefer the sibling CLI binary (`php -m`) because `lsphp` does not support `-m` (it prints Usage help);
+// if only `lsphp` is installed, query `get_loaded_extensions()` cleanly via `lsphp -q` stdin.
 func runPHPExtensions(ctx context.Context, _ *runtimeCfg, raw json.RawMessage) (map[string]any, error) {
 	var a phpExtArgs
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -265,28 +268,62 @@ func runPHPExtensions(ctx context.Context, _ *runtimeCfg, raw json.RawMessage) (
 	if !rePHPVer.MatchString(a.PHPVersion) {
 		return nil, fmt.Errorf("unsupported php_version %q", a.PHPVersion)
 	}
-	bin := resolveLSPHPBinary(a.PHPVersion)
-	if _, err := os.Stat(bin); err != nil {
+	lsphpBin := resolveLSPHPBinary(a.PHPVersion)
+	if _, err := os.Stat(lsphpBin); err != nil {
 		return map[string]any{"php_version": a.PHPVersion, "installed": false, "extensions": []string{}}, nil
 	}
-	out, err := exec.CommandContext(ctx, bin, "-m").Output()
-	if err != nil {
-		return nil, fmt.Errorf("lsphp -m failed: %w", err)
+	digits := strings.ReplaceAll(a.PHPVersion, ".", "")
+	cliCandidates := []string{
+		filepath.Join(filepath.Dir(lsphpBin), "php"),
+		"/usr/bin/php" + digits,
 	}
-	exts := []string{}
-	for _, rawLine := range strings.Split(string(out), "\n") {
-		line := strings.TrimSpace(rawLine)
-		if line == "" || strings.HasPrefix(line, "[") {
-			continue
+	var out []byte
+	var err error
+	usedBin := lsphpBin
+	cliFound := false
+	for _, cand := range cliCandidates {
+		if st, sErr := os.Stat(cand); sErr == nil && !st.IsDir() {
+			usedBin = cand
+			cliFound = true
+			out, err = exec.CommandContext(ctx, cand, "-m").Output()
+			break
 		}
-		exts = append(exts, line)
 	}
+	if !cliFound {
+		cmd := exec.CommandContext(ctx, lsphpBin, "-q")
+		cmd.Stdin = strings.NewReader("<?php echo implode(\"\\n\", get_loaded_extensions());\n")
+		out, err = cmd.Output()
+	}
+	if err != nil {
+		return nil, fmt.Errorf("php extensions query (%s) failed: %w", usedBin, err)
+	}
+	exts := parsePHPExtensionsOutput(string(out))
 	return map[string]any{
 		"php_version": a.PHPVersion,
 		"installed":   true,
-		"binary":      bin,
+		"binary":      usedBin,
 		"extensions":  exts,
 	}, nil
+}
+
+func parsePHPExtensionsOutput(raw string) []string {
+	seen := map[string]struct{}{}
+	exts := []string{}
+	for _, rawLine := range strings.Split(raw, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "[") || strings.HasPrefix(line, "-") || strings.Contains(line, ":") {
+			continue
+		}
+		if _, ok := seen[line]; ok {
+			continue
+		}
+		seen[line] = struct{}{}
+		exts = append(exts, line)
+	}
+	sort.Slice(exts, func(i, j int) bool {
+		return strings.ToLower(exts[i]) < strings.ToLower(exts[j])
+	})
+	return exts
 }
 
 type phpOpcacheArgs struct {

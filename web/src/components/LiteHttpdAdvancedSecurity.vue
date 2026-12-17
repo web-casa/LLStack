@@ -68,11 +68,11 @@
       </div>
 
       <div v-if="botsCheck" class="alert" :class="botsCheck.valid ? 'ok' : 'warn'" style="margin-bottom: 14px">
-        <strong>verified-bots.conf:</strong>
+        <strong style="margin-right: 6px">verified-bots.conf:</strong>
         <span v-if="botsCheck.valid">
           OK (bots={{ botsCheck.bots_count }}, cidrs={{ botsCheck.cidrs_count }}, keys={{ botsCheck.active_keys_count }}, mode={{ botsCheck.mode }})
         </span>
-        <span v-else>{{ botsCheck.reason }}</span>
+        <span v-else>{{ String(botsCheck.reason || '').replace(/^verified-bots\.conf\s*:?\s*/i, '') }}</span>
       </div>
 
       <div v-if="aiCacheWarning" class="alert warn" style="margin-bottom: 14px">

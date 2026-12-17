@@ -104,3 +104,29 @@ func TestRunFileChmodRejectsSpecialBitsAndSymlinks(t *testing.T) {
 		t.Fatal("expected symlink chmod to be rejected")
 	}
 }
+
+func TestParsePHPExtensionsOutput(t *testing.T) {
+	raw := `
+[PHP Modules]
+Zend OPcache
+bcmath
+Core
+curl
+bcmath
+
+[Zend Modules]
+Zend OPcache
+Usage: php [options] [-f] <file> [--] [args...]
+  -a               Run interactively
+`
+	got := parsePHPExtensionsOutput(raw)
+	want := []string{"bcmath", "Core", "curl", "Zend OPcache"}
+	if len(got) != len(want) {
+		t.Fatalf("expected %v, got %v", want, got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("index %d: expected %q, got %q (all=%v)", i, want[i], got[i], got)
+		}
+	}
+}

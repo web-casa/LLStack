@@ -38,9 +38,11 @@
               <tr v-for="d in domains" :key="d.ID || d.id">
                 <td class="mono"><strong>{{ d.Domain || d.domain }}</strong></td>
                 <td><span class="badge" :class="(d.Kind || d.kind) === 'main' ? 'ok' : ''">{{ d.Kind || d.kind }}</span></td>
-                <td style="text-align: right; display: flex; gap: 6px; justify-content: flex-end">
-                  <button v-if="(d.Kind || d.kind) !== 'main'" type="button" class="btn btn-sm" @click="setPrimary(d.ID || d.id)">{{ $t('hosting.make_primary') }}</button>
-                  <button v-if="(d.Kind || d.kind) !== 'main'" type="button" class="btn btn-sm danger" @click="removeDomain(d.ID || d.id)">{{ $t('common.delete') }}</button>
+                <td style="text-align: right">
+                  <div style="display: inline-flex; gap: 6px; justify-content: flex-end">
+                    <button v-if="(d.Kind || d.kind) !== 'main'" type="button" class="btn btn-sm" @click="setPrimary(d.ID || d.id)">{{ $t('hosting.make_primary') }}</button>
+                    <button v-if="(d.Kind || d.kind) !== 'main'" type="button" class="btn btn-sm danger" @click="removeDomain(d.ID || d.id)">{{ $t('common.delete') }}</button>
+                  </div>
                 </td>
               </tr>
             </tbody>

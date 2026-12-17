@@ -1,11 +1,11 @@
 {
-  "generated_at": "2026-12-17T03:17:56.913Z",
+  "generated_at": "2026-12-17T04:00:20.293Z",
   "mode": "full",
   "viewport": "1440x900@2x->1920x1200 WebP q84",
   "total_pairs": 45,
   "total_images": 90,
-  "total_bytes": 5401772,
-  "max_image_bytes": 107398,
+  "total_bytes": 5561678,
+  "max_image_bytes": 101486,
   "pairs": [
     {
       "id": "01-login",
@@ -15,11 +15,11 @@
       "title_en": "Sign In",
       "zh": {
         "file": "zh/01-login.webp",
-        "bytes": 39880
+        "bytes": 38878
       },
       "en": {
         "file": "en/01-login.webp",
-        "bytes": 42306
+        "bytes": 42378
       }
     },
     {
@@ -75,11 +75,11 @@
       "title_en": "Site Dashboard (WordPress Commerce)",
       "zh": {
         "file": "zh/05-site-dashboard.webp",
-        "bytes": 82274
+        "bytes": 82668
       },
       "en": {
         "file": "en/05-site-dashboard.webp",
-        "bytes": 79384
+        "bytes": 79714
       }
     },
     {
@@ -90,11 +90,11 @@
       "title_en": "Site Hosting: Domains & Aliases",
       "zh": {
         "file": "zh/06-site-hosting-domains.webp",
-        "bytes": 57288
+        "bytes": 57250
       },
       "en": {
         "file": "en/06-site-hosting-domains.webp",
-        "bytes": 58800
+        "bytes": 58880
       }
     },
     {
@@ -105,11 +105,11 @@
       "title_en": "Site Hosting: MultiPHP INI & Extensions",
       "zh": {
         "file": "zh/07-site-hosting-php.webp",
-        "bytes": 78114
+        "bytes": 75790
       },
       "en": {
         "file": "en/07-site-hosting-php.webp",
-        "bytes": 76400
+        "bytes": 74914
       }
     },
     {
@@ -195,11 +195,11 @@
       "title_en": "File Manager (os.Root Sandbox)",
       "zh": {
         "file": "zh/13-file-manager.webp",
-        "bytes": 31692
+        "bytes": 49650
       },
       "en": {
         "file": "en/13-file-manager.webp",
-        "bytes": 31450
+        "bytes": 48548
       }
     },
     {
@@ -225,11 +225,11 @@
       "title_en": "SSL/TLS Certificates",
       "zh": {
         "file": "zh/15-ssl.webp",
-        "bytes": 38152
+        "bytes": 39514
       },
       "en": {
         "file": "en/15-ssl.webp",
-        "bytes": 38710
+        "bytes": 39960
       }
     },
     {
@@ -240,11 +240,11 @@
       "title_en": "Standalone Pure-Go SFTP Accounts",
       "zh": {
         "file": "zh/16-sftp.webp",
-        "bytes": 31288
+        "bytes": 39536
       },
       "en": {
         "file": "en/16-sftp.webp",
-        "bytes": 31784
+        "bytes": 41050
       }
     },
     {
@@ -255,11 +255,11 @@
       "title_en": "Systemd Timer Cron Jobs",
       "zh": {
         "file": "zh/17-cron.webp",
-        "bytes": 30424
+        "bytes": 45854
       },
       "en": {
         "file": "en/17-cron.webp",
-        "bytes": 30050
+        "bytes": 45132
       }
     },
     {
@@ -270,11 +270,11 @@
       "title_en": "Site Security Profiles",
       "zh": {
         "file": "zh/18-security-profiles.webp",
-        "bytes": 28750
+        "bytes": 60234
       },
       "en": {
         "file": "en/18-security-profiles.webp",
-        "bytes": 28948
+        "bytes": 61348
       }
     },
     {
@@ -330,11 +330,11 @@
       "title_en": "LiteHTTPD: Advanced Security & AI Policy",
       "zh": {
         "file": "zh/22-litehttpd-security.webp",
-        "bytes": 91580
+        "bytes": 90330
       },
       "en": {
         "file": "en/22-litehttpd-security.webp",
-        "bytes": 94102
+        "bytes": 92958
       }
     },
     {
@@ -375,11 +375,11 @@
       "title_en": "5-Service Configuration Optimizer",
       "zh": {
         "file": "zh/25-optimizer.webp",
-        "bytes": 107398
+        "bytes": 101486
       },
       "en": {
         "file": "en/25-optimizer.webp",
-        "bytes": 102472
+        "bytes": 98220
       }
     },
     {
@@ -465,11 +465,11 @@
       "title_en": "Tamper-Evident Audit Chain & Durable Jobs",
       "zh": {
         "file": "zh/31-audit-jobs.webp",
-        "bytes": 56850
+        "bytes": 70384
       },
       "en": {
         "file": "en/31-audit-jobs.webp",
-        "bytes": 56864
+        "bytes": 69270
       }
     },
     {
@@ -615,11 +615,11 @@
       "title_en": "Site Dashboard (Dark Mode)",
       "zh": {
         "file": "zh/05-site-dashboard-dark.webp",
-        "bytes": 82300
+        "bytes": 82822
       },
       "en": {
         "file": "en/05-site-dashboard-dark.webp",
-        "bytes": 79462
+        "bytes": 79860
       }
     },
     {

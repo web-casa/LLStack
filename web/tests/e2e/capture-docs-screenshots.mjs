@@ -28,6 +28,8 @@ const ADMIN_PASS = process.env.LLSTACK_ADMIN_PASS || 'LLStackDemo!2026#Admin';
 const RAW_OUT_DIR = process.env.LLSTACK_RAW_SHOTS_DIR || path.join(process.env.HOME, '.cache/qa-verify/llstack-ovh-20261217/screenshots');
 const DOCS_ASSETS_DIR = path.join(REPO_ROOT, 'docs', 'src', 'assets', 'screenshots');
 const PILOT_MODE = process.argv.includes('--pilot');
+const ONLY_ARG = (process.argv.find((a) => a.startsWith('--only=')) || '').slice('--only='.length);
+const ONLY_IDS = ONLY_ARG ? new Set(ONLY_ARG.split(',').map((s) => s.trim()).filter(Boolean)) : null;
 
 const FORBIDDEN_PATTERNS = [
   /148\.113\.152\.164/,
@@ -177,7 +179,11 @@ function writeReviewGallery(manifest) {
 }
 
 async function main() {
-  const targetShots = PILOT_MODE ? SHOTS.filter((s) => s.pilot) : SHOTS;
+  const targetShots = PILOT_MODE
+    ? SHOTS.filter((s) => s.pilot)
+    : ONLY_IDS
+      ? SHOTS.filter((s) => ONLY_IDS.has(s.id))
+      : SHOTS;
   for (const l of ['zh', 'en']) {
     fs.mkdirSync(path.join(RAW_OUT_DIR, l), { recursive: true });
     fs.mkdirSync(path.join(DOCS_ASSETS_DIR, l), { recursive: true });
@@ -310,9 +316,38 @@ async function main() {
       max_image_bytes: maxBytes,
       pairs,
     };
-    if (!PILOT_MODE) {
+    if (!PILOT_MODE && !ONLY_IDS) {
       fs.writeFileSync(path.join(DOCS_ASSETS_DIR, 'manifest.json'), JSON.stringify(manifest, null, 2));
       writeReviewGallery(manifest);
+    } else if (ONLY_IDS) {
+      // Refresh manifest.json sizes from all existing WebP files on disk
+      const allPairs = SHOTS.map((s) => {
+        const zhFile = path.join(DOCS_ASSETS_DIR, 'zh', `${s.id}.webp`);
+        const enFile = path.join(DOCS_ASSETS_DIR, 'en', `${s.id}.webp`);
+        return {
+          id: s.id,
+          route: s.route,
+          theme: s.theme,
+          title_zh: s.title_zh,
+          title_en: s.title_en,
+          zh: { file: `zh/${s.id}.webp`, bytes: fs.statSync(zhFile).size },
+          en: { file: `en/${s.id}.webp`, bytes: fs.statSync(enFile).size },
+        };
+      });
+      const fullBytes = allPairs.reduce((acc, p) => acc + p.zh.bytes + p.en.bytes, 0);
+      const fullMax = Math.max(...allPairs.flatMap((p) => [p.zh.bytes, p.en.bytes]));
+      const fullManifest = {
+        generated_at: new Date().toISOString(),
+        mode: 'full',
+        viewport: '1440x900@2x->1920x1200 WebP q84',
+        total_pairs: allPairs.length,
+        total_images: allPairs.length * 2,
+        total_bytes: fullBytes,
+        max_image_bytes: fullMax,
+        pairs: allPairs,
+      };
+      fs.writeFileSync(path.join(DOCS_ASSETS_DIR, 'manifest.json'), JSON.stringify(fullManifest, null, 2));
+      writeReviewGallery(fullManifest);
     }
     console.log(`\n=== DONE: ${pairs.length * 2} WebP images | total=${(totalBytes / 1048576).toFixed(2)} MiB | max=${(maxBytes / 1024).toFixed(1)} KiB ===`);
   } finally {

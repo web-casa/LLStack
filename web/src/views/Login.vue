@@ -64,7 +64,7 @@
             <BrandMark :size="22" badge="v2" />
           </div>
           <h2 class="form-title">{{ $t('login.form_title') }}</h2>
-          <p class="muted form-sub">{{ $t('login.subtitle') }}</p>
+          <p class="muted form-sub" style="text-wrap: balance">{{ $t('login.subtitle') }}</p>
 
           <div v-if="error" class="alert error" role="alert">{{ error }}</div>
 
@@ -204,7 +204,7 @@ async function submit() {
 }
 
 .aside-hero {
-  max-width: 520px;
+  max-width: 560px;
 }
 
 .aside-kicker {
@@ -232,10 +232,11 @@ async function submit() {
 .aside-title {
   font-size: 36px;
   font-weight: 800;
-  line-height: 1.12;
-  letter-spacing: -0.035em;
+  line-height: 1.18;
+  letter-spacing: -0.03em;
   color: var(--ink);
   margin: 0 0 16px;
+  text-wrap: balance;
 }
 
 .aside-lead {
@@ -243,6 +244,7 @@ async function submit() {
   font-size: 14.5px;
   line-height: 1.65;
   color: var(--ink-secondary);
+  text-wrap: pretty;
 }
 
 .aside-specs {

@@ -279,7 +279,7 @@ onMounted(fetchSites)
   border-radius: var(--radius-xs);
   font-size: 12px;
   color: var(--ink);
-  word-break: break-all;
+  overflow-wrap: anywhere;
   display: inline-block;
   max-width: 460px;
 }

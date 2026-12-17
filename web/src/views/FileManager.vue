@@ -63,7 +63,7 @@
               </th>
               <th style="width: 45%">{{ $t('files.name') }}</th>
               <th style="width: 15%">{{ $t('files.size') }}</th>
-              <th style="width: 20%">{{ $t('files.perms') }}</th>
+              <th style="width: 20%">{{ $t('files.modified') }}</th>
               <th style="width: 15%; text-align: right;">{{ $t('filemanager.actions') }}</th>
             </tr>
           </thead>
@@ -80,8 +80,8 @@
                 <span v-if="e.IsDir" class="clickable" @click="enter(e)"><span class="badge mono" style="margin-right: 6px">DIR</span><strong>{{ e.Name || e.name }}</strong></span>
                 <span v-else class="mono"><span class="badge" style="margin-right: 6px">{{ iconFor(e.Name || e.name) }}</span>{{ e.Name || e.name }}</span>
               </td>
-              <td class="mono">{{ e.IsDir ? '—' : humanSize(e.Size ?? e.size) }}</td>
-              <td class="muted">{{ new Date(e.ModTime || e.mod_time).toLocaleString() }}</td>
+              <td class="mono" style="white-space: nowrap;">{{ e.IsDir ? '—' : humanSize(e.Size ?? e.size) }}</td>
+              <td class="muted mono" style="white-space: nowrap; font-size: 12px;">{{ new Date(e.ModTime || e.mod_time).toLocaleString() }}</td>
               <td style="text-align: right;">
                 <div class="dropdown">
                   <button class="btn btn-sm">⋮</button>

@@ -75,8 +75,8 @@
             <tbody>
               <tr v-for="l in filteredLogs" :key="l.id || l.seq">
                 <td class="mono text-sm muted">{{ l.id ?? l.seq }}</td>
-                <td class="mono text-sm muted">{{ formatTs(l.created_at || l.ts) }}</td>
-                <td class="mono text-sm">{{ l.actor || '-' }}</td>
+                <td class="mono text-sm muted" style="white-space: nowrap">{{ formatTs(l.timestamp || l.created_at || l.ts) }}</td>
+                <td class="mono text-sm">{{ l.user || l.actor || '-' }}</td>
                 <td class="mono text-sm"><strong>{{ l.action }}</strong></td>
                 <td class="mono text-sm">{{ l.target || '-' }}</td>
                 <td>
@@ -177,7 +177,7 @@ const filteredLogs = computed(() => {
   const q = logQuery.value.trim().toLowerCase()
   if (!q) return logs.value
   return logs.value.filter((l) =>
-    [l.actor, l.action, l.target, l.result, l.detail].filter(Boolean).join(' ').toLowerCase().includes(q),
+    [l.user, l.actor, l.action, l.target, l.result, l.detail].filter(Boolean).join(' ').toLowerCase().includes(q),
   )
 })
 

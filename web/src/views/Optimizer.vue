@@ -303,8 +303,10 @@ onMounted(loadAll)
 .kpi-label { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
 .kpi-val { font-size: 18px; font-weight: 700; }
 .kpi-ok { color: var(--ok); }
-.tier-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-top: 8px; }
-.tier-card { text-align: left; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); cursor: pointer; transition: all 0.15s ease; }
+.tier-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
+@media (max-width: 960px) { .tier-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .tier-grid { grid-template-columns: 1fr; } }
+.tier-card { text-align: left; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); cursor: pointer; transition: all 0.15s ease; text-wrap: pretty; }
 .tier-card:hover { border-color: var(--border-strong); background: var(--surface-hover); }
 .tier-card.active { border-color: var(--ink); background: var(--surface-subtle); box-shadow: inset 0 0 0 1px var(--ink); }
 .tier-title { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 13px; }

@@ -246,6 +246,6 @@ onMounted(fetchSites)
   border-radius: var(--radius-xs);
   display: inline-block;
   color: var(--ink-secondary);
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 </style>

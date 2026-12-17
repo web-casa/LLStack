@@ -74,4 +74,27 @@ describe('useSiteContext', () => {
     expect(ctx.siteId.value).toBe('site-b')
     expect(calls).toEqual(['site-b'])
   })
+
+  it('deduplicates concurrent cold-load loadSites() calls without returning empty [] (BUG-15)', async () => {
+    const ws = useWorkspace()
+    const calls = []
+    let ctx
+    const Comp = defineComponent({
+      setup() {
+        ctx = useSiteContext((id) => calls.push(id))
+        return () => null
+      },
+    })
+    mount(Comp)
+
+    // Simulate Topbar SiteSwitcher and a site-scoped view mounting simultaneously on cold load
+    const { api } = await import('../../src/api')
+    api.mockClear()
+    const [r1, r2] = await Promise.all([ws.loadSites(), ctx.init()])
+    expect(r1).toHaveLength(2)
+    expect(r2).toBe('site-a')
+    expect(ctx.siteId.value).toBe('site-a')
+    expect(calls).toEqual(['site-a'])
+    expect(api).toHaveBeenCalledTimes(1)
+  })
 })

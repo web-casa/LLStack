@@ -469,7 +469,7 @@
                   <span class="badge" :class="jobBadge(j.status)">{{ j.status }}</span>
                 </td>
                 <td class="mono muted">{{ formatTime(j.started_at || j.created_at) }}</td>
-                <td class="muted" style="max-width: 260px; overflow: hidden; text-overflow: ellipsis">{{ j.error || '-' }}</td>
+                <td class="muted" style="max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap" :title="j.error || ''">{{ j.error || '-' }}</td>
               </tr>
               <tr v-if="!jobsList.length">
                 <td colspan="6" class="muted">{{ $t('litehttpd.jobs_empty') }}</td>

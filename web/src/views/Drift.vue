@@ -23,8 +23,8 @@
             <tr v-for="e in events" :key="e.id">
               <td class="mono">{{ e.site_id }}</td>
               <td class="mono">{{ e.resource }}</td>
-              <td class="muted mono" style="max-width: 180px; overflow: hidden">{{ e.expected }}</td>
-              <td class="mono">{{ e.actual }}</td>
+              <td class="muted mono" style="max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap" :title="e.expected">{{ e.expected }}</td>
+              <td class="mono" style="max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap" :title="e.actual">{{ e.actual }}</td>
               <td><span class="badge" :class="e.severity === 'critical' ? 'err' : 'warn'">{{ e.severity }}</span></td>
               <td><button class="btn" @click="repair(e.site_id)">{{ $t('drift.repair') }}</button></td>
             </tr>

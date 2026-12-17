@@ -4,6 +4,8 @@ import { api } from '../api'
 const SITE_STORAGE_KEY = 'llstack_active_site_id'
 const PERSP_STORAGE_KEY = 'llstack_perspective'
 
+let inflightLoadSites = null
+
 export const useWorkspace = defineStore('workspace', {
   state: () => ({
     sites: [],
@@ -23,28 +25,33 @@ export const useWorkspace = defineStore('workspace', {
   },
   actions: {
     async loadSites(force = false) {
-      if (this.loading) return this.sites
+      if (inflightLoadSites && !force) return inflightLoadSites
       if (this.loaded && !force) return this.sites
       this.loading = true
-      try {
-        const res = await api('/sites')
-        const list = Array.isArray(res) ? res : (res?.sites || [])
-        this.sites = list
-        this.loaded = true
-        if (list.length) {
-          const hit = list.find((s) => String(s.id) === String(this.activeSiteId))
-          if (!hit) {
-            this.selectSite(list[0].id)
+      const run = (async () => {
+        try {
+          const res = await api('/sites')
+          const list = Array.isArray(res) ? res : (res?.sites || [])
+          this.sites = list
+          this.loaded = true
+          if (list.length) {
+            const hit = list.find((s) => String(s.id) === String(this.activeSiteId))
+            if (!hit) {
+              this.selectSite(list[0].id)
+            }
+          } else {
+            this.activeSiteId = ''
           }
-        } else {
-          this.activeSiteId = ''
+        } catch {
+          // leave current list intact if transient error occurs
+        } finally {
+          this.loading = false
+          inflightLoadSites = null
         }
-      } catch {
-        // leave current list intact if transient error occurs
-      } finally {
-        this.loading = false
-      }
-      return this.sites
+        return this.sites
+      })()
+      inflightLoadSites = run
+      return run
     },
     selectSite(id) {
       this.activeSiteId = id ? String(id) : ''
@@ -60,6 +67,7 @@ export const useWorkspace = defineStore('workspace', {
       }
     },
     reset() {
+      inflightLoadSites = null
       this.sites = []
       this.loaded = false
       this.loading = false

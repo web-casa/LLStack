@@ -120,7 +120,7 @@
               <tr v-for="rec in dnsRecords" :key="rec.id">
                 <td><span class="badge badge-secondary">{{ rec.type }}</span></td>
                 <td class="mono">{{ rec.name }}</td>
-                <td class="mono" style="max-width:220px;overflow:hidden;text-overflow:ellipsis">{{ rec.content }}</td>
+                <td class="mono" style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" :title="rec.content">{{ rec.content }}</td>
                 <td class="muted">{{ rec.ttl === 1 ? $t('cloudflare.auto') : rec.ttl }}</td>
                 <td>{{ rec.proxied ? 'PROXIED' : 'DNS ONLY' }}</td>
                 <td class="muted" style="font-size:12px">{{ rec.modified?.split('T')[0] || '—' }}</td>
@@ -274,7 +274,7 @@
               <tr v-for="rule in firewallRules" :key="rule.id">
                 <td>{{ rule.description || '—' }}</td>
                 <td><span class="badge" :class="rule.action === 'block' ? 'err' : rule.action === 'allow' ? 'ok' : ''">{{ rule.action }}</span></td>
-                <td class="mono" style="font-size:12px;max-width:260px;overflow:hidden;text-overflow:ellipsis">{{ rule.expression }}</td>
+                <td class="mono" style="font-size:12px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" :title="rule.expression">{{ rule.expression }}</td>
                 <td><button class="btn danger btn-sm" @click="deleteFirewallRule(rule.id)">{{ $t('common.delete') }}</button></td>
               </tr>
               <tr v-if="!firewallRules.length"><td colspan="4" class="muted">{{ $t('cloudflare.no_rules') }}</td></tr>
