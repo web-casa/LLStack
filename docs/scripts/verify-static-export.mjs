@@ -299,6 +299,8 @@ if (redirectsFile) {
   }
   let staticCount = 0;
   let dynamicCount = 0;
+  let seenDynamic = false;
+  const splatPrefixes = [];
   for (const rawLine of txt.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || line.startsWith('#')) continue;
@@ -309,7 +311,16 @@ if (redirectsFile) {
     }
     const [src, dst, code] = parts;
     assert(code === '301', `_redirects expected 301 status for ${src}, got ${code}`);
-    if (src.includes('*') || src.includes(':')) {
+    const isWildcard = src.includes('*') || src.includes(':');
+    if (isWildcard) {
+      seenDynamic = true;
+      dynamicCount++;
+      if (src.endsWith('/*')) {
+        splatPrefixes.push(src.slice(0, -1)); // keep trailing slash e.g. "/zh/"
+      }
+    } else if (seenDynamic) {
+      // Cloudflare counts any rule placed after the first dynamic rule toward the 100-rule dynamic limit.
+      errors.push(`_redirects static rule placed after a dynamic rule (move above wildcards): ${src}`);
       dynamicCount++;
     } else {
       staticCount++;
@@ -321,6 +332,13 @@ if (redirectsFile) {
           ? fs.existsSync(path.join(OUT, 'index.html'))
           : fs.existsSync(path.join(OUT, rel)) || fs.existsSync(path.join(OUT, rel, 'index.html'));
       assert(exists, `_redirects broken 301 destination (404 in dist): ${src} -> ${dst}`);
+    }
+  }
+  for (const a of splatPrefixes) {
+    for (const b of splatPrefixes) {
+      if (a !== b && b.startsWith(a)) {
+        errors.push(`_redirects parent splat "${a}*" shadows child splat "${b}*" under Cloudflare BTreeMap sorting`);
+      }
     }
   }
   assert(staticCount <= 2000, `_redirects static rule count (${staticCount}) exceeds CF Pages 2000 limit`);

@@ -3,6 +3,7 @@
 .source/
 out/
 dist/
+.cloudflare/
 public/demo/
 next-env.d.ts
 *.tsbuildinfo

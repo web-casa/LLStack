@@ -10,6 +10,7 @@ web/node_modules/
 web/playwright-report/
 web/test-results/
 .wrangler/
+.cloudflare/
 
 # Runtime / Local state
 *.db

@@ -1,14 +1,26 @@
-# LLStack v2.0 Cloudflare Pages Redirects
+# LLStack v2.0 Cloudflare Workers Static Assets / Pages Redirects
 # Format: /source /destination [status]
-# Reference: https://developers.cloudflare.com/pages/configuration/redirects/
-# Rules are case-sensitive and evaluated top-to-bottom (first match wins).
-# Every destination below is verified to exist in docs/dist by verify-static-export.mjs.
+# Reference: https://developers.cloudflare.com/workers/static-assets/redirects/
+#
+# CRITICAL INVARIANTS (enforced by verify-static-export.mjs):
+# 1. All static exact rules MUST appear BEFORE the first dynamic (`*` / `:`) rule.
+#    Cloudflare evaluates static rules in an O(1) lookup table (limit: 2,000) before
+#    evaluating dynamic rules (limit: 100).
+# 2. Never declare a parent `*` splat (e.g. `/zh/*`) alongside deeper child splats
+#    (e.g. `/zh/panel/*`): Cloudflare Workers Static Assets sorts dynamic rule keys
+#    lexicographically (`*` ASCII 42 < letters), so a parent `*` shadows child splats.
+#    Use single-segment `:page` (`[^/]+`) for parent fallbacks instead.
+# 3. Every destination below is verified to exist in docs/dist.
 
-# ── Starlight -> Fumadocs Sitemap transition ──────────────────────────────
+# ==========================================================================
+# SECTION 1: STATIC EXACT RULES (O(1) lookup, always evaluated first)
+# ==========================================================================
+
+# Starlight -> Fumadocs Sitemap transition
 /sitemap-index.xml                 /sitemap.xml                     301
 /sitemap-0.xml                     /sitemap.xml                     301
 
-# ── Section directory roots & common inbound-link shortcuts ───────────────
+# Section directory roots & common inbound-link shortcuts
 /guide                             /guide/getting-started/          301
 /guide/                            /guide/getting-started/          301
 /reference                         /reference/compatibility/        301
@@ -27,19 +39,22 @@
 /faq/                              /reference/faq/                  301
 /docs                              /guide/getting-started/          301
 /docs/                             /guide/getting-started/          301
-/docs/*                            /guide/getting-started/          301
 
-# ── 2020-2024 VuePress /lsws/* (case-sensitive variants covered) ──────────
+# 2020-2024 VuePress /lsws/* exact paths (both with & without trailing slash)
+/lsws                              /guide/litehttpd/                301
+/lsws/                             /guide/litehttpd/                301
 /lsws/install                      /guide/getting-started/          301
-/lsws/install/*                    /guide/getting-started/          301
+/lsws/install/                     /guide/getting-started/          301
 /lsws/panel                        /guide/console-overview/         301
-/lsws/panel/*                      /guide/console-overview/         301
+/lsws/panel/                       /guide/console-overview/         301
 /lsws/php                          /guide/php/                      301
-/lsws/php/*                        /guide/php/                      301
+/lsws/php/                         /guide/php/                      301
 /lsws/mysql                        /guide/databases/                301
-/lsws/mysql/*                      /guide/databases/                301
+/lsws/mysql/                       /guide/databases/                301
 /lsws/redis                        /guide/databases/                301
-/lsws/redis/*                      /guide/databases/                301
+/lsws/redis/                       /guide/databases/                301
+/lsws/others                       /guide/for-admins/               301
+/lsws/others/                      /guide/for-admins/               301
 /lsws/others/firewall              /guide/security/                 301
 /lsws/others/firewall.html         /guide/security/                 301
 /lsws/others/Security-group.html   /guide/security/                 301
@@ -47,34 +62,34 @@
 /lsws/others/security-group.html   /guide/security/                 301
 /lsws/others/fdisk                 /guide/for-admins/               301
 /lsws/others/fdisk.html            /guide/for-admins/               301
-/lsws/others                       /guide/for-admins/               301
-/lsws/others/*                     /guide/for-admins/               301
 /lsws/LiteSpeed                    /guide/litehttpd/                301
-/lsws/LiteSpeed/*                  /guide/litehttpd/                301
+/lsws/LiteSpeed/                   /guide/litehttpd/                301
 /lsws/litespeed                    /guide/litehttpd/                301
-/lsws/litespeed/*                  /guide/litehttpd/                301
+/lsws/litespeed/                   /guide/litehttpd/                301
+/lsws/litespeed/activation         /guide/litehttpd/                301
+/lsws/litespeed/waf                /guide/litehttpd/                301
 /lsws/Lite                         /guide/litehttpd/                301
-/lsws/Lite/*                       /guide/litehttpd/                301
+/lsws/Lite/                        /guide/litehttpd/                301
 /lsws/lite                         /guide/litehttpd/                301
-/lsws/lite/*                       /guide/litehttpd/                301
-/lsws                              /guide/litehttpd/                301
-/lsws/*                            /guide/litehttpd/                301
+/lsws/lite/                        /guide/litehttpd/                301
 
-# ── 2020-2024 VuePress /ols/* ─────────────────────────────────────────────
-/ols/openlitespeed                 /guide/litehttpd/                301
-/ols/openlitespeed/*               /guide/litehttpd/                301
-/ols/php                           /guide/php/                      301
-/ols/php/*                         /guide/php/                      301
-/ols/mysql                         /guide/databases/                301
-/ols/mysql/*                       /guide/databases/                301
-/ols/redis                         /guide/databases/                301
-/ols/redis/*                       /guide/databases/                301
-/ols/dockerfiles                   /guide/installation/             301
-/ols/dockerfiles/*                 /guide/installation/             301
+# 2020-2024 VuePress /ols/* exact paths
 /ols                               /guide/litehttpd/                301
-/ols/*                             /guide/litehttpd/                301
+/ols/                              /guide/litehttpd/                301
+/ols/openlitespeed                 /guide/litehttpd/                301
+/ols/openlitespeed/                /guide/litehttpd/                301
+/ols/php                           /guide/php/                      301
+/ols/php/                          /guide/php/                      301
+/ols/mysql                         /guide/databases/                301
+/ols/mysql/                        /guide/databases/                301
+/ols/redis                         /guide/databases/                301
+/ols/redis/                        /guide/databases/                301
+/ols/dockerfiles                   /guide/installation/             301
+/ols/dockerfiles/                  /guide/installation/             301
 
-# ── 2020-2024 VuePress /others/* (.html + clean + case variants) ──────────
+# 2020-2024 VuePress /others/* exact paths (.html + clean + case variants)
+/others                            /guide/for-admins/               301
+/others/                           /guide/for-admins/               301
 /others/firewall                   /guide/security/                 301
 /others/firewall.html              /guide/security/                 301
 /others/Security-group.html        /guide/security/                 301
@@ -84,48 +99,51 @@
 /others/changelog.html             /reference/changelog/            301
 /others/fdisk                      /guide/for-admins/               301
 /others/fdisk.html                 /guide/for-admins/               301
-/others                            /guide/for-admins/               301
-/others/*                          /guide/for-admins/               301
 
-# ── 2020-2024 VuePress /start/* & /vhost/* ────────────────────────────────
+# 2020-2024 VuePress /start & /vhost exact paths
 /start                             /guide/getting-started/          301
-/start/*                           /guide/getting-started/          301
+/start/                            /guide/getting-started/          301
+/vhost                             /guide/sites/                    301
+/vhost/                            /guide/sites/                    301
 /vhost/https                       /guide/ssl/                      301
+/vhost/https/                      /guide/ssl/                      301
 /vhost/https.html                  /guide/ssl/                      301
 /vhost/HTTPS.html                  /guide/ssl/                      301
-/vhost/https/*                     /guide/ssl/                      301
-/vhost                             /guide/sites/                    301
-/vhost/*                           /guide/sites/                    301
 
-# ── 2019 Legacy VuePress /zh/* (previously 404 across all paths) ──────────
+# 2019 Legacy VuePress /zh/* exact paths (both with & without trailing slash)
+/zh                                /                                301
+/zh/                               /                                301
 /zh/Introduction                   /guide/getting-started/          301
-/zh/Introduction/*                 /guide/getting-started/          301
+/zh/Introduction/                  /guide/getting-started/          301
 /zh/introduction                   /guide/getting-started/          301
-/zh/introduction/*                 /guide/getting-started/          301
+/zh/introduction/                  /guide/getting-started/          301
 /zh/install                        /guide/installation/             301
-/zh/install/*                      /guide/installation/             301
+/zh/install/                       /guide/installation/             301
 /zh/panel                          /guide/console-overview/         301
-/zh/panel/*                        /guide/console-overview/         301
+/zh/panel/                         /guide/console-overview/         301
 /zh/php                            /guide/php/                      301
-/zh/php/*                          /guide/php/                      301
+/zh/php/                           /guide/php/                      301
 /zh/mysql                          /guide/databases/                301
-/zh/mysql/*                        /guide/databases/                301
+/zh/mysql/                         /guide/databases/                301
 /zh/redis                          /guide/databases/                301
-/zh/redis/*                        /guide/databases/                301
+/zh/redis/                         /guide/databases/                301
 /zh/Lite                           /guide/litehttpd/                301
-/zh/Lite/*                         /guide/litehttpd/                301
+/zh/Lite/                          /guide/litehttpd/                301
 /zh/lite                           /guide/litehttpd/                301
-/zh/lite/*                         /guide/litehttpd/                301
+/zh/lite/                          /guide/litehttpd/                301
 /zh/LiteSpeed                      /guide/litehttpd/                301
-/zh/LiteSpeed/*                    /guide/litehttpd/                301
+/zh/LiteSpeed/                     /guide/litehttpd/                301
+/zh/LiteSpeed/Activation.html      /guide/litehttpd/                301
 /zh/litespeed                      /guide/litehttpd/                301
-/zh/litespeed/*                    /guide/litehttpd/                301
+/zh/litespeed/                     /guide/litehttpd/                301
+/zh/vhost                          /guide/sites/                    301
+/zh/vhost/                         /guide/sites/                    301
 /zh/vhost/HTTPS.html               /guide/ssl/                      301
 /zh/vhost/https                    /guide/ssl/                      301
+/zh/vhost/https/                   /guide/ssl/                      301
 /zh/vhost/https.html               /guide/ssl/                      301
-/zh/vhost/https/*                  /guide/ssl/                      301
-/zh/vhost                          /guide/sites/                    301
-/zh/vhost/*                        /guide/sites/                    301
+/zh/others                         /guide/for-admins/               301
+/zh/others/                        /guide/for-admins/               301
 /zh/others/Security-group.html     /guide/security/                 301
 /zh/others/security-group          /guide/security/                 301
 /zh/others/security-group.html     /guide/security/                 301
@@ -135,8 +153,52 @@
 /zh/others/changelog.html          /reference/changelog/            301
 /zh/others/fdisk                   /guide/for-admins/               301
 /zh/others/fdisk.html              /guide/for-admins/               301
-/zh/others                         /guide/for-admins/               301
+
+# ==========================================================================
+# SECTION 2: DYNAMIC RULES (disjoint prefixes; <= 100 limit)
+# ==========================================================================
+/docs/*                            /guide/getting-started/          301
+/start/*                           /guide/getting-started/          301
+/others/*                          /guide/for-admins/               301
+
+# /lsws subtrees + single-segment fallback (never shadows /lsws/<sub>/*)
+/lsws/install/*                    /guide/getting-started/          301
+/lsws/panel/*                      /guide/console-overview/         301
+/lsws/php/*                        /guide/php/                      301
+/lsws/mysql/*                      /guide/databases/                301
+/lsws/redis/*                      /guide/databases/                301
+/lsws/others/*                     /guide/for-admins/               301
+/lsws/LiteSpeed/*                  /guide/litehttpd/                301
+/lsws/litespeed/*                  /guide/litehttpd/                301
+/lsws/Lite/*                       /guide/litehttpd/                301
+/lsws/lite/*                       /guide/litehttpd/                301
+/lsws/:page                        /guide/litehttpd/                301
+
+# /ols subtrees + single-segment fallback
+/ols/openlitespeed/*               /guide/litehttpd/                301
+/ols/php/*                         /guide/php/                      301
+/ols/mysql/*                       /guide/databases/                301
+/ols/redis/*                       /guide/databases/                301
+/ols/dockerfiles/*                 /guide/installation/             301
+/ols/:page                         /guide/litehttpd/                301
+
+# /vhost subtrees + single-segment fallback
+/vhost/https/*                     /guide/ssl/                      301
+/vhost/:page                       /guide/sites/                    301
+
+# /zh subtrees + single-segment fallback
+/zh/Introduction/*                 /guide/getting-started/          301
+/zh/introduction/*                 /guide/getting-started/          301
+/zh/install/*                      /guide/installation/             301
+/zh/panel/*                        /guide/console-overview/         301
+/zh/php/*                          /guide/php/                      301
+/zh/mysql/*                        /guide/databases/                301
+/zh/redis/*                        /guide/databases/                301
+/zh/Lite/*                         /guide/litehttpd/                301
+/zh/lite/*                         /guide/litehttpd/                301
+/zh/LiteSpeed/*                    /guide/litehttpd/                301
+/zh/litespeed/*                    /guide/litehttpd/                301
+/zh/vhost/https/*                  /guide/ssl/                      301
+/zh/vhost/:page                    /guide/sites/                    301
 /zh/others/*                       /guide/for-admins/               301
-/zh                                /                                301
-/zh/                               /                                301
-/zh/*                              /                                301
+/zh/:page                          /                                301
