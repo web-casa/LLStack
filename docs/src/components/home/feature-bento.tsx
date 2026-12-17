@@ -12,6 +12,7 @@ import { HtaccessLivePreview } from './htaccess-preview';
 import { LiveAltchaDemo } from './live-altcha-demo';
 import type { Locale } from '@/lib/i18n';
 import { localeHref } from '@/lib/i18n';
+import { LITEHTTPD_URL } from '@/lib/site-config';
 
 export function FeatureBento({ locale }: { locale: Locale }) {
   const isEn = locale === 'en';
@@ -26,13 +27,25 @@ export function FeatureBento({ locale }: { locale: Locale }) {
               <Rocket className="size-5 shrink-0 text-fd-primary" />
               <span>{isEn ? 'LiteHTTPD Native Engine' : 'LiteHTTPD 原生兼容引擎'}</span>
             </h3>
-            <Link
-              href={localeHref(locale, '/guide/litehttpd/')}
-              className="group inline-flex shrink-0 items-center gap-1 text-sm font-medium text-fd-muted-foreground transition-colors hover:text-fd-primary"
-            >
-              <span>{isEn ? 'Details' : '详情'}</span>
-              <ArrowUpRight className="size-4 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-            </Link>
+            <div className="flex shrink-0 items-center gap-3">
+              <a
+                href={LITEHTTPD_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="group inline-flex items-center gap-1 text-sm font-medium text-fd-primary transition-opacity hover:opacity-85"
+              >
+                <span>litehttpd.com</span>
+                <ArrowUpRight className="size-4 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+              </a>
+              <span aria-hidden="true" className="text-fd-border">·</span>
+              <Link
+                href={localeHref(locale, '/guide/litehttpd/')}
+                className="group inline-flex items-center gap-1 text-sm font-medium text-fd-muted-foreground transition-colors hover:text-fd-primary"
+              >
+                <span>{isEn ? 'Details' : '详情'}</span>
+                <ArrowUpRight className="size-4 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+              </Link>
+            </div>
           </div>
           <p className="mt-3 max-w-xl text-[15px] leading-[1.7] text-fd-muted-foreground">
             {isEn

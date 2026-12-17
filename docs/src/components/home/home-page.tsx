@@ -15,7 +15,7 @@ import { FeatureBento } from './feature-bento';
 import { VerificationLedger } from './verification-ledger';
 import type { Locale } from '@/lib/i18n';
 import { localeHref } from '@/lib/i18n';
-import { demoHref, GITHUB_URL, GITHUB_V2_URL, ogImageFor, safeJsonLd, SITE_META, SITE_URL } from '@/lib/site-config';
+import { demoHref, GITHUB_URL, GITHUB_V2_URL, LITEHTTPD_URL, ogImageFor, safeJsonLd, SITE_META, SITE_URL } from '@/lib/site-config';
 
 /**
  * Bespoke Twin-Pillar 12° geometric signal field for the Hero section.
@@ -158,6 +158,12 @@ export function HomePageView({ locale }: { locale: Locale }) {
         image: ogImg.url,
         description: SITE_META[locale].description,
         author: { '@id': `${SITE_URL}/#organization` },
+        softwareRequirements: `LiteHTTPD (${LITEHTTPD_URL}), Enterprise Linux 9 or 10`,
+        isBasedOn: {
+          '@type': 'SoftwareApplication',
+          name: 'LiteHTTPD',
+          url: LITEHTTPD_URL,
+        },
         featureList: isEn
           ? [
               'Zero-sudo dual-process Go privilege separation with os.Root jail',
@@ -185,7 +191,7 @@ export function HomePageView({ locale }: { locale: Locale }) {
   };
 
   return (
-    <div className="flex flex-1 flex-col">
+    <div className="flex flex-1 flex-col overflow-x-clip">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }}
@@ -488,6 +494,11 @@ export function HomePageView({ locale }: { locale: Locale }) {
                   </Link>
                 </li>
                 <li>
+                  <a href={LITEHTTPD_URL} target="_blank" rel="noopener noreferrer" className="transition-colors hover:text-fd-foreground">
+                    LiteHTTPD
+                  </a>
+                </li>
+                <li>
                   <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer" className="transition-colors hover:text-fd-foreground">
                     GitHub
                   </a>
@@ -499,7 +510,32 @@ export function HomePageView({ locale }: { locale: Locale }) {
           <div className="mt-12 flex flex-col items-center justify-between gap-2 border-t border-fd-border pt-7 text-sm text-fd-muted-foreground sm:flex-row">
             <span>© {new Date().getFullYear()} LLStack · AGPL-3.0-or-later</span>
             <span>
-              {isEn ? 'Built with Fumadocs · Powered by LiteHTTPD' : '使用 Fumadocs 构建 · 由 LiteHTTPD 驱动'}
+              {isEn ? (
+                <>
+                  Built with Fumadocs · Powered by{' '}
+                  <a
+                    href={LITEHTTPD_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-medium text-fd-foreground transition-colors hover:text-fd-primary hover:underline"
+                  >
+                    LiteHTTPD
+                  </a>
+                </>
+              ) : (
+                <>
+                  使用 Fumadocs 构建 · 由{' '}
+                  <a
+                    href={LITEHTTPD_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-medium text-fd-foreground transition-colors hover:text-fd-primary hover:underline"
+                  >
+                    LiteHTTPD
+                  </a>{' '}
+                  驱动
+                </>
+              )}
             </span>
           </div>
         </footer>

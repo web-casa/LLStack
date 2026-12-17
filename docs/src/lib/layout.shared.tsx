@@ -1,8 +1,8 @@
 import type { BaseLayoutProps } from 'fumadocs-ui/layouts/shared';
-import { BookOpen, Cpu, ExternalLink, ShieldCheck, TableProperties } from 'lucide-react';
+import { BookOpen, Cpu, ExternalLink, Rocket, ShieldCheck, TableProperties } from 'lucide-react';
 import { BrandMark } from '@/components/brand-mark';
 import { LanguageSwitcher } from '@/components/language-switcher';
-import { demoHref, GITHUB_URL } from './site-config';
+import { demoHref, GITHUB_URL, LITEHTTPD_URL } from './site-config';
 import type { Locale } from './i18n';
 import { localeHref } from './i18n';
 
@@ -44,6 +44,12 @@ export function baseOptions(locale: Locale): BaseLayoutProps {
         external: true,
       },
       {
+        icon: <Rocket className="size-4" />,
+        text: 'LiteHTTPD',
+        url: LITEHTTPD_URL,
+        external: true,
+      },
+      {
         type: 'custom',
         children: <LanguageSwitcher locale={locale} />,
         secondary: true,
@@ -62,6 +68,12 @@ export function docsOptions(locale: Locale): BaseLayoutProps {
     },
     githubUrl: GITHUB_URL,
     links: [
+      {
+        icon: <Rocket className="size-4" />,
+        text: 'LiteHTTPD',
+        url: LITEHTTPD_URL,
+        external: true,
+      },
       {
         icon: <ExternalLink className="size-4" />,
         text: isEn ? 'Demo' : '在线演示',

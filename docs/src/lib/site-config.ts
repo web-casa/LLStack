@@ -3,6 +3,7 @@ import type { Locale } from './i18n';
 export const SITE_URL = 'https://www.llstack.com';
 export const GITHUB_URL = 'https://github.com/web-casa/LLStack';
 export const GITHUB_V2_URL = 'https://github.com/web-casa/LLStack/tree/v2';
+export const LITEHTTPD_URL = 'https://litehttpd.com/';
 export const DEMO_URL = '/demo/';
 
 export function demoHref(locale: Locale, opts?: { embed?: boolean; theme?: 'light' | 'dark'; route?: string }): string {
