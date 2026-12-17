@@ -485,9 +485,14 @@ async function mfaDisable() {
 async function saveCaptchaSettings() {
   error.value = ''
   notice.value = ''
+  const prov = captchaProvider.value
+  if ((prov === 'turnstile' || prov === 'recaptcha') && !captchaSecret.value.trim() && !hasCaptchaSecret.value) {
+    error.value = t('settings.secret_placeholder')
+    return
+  }
   try {
     const payload = {
-      captcha_provider: captchaProvider.value,
+      captcha_provider: prov,
       captcha_mode: captchaMode.value,
       captcha_difficulty: captchaDifficulty.value,
       captcha_sitekey: captchaSiteKey.value,

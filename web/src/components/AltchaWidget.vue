@@ -44,7 +44,7 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { solveAltchaChallenge } from '../utils/altchaSolver'
 
 const props = defineProps({
@@ -59,10 +59,18 @@ const emit = defineEmits(['update:modelValue'])
 const status = ref('solving') // solving | verified | expired | error
 const tookMs = ref(0)
 
+const EXPIRY_SAFETY_BUFFER_MS = 10_000
+const MIN_REFRESH_DELAY_MS = 15_000
+const MAX_AUTO_CONSECUTIVE_ERRORS = 3
+
 let currentAbort = null
 let inflightPromise = null
 let expiryTimer = null
+let usernameDebounceTimer = null
 let currentToken = ''
+let tokenDeadlineMs = 0
+let solvedForUsername = ''
+let consecutiveErrors = 0
 
 function clearExpiryTimer() {
   if (expiryTimer) {
@@ -71,24 +79,54 @@ function clearExpiryTimer() {
   }
 }
 
-function parseSaltExpiryMs(salt) {
-  const m = String(salt || '').match(/[?&]expires=(\d+)/)
-  if (!m) return 0
-  return Number(m[1]) * 1000
+function clearUsernameDebounce() {
+  if (usernameDebounceTimer) {
+    clearTimeout(usernameDebounceTimer)
+    usernameDebounceTimer = null
+  }
 }
 
-function scheduleExpiryRefresh(salt) {
+function computeRelativeTtlMs(ch, headerDateStr) {
+  // 1. Prefer server-declared relative TTL (immune to client/server clock skew).
+  if (typeof ch?.ttl_seconds === 'number' && Number.isFinite(ch.ttl_seconds) && ch.ttl_seconds > 0) {
+    return Math.min(300_000, Math.max(20_000, ch.ttl_seconds * 1000))
+  }
+  // 2. Fallback: compare salt `expires` against server HTTP `Date` header when available.
+  const m = String(ch?.salt || '').match(/[?&]expires=(\d+)/)
+  if (m) {
+    const expMs = Number(m[1]) * 1000
+    const serverNow = headerDateStr ? Date.parse(headerDateStr) : NaN
+    const refNow = Number.isFinite(serverNow) ? serverNow : Date.now()
+    const rem = expMs - refNow
+    if (rem >= 20_000) {
+      return Math.min(300_000, rem)
+    }
+  }
+  return 120_000
+}
+
+function isTokenFresh() {
+  return Boolean(
+    status.value === 'verified' &&
+    currentToken &&
+    tokenDeadlineMs > 0 &&
+    Date.now() < tokenDeadlineMs - 5_000,
+  )
+}
+
+function scheduleExpiryRefresh(ttlMs) {
   clearExpiryTimer()
-  const expMs = parseSaltExpiryMs(salt)
-  if (!expMs) return
-  // Auto-refresh 10 seconds before server TTL expires so idle tabs stay verified seamlessly.
-  // Clamp to <= 300s to avoid 32-bit setTimeout overflow on skewed clocks.
-  const delay = Math.min(300_000, Math.max(5000, expMs - Date.now() - 10_000))
+  const now = Date.now()
+  tokenDeadlineMs = now + ttlMs
+  // Auto-refresh 10s before server TTL expires so idle tabs stay verified seamlessly.
+  // Floor at 15s and cap at 300s to avoid hot refresh loops or 32-bit setTimeout overflow.
+  const delay = Math.min(300_000, Math.max(MIN_REFRESH_DELAY_MS, ttlMs - EXPIRY_SAFETY_BUFFER_MS))
   expiryTimer = setTimeout(() => {
     currentToken = ''
+    tokenDeadlineMs = 0
     emit('update:modelValue', '')
     status.value = 'expired'
-    if (props.auto) {
+    if (props.auto && consecutiveErrors < MAX_AUTO_CONSECUTIVE_ERRORS) {
       refresh().catch(() => {})
     }
   }, delay)
@@ -96,6 +134,7 @@ function scheduleExpiryRefresh(salt) {
 
 function refresh() {
   clearExpiryTimer()
+  clearUsernameDebounce()
   if (currentAbort) {
     currentAbort.abort()
     currentAbort = null
@@ -103,14 +142,15 @@ function refresh() {
   const ac = new AbortController()
   currentAbort = ac
   currentToken = ''
+  tokenDeadlineMs = 0
   emit('update:modelValue', '')
   status.value = 'solving'
   tookMs.value = 0
 
+  const reqUsername = String(props.username || '').trim()
+
   const promise = (async () => {
-    const q = props.username && props.username.trim()
-      ? `?username=${encodeURIComponent(props.username.trim())}`
-      : ''
+    const q = reqUsername ? `?username=${encodeURIComponent(reqUsername)}` : ''
     const res = await fetch(`${props.challengeUrl}${q}`, {
       method: 'GET',
       cache: 'no-store',
@@ -119,21 +159,27 @@ function refresh() {
     if (!res.ok) {
       throw new Error(`challenge HTTP ${res.status}`)
     }
+    const headerDate = typeof res.headers?.get === 'function' ? res.headers.get('Date') : ''
     const ch = await res.json()
+    const ttlMs = computeRelativeTtlMs(ch, headerDate)
     const solved = await solveAltchaChallenge(ch, { signal: ac.signal })
     if (ac.signal.aborted) return ''
 
+    consecutiveErrors = 0
+    solvedForUsername = reqUsername
     currentToken = solved.payload
     tookMs.value = solved.took
     status.value = 'verified'
     emit('update:modelValue', solved.payload)
-    scheduleExpiryRefresh(ch.salt)
+    scheduleExpiryRefresh(ttlMs)
     return solved.payload
   })()
     .catch((err) => {
       if (!ac.signal.aborted) {
+        consecutiveErrors++
         status.value = 'error'
         currentToken = ''
+        tokenDeadlineMs = 0
         emit('update:modelValue', '')
       }
       throw err
@@ -149,14 +195,31 @@ function refresh() {
 }
 
 async function ensureSolved() {
-  if (status.value === 'verified' && currentToken) {
+  const targetUser = String(props.username || '').trim()
+  if (isTokenFresh() && (!targetUser || solvedForUsername === targetUser)) {
     return currentToken
   }
-  if (inflightPromise) {
+  if (inflightPromise && (!targetUser || solvedForUsername === targetUser)) {
     return inflightPromise
   }
   return refresh()
 }
+
+// Re-mint challenge (debounced) when username changes so adaptive PoW difficulty matches target account.
+watch(
+  () => String(props.username || '').trim(),
+  (nextUser) => {
+    clearUsernameDebounce()
+    if (!props.auto) return
+    if (nextUser === solvedForUsername && isTokenFresh()) return
+    if (!nextUser) return
+    usernameDebounceTimer = setTimeout(() => {
+      if (nextUser !== solvedForUsername) {
+        refresh().catch(() => {})
+      }
+    }, 500)
+  },
+)
 
 onMounted(() => {
   if (props.auto) {
@@ -166,6 +229,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   clearExpiryTimer()
+  clearUsernameDebounce()
   if (currentAbort) {
     currentAbort.abort()
     currentAbort = null

@@ -280,24 +280,30 @@ func runPHPExtensions(ctx context.Context, _ *runtimeCfg, raw json.RawMessage) (
 	var out []byte
 	var err error
 	usedBin := lsphpBin
-	cliFound := false
+	var exts []string
 	for _, cand := range cliCandidates {
 		if st, sErr := os.Stat(cand); sErr == nil && !st.IsDir() {
-			usedBin = cand
-			cliFound = true
-			out, err = exec.CommandContext(ctx, cand, "-m").Output()
-			break
+			cliOut, cliErr := exec.CommandContext(ctx, cand, "-m").Output()
+			if cliErr == nil {
+				parsed := parsePHPExtensionsOutput(string(cliOut))
+				if len(parsed) > 0 {
+					usedBin = cand
+					exts = parsed
+					break
+				}
+			}
 		}
 	}
-	if !cliFound {
+	if len(exts) == 0 {
 		cmd := exec.CommandContext(ctx, lsphpBin, "-q")
 		cmd.Stdin = strings.NewReader("<?php echo implode(\"\\n\", get_loaded_extensions());\n")
 		out, err = cmd.Output()
+		if err != nil {
+			return nil, fmt.Errorf("php extensions query (%s) failed: %w", lsphpBin, err)
+		}
+		usedBin = lsphpBin
+		exts = parsePHPExtensionsOutput(string(out))
 	}
-	if err != nil {
-		return nil, fmt.Errorf("php extensions query (%s) failed: %w", usedBin, err)
-	}
-	exts := parsePHPExtensionsOutput(string(out))
 	return map[string]any{
 		"php_version": a.PHPVersion,
 		"installed":   true,

@@ -180,7 +180,7 @@ function changeLang(e) {
   syncDocumentLang(e.target.value)
 }
 
-onMounted(async () => {
+async function loadPublicSettings() {
   try {
     const s = await api('/settings/public')
     captchaProvider.value = s.captcha_provider || ''
@@ -196,9 +196,14 @@ onMounted(async () => {
     if (captchaRequired.value && captchaSiteKey.value) {
       loadExternalCaptchaScript(captchaProvider.value)
     }
+    return true
   } catch {
-    // keep defaults
+    return false
   }
+}
+
+onMounted(() => {
+  loadPublicSettings()
 })
 
 async function submit() {
@@ -221,9 +226,28 @@ async function submit() {
     await auth.login(username.value, password.value, totp.value, captcha)
     router.push('/')
   } catch (e) {
+    // Seamless single auto-retry when server escalated ALTCHA difficulty for the entered username.
+    if (e?.data?.retry_captcha && captchaProvider.value === 'altcha' && altchaRef.value) {
+      try {
+        const refreshed = await altchaRef.value.refresh()
+        if (refreshed) {
+          await auth.login(username.value, password.value, totp.value, refreshed)
+          router.push('/')
+          return
+        }
+      } catch (retryErr) {
+        e = retryErr
+      }
+    }
     error.value = e.message
     if (e?.data?.captcha_required) {
       const wasVisible = captchaRequired.value
+      if (!captchaProvider.value) {
+        const loaded = await loadPublicSettings()
+        if (!loaded || !captchaProvider.value) {
+          captchaProvider.value = 'altcha'
+        }
+      }
       captchaRequired.value = true
       if (captchaProvider.value === 'altcha') {
         await nextTick()

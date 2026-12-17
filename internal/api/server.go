@@ -100,14 +100,30 @@ type Deps struct {
 	SourceURL string
 }
 
+type captchaCfgSnapshot struct {
+	provider   string
+	mode       string
+	difficulty string
+	expiresAt  time.Time
+}
+
 // Server, HTTP sunucusu.
 type Server struct {
-	deps           Deps
-	mux            *http.ServeMux
-	mcp            *mcp.Server
-	throttle       *loginThrottle
-	altcha         *altchaEngine
-	trustedProxies []netip.Prefix
+	deps                  Deps
+	mux                   *http.ServeMux
+	mcp                   *mcp.Server
+	throttle              *loginThrottle
+	challengeThrottle     *loginThrottle
+	extCaptchaErrThrottle *loginThrottle
+	altcha                *altchaEngine
+	trustedProxies        []netip.Prefix
+
+	loginAuthSem    chan struct{}
+	loginInflightMu sync.Mutex
+	loginInflightIP map[string]int
+
+	captchaCfgMu    sync.RWMutex
+	captchaCfgCache captchaCfgSnapshot
 
 	webhookMu        sync.Mutex
 	webhookLastRun   map[string]time.Time
@@ -121,15 +137,19 @@ type Server struct {
 // New, Server oluşturur ve rotaları kaydeder.
 func New(deps Deps) *Server {
 	s := &Server{
-		deps:             deps,
-		mux:              http.NewServeMux(),
-		throttle:         newLoginThrottle(5, 15*time.Minute),
-		altcha:           newAltchaEngine(deps.Store, deps.Cipher),
-		trustedProxies:   parseTrustedProxies(deps.Cfg, deps.Log),
-		webhookLastRun:   make(map[string]time.Time),
-		webhookSeenDeliv: make(map[string]time.Time),
-		migrateUploads:   make(map[string]*migrateUploadSlot),
-		migratePlans:     make(map[string]*migratePlanSlot),
+		deps:                  deps,
+		mux:                   http.NewServeMux(),
+		throttle:              newLoginThrottle(5, 15*time.Minute),
+		challengeThrottle:     newLoginThrottle(60, 1*time.Minute),
+		extCaptchaErrThrottle: newLoginThrottle(10, 5*time.Minute),
+		altcha:                newAltchaEngine(deps.Store, deps.Cipher),
+		trustedProxies:        parseTrustedProxies(deps.Cfg, deps.Log),
+		loginAuthSem:          make(chan struct{}, 16),
+		loginInflightIP:       make(map[string]int),
+		webhookLastRun:        make(map[string]time.Time),
+		webhookSeenDeliv:      make(map[string]time.Time),
+		migrateUploads:        make(map[string]*migrateUploadSlot),
+		migratePlans:          make(map[string]*migratePlanSlot),
 	}
 	s.mcp = mcp.New(mcp.Deps{
 		Store:   deps.Store,

@@ -129,6 +129,20 @@ type apiClient struct {
 	base   string
 	client *http.Client
 	csrf   string
+	xff    string
+}
+
+func testCipher(t *testing.T) *crypto.Cipher {
+	t.Helper()
+	key, err := crypto.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := crypto.New(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
 }
 
 func newClient(t *testing.T, base string) *apiClient {
@@ -141,7 +155,11 @@ func (c *apiClient) solveAltcha(username string) string {
 	if username != "" {
 		q = "?username=" + username
 	}
-	resp, err := c.client.Get(c.base + "/api/v1/auth/captcha/challenge" + q)
+	req, _ := http.NewRequest(http.MethodGet, c.base+"/api/v1/auth/captcha/challenge"+q, nil)
+	if c.xff != "" {
+		req.Header.Set("X-Forwarded-For", c.xff)
+	}
+	resp, err := c.client.Do(req)
 	if err != nil {
 		return ""
 	}
@@ -167,6 +185,9 @@ func (c *apiClient) postRaw(path string, body any, withCSRF bool) (int, map[stri
 	}
 	req, _ := http.NewRequest(http.MethodPost, c.base+path, &buf)
 	req.Header.Set("Content-Type", "application/json")
+	if c.xff != "" {
+		req.Header.Set("X-Forwarded-For", c.xff)
+	}
 	if withCSRF && c.csrf != "" {
 		req.Header.Set("X-CSRF-Token", c.csrf)
 	}
@@ -212,7 +233,11 @@ func (c *apiClient) post(path string, body any, withCSRF bool) (int, map[string]
 }
 
 func (c *apiClient) get(path string) (int, map[string]any) {
-	resp, err := c.client.Get(c.base + path)
+	req, _ := http.NewRequest(http.MethodGet, c.base+path, nil)
+	if c.xff != "" {
+		req.Header.Set("X-Forwarded-For", c.xff)
+	}
+	resp, err := c.client.Do(req)
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -229,6 +254,9 @@ func (c *apiClient) put(path string, body any, withCSRF bool) (int, map[string]a
 	}
 	req, _ := http.NewRequest(http.MethodPut, c.base+path, &buf)
 	req.Header.Set("Content-Type", "application/json")
+	if c.xff != "" {
+		req.Header.Set("X-Forwarded-For", c.xff)
+	}
 	if withCSRF && c.csrf != "" {
 		req.Header.Set("X-CSRF-Token", c.csrf)
 	}

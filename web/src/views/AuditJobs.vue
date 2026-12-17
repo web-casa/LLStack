@@ -29,10 +29,16 @@
             <span class="mono text-sm">
               {{ $t('audit_jobs.entries_checked', { n: verifyReport.total_entries ?? verifyReport.checked ?? 0 }) }}
             </span>
+            <span v-if="!(verifyReport.valid ?? verifyReport.ok) && verifyReport.broken_at_id" class="mono text-sm" style="color: var(--err)">
+              #{{ verifyReport.broken_at_id }}
+            </span>
           </div>
           <span v-if="verifyReport.head_hash || verifyReport.last_hash" class="mono muted text-sm">
             HEAD: {{ String(verifyReport.head_hash || verifyReport.last_hash).slice(0, 20) }}…
           </span>
+        </div>
+        <div v-if="!(verifyReport.valid ?? verifyReport.ok) && verifyReport.detail" class="text-sm mono" style="margin-top: 8px; color: var(--err)">
+          {{ verifyReport.detail }}
         </div>
       </div>
 
@@ -80,7 +86,7 @@
                 <td class="mono text-sm"><strong>{{ l.action }}</strong></td>
                 <td class="mono text-sm">{{ l.target || '-' }}</td>
                 <td>
-                  <span class="badge" :class="l.result === 'ok' || l.result === 'success' ? 'ok' : (l.result ? 'warn' : '')">
+                  <span class="badge" :class="auditResultBadge(l.result)">
                     {{ l.result || 'ok' }}
                   </span>
                 </td>
@@ -109,9 +115,13 @@
             <tr v-for="cp in checkpoints" :key="cp.id">
               <td class="mono text-sm muted">{{ cp.id }}</td>
               <td class="mono text-sm muted">{{ formatTs(cp.created_at) }}</td>
-              <td class="mono text-sm">{{ cp.last_seq ?? cp.seq ?? '-' }}</td>
-              <td class="mono text-sm">{{ String(cp.root_hash || cp.hash || '').slice(0, 24) }}…</td>
-              <td><span class="badge ok">{{ cp.status || 'signed' }}</span></td>
+              <td class="mono text-sm">{{ cp.anchor_id ?? cp.last_seq ?? cp.seq ?? '-' }}</td>
+              <td class="mono text-sm">{{ (cp.chain_head || cp.root_hash || cp.hash) ? `${String(cp.chain_head || cp.root_hash || cp.hash).slice(0, 24)}…` : '-' }}</td>
+              <td>
+                <span class="badge" :class="checkpointBadge(cp)" :title="cp.error_message || ''">
+                  {{ cp.verified === false ? 'invalid' : (cp.status || 'signed') }}
+                </span>
+              </td>
             </tr>
             <tr v-if="!checkpoints.length">
               <td colspan="5" class="muted" style="text-align: center; padding: 18px">{{ $t('audit_jobs.no_checkpoints') }}</td>
@@ -177,9 +187,21 @@ const filteredLogs = computed(() => {
   const q = logQuery.value.trim().toLowerCase()
   if (!q) return logs.value
   return logs.value.filter((l) =>
-    [l.user, l.actor, l.action, l.target, l.result, l.detail].filter(Boolean).join(' ').toLowerCase().includes(q),
+    [l.user, l.actor, l.action, l.target, l.result, l.extra, l.detail].filter(Boolean).join(' ').toLowerCase().includes(q),
   )
 })
+
+function auditResultBadge(result) {
+  if (!result || result === 'ok' || result === 'success') return 'ok'
+  if (['failed', 'denied', 'error', 'rejected'].includes(String(result).toLowerCase())) return 'err'
+  return 'warn'
+}
+
+function checkpointBadge(cp) {
+  if (cp.verified === false || cp.status === 'failed' || cp.status === 'error') return 'err'
+  if (cp.status && cp.status !== 'signed' && cp.status !== 'ok' && cp.status !== 'anchored') return 'warn'
+  return 'ok'
+}
 
 function formatTs(ts) {
   if (!ts) return '-'

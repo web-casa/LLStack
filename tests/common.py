@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import json
 import os
 import re
 import secrets
@@ -10,6 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 import pytest
 import requests
@@ -70,14 +74,19 @@ class PanelAPI:
         raise last_err
 
     def _solve_altcha(self, username: str = "") -> str:
-        import base64
-        import hashlib
-        from urllib.parse import urlencode
-
         qs = f"?{urlencode({'username': username})}" if username else ""
-        r = self.sess.get(f"{self.base_url}/api/v1/auth/captcha/challenge{qs}", timeout=10)
-        if r.status_code != 200:
+        r = None
+        for attempt in range(3):
+            r = self.sess.get(f"{self.base_url}/api/v1/auth/captcha/challenge{qs}", timeout=10)
+            if r.status_code == 429 and attempt < 2:
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            break
+        assert r is not None
+        if r.status_code == 404:
             return ""
+        if r.status_code != 200:
+            raise RuntimeError(f"ALTCHA challenge endpoint returned HTTP {r.status_code}: {r.text[:200]}")
         ch = r.json()
         salt = ch.get("salt", "")
         target = str(ch.get("challenge", "")).lower()
@@ -219,6 +228,17 @@ def bootstrap_admin_api(
     if env_pass:
         r = api.login(env_user, env_pass)
         assert r.status_code == 200, f"env admin login failed: {r.status_code} {r.text}"
+        data = r.json()
+        if data.get("must_change_password") or (data.get("user") or {}).get("must_change_password"):
+            new_pass = "LLStackQA!" + secrets.token_hex(8)
+            rc = api.request(
+                "POST",
+                "/api/v1/auth/change-password",
+                json={"old_password": env_pass, "new_password": new_pass},
+            )
+            assert rc.status_code == 200, f"env bootstrap password change failed: {rc.status_code} {rc.text}"
+            r2 = api.login(env_user, new_pass)
+            assert r2.status_code == 200, f"env re-login after bootstrap change failed: {r2.status_code} {r2.text}"
         return api
 
     cred = host.run("cat /var/lib/llstack/.initial-admin-credentials 2>/dev/null || true")

@@ -5,6 +5,7 @@ const SITE_STORAGE_KEY = 'llstack_active_site_id'
 const PERSP_STORAGE_KEY = 'llstack_perspective'
 
 let inflightLoadSites = null
+let loadEpoch = 0
 
 export const useWorkspace = defineStore('workspace', {
   state: () => ({
@@ -26,11 +27,14 @@ export const useWorkspace = defineStore('workspace', {
   actions: {
     async loadSites(force = false) {
       if (inflightLoadSites && !force) return inflightLoadSites
-      if (this.loaded && !force) return this.sites
+      if (this.loaded && !force) return Promise.resolve(this.sites)
+      const epoch = ++loadEpoch
       this.loading = true
       const run = (async () => {
         try {
           const res = await api('/sites')
+          // Ignore stale responses superseded by a newer force refresh or logout reset().
+          if (epoch !== loadEpoch) return this.sites
           const list = Array.isArray(res) ? res : (res?.sites || [])
           this.sites = list
           this.loaded = true
@@ -45,8 +49,12 @@ export const useWorkspace = defineStore('workspace', {
         } catch {
           // leave current list intact if transient error occurs
         } finally {
-          this.loading = false
-          inflightLoadSites = null
+          if (inflightLoadSites === run) {
+            inflightLoadSites = null
+          }
+          if (epoch === loadEpoch) {
+            this.loading = false
+          }
         }
         return this.sites
       })()
@@ -67,10 +75,12 @@ export const useWorkspace = defineStore('workspace', {
       }
     },
     reset() {
+      loadEpoch++
       inflightLoadSites = null
       this.sites = []
       this.loaded = false
       this.loading = false
+      this.activeSiteId = ''
     },
   },
 })

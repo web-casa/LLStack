@@ -327,10 +327,23 @@ func (t *loginThrottle) Record(key string) {
 		t.pruneLocked(now)
 	}
 	if len(t.attempts) >= maxThrottleKeys {
-		// Evict one arbitrary stale key under extreme flood to prevent unbounded growth.
-		for k := range t.attempts {
-			delete(t.attempts, k)
-			break
+		// Evict the oldest key (earliest latest-activity timestamp) rather than a random map entry.
+		var oldestKey string
+		var oldestTS time.Time
+		first := true
+		for k, list := range t.attempts {
+			var latest time.Time
+			if len(list) > 0 {
+				latest = list[len(list)-1]
+			}
+			if first || latest.Before(oldestTS) {
+				oldestKey = k
+				oldestTS = latest
+				first = false
+			}
+		}
+		if oldestKey != "" {
+			delete(t.attempts, oldestKey)
 		}
 	}
 	t.attempts[key] = append(t.attempts[key], now)

@@ -936,7 +936,10 @@ func (s *Server) handlePHPExtensions(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := s.deps.Priv.Call(r.Context(), "php.extensions", map[string]any{"php_version": ver})
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
+		if s.deps.Log != nil {
+			s.deps.Log.Error("php.extensions query failed", "site", siteID, "php_version", ver, "error", err)
+		}
+		writeErr(w, http.StatusBadGateway, "failed to query PHP extensions")
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
@@ -954,7 +957,10 @@ func (s *Server) handlePHPOpcacheReset(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := s.deps.Priv.Call(r.Context(), "php.opcache_reset", map[string]any{"site": siteID})
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
+		if s.deps.Log != nil {
+			s.deps.Log.Error("php.opcache_reset failed", "site", siteID, "error", err)
+		}
+		writeErr(w, http.StatusBadGateway, "failed to reset PHP OPcache")
 		return
 	}
 	s.auditAction(r.Context(), u.Username, "php.opcache_reset", siteID, nil)

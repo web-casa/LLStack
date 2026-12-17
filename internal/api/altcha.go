@@ -33,11 +33,12 @@ const (
 
 // AltchaChallenge is the standard ALTCHA v1 challenge payload served to browsers.
 type AltchaChallenge struct {
-	Algorithm string `json:"algorithm"`
-	Challenge string `json:"challenge"`
-	MaxNumber int64  `json:"maxnumber"`
-	Salt      string `json:"salt"`
-	Signature string `json:"signature"`
+	Algorithm  string `json:"algorithm"`
+	Challenge  string `json:"challenge"`
+	MaxNumber  int64  `json:"maxnumber"`
+	Salt       string `json:"salt"`
+	Signature  string `json:"signature"`
+	TTLSeconds int    `json:"ttl_seconds"`
 }
 
 // AltchaPayload is the standard ALTCHA v1 solution payload submitted by clients.
@@ -50,11 +51,21 @@ type AltchaPayload struct {
 	Took      int64  `json:"took,omitempty"`
 }
 
+type altchaVerifyStatus int
+
+const (
+	altchaOK altchaVerifyStatus = iota
+	altchaInvalid
+	altchaDifficultyTooLow
+	altchaReplayed
+	altchaCapacityFull
+)
+
 type altchaEngine struct {
 	store  *store.Store
 	cipher *crypto.Cipher
 
-	keyMu   sync.Mutex
+	keyMu   sync.RWMutex
 	hmacKey []byte
 
 	replayMu sync.Mutex
@@ -115,6 +126,14 @@ func normalizeCaptchaMode(raw string) string {
 }
 
 func (e *altchaEngine) loadOrCreateHMACKey(ctx context.Context) ([]byte, error) {
+	e.keyMu.RLock()
+	if len(e.hmacKey) == 32 {
+		key := e.hmacKey
+		e.keyMu.RUnlock()
+		return key, nil
+	}
+	e.keyMu.RUnlock()
+
 	e.keyMu.Lock()
 	defer e.keyMu.Unlock()
 	if len(e.hmacKey) == 32 {
@@ -122,13 +141,24 @@ func (e *altchaEngine) loadOrCreateHMACKey(ctx context.Context) ([]byte, error) 
 	}
 
 	if e.store != nil && e.cipher != nil {
-		if stored, ok, err := e.store.GetSetting(ctx, altchaHMACSettingKey); err == nil && ok && stored != "" {
-			if plain, decErr := e.cipher.DecryptSetting(stored); decErr == nil {
-				if raw, hexErr := hex.DecodeString(strings.TrimSpace(plain)); hexErr == nil && len(raw) == 32 {
-					e.hmacKey = raw
-					return e.hmacKey, nil
-				}
+		stored, ok, err := e.store.GetSetting(ctx, altchaHMACSettingKey)
+		if err != nil {
+			return nil, fmt.Errorf("altcha hmac key read failed: %w", err)
+		}
+		if ok {
+			if strings.TrimSpace(stored) == "" {
+				return nil, errors.New("altcha hmac key setting is empty")
 			}
+			plain, decErr := e.cipher.DecryptSetting(stored)
+			if decErr != nil {
+				return nil, fmt.Errorf("altcha hmac key decrypt failed: %w", decErr)
+			}
+			raw, hexErr := hex.DecodeString(strings.TrimSpace(plain))
+			if hexErr != nil || len(raw) != 32 {
+				return nil, errors.New("altcha hmac key format invalid")
+			}
+			e.hmacKey = raw
+			return e.hmacKey, nil
 		}
 	}
 
@@ -137,9 +167,24 @@ func (e *altchaEngine) loadOrCreateHMACKey(ctx context.Context) ([]byte, error) 
 		return nil, fmt.Errorf("altcha hmac key generation failed: %w", err)
 	}
 	if e.store != nil && e.cipher != nil {
-		if enc, err := e.cipher.EncryptSetting(hex.EncodeToString(key)); err == nil {
-			_ = e.store.SetSetting(ctx, altchaHMACSettingKey, enc)
+		enc, err := e.cipher.EncryptSetting(hex.EncodeToString(key))
+		if err != nil {
+			return nil, fmt.Errorf("altcha hmac key encrypt failed: %w", err)
 		}
+		// Atomic insert-or-read prevents split keys if multiple processes start simultaneously.
+		winnerEnc, err := e.store.CreateSettingIfAbsent(ctx, altchaHMACSettingKey, enc)
+		if err != nil {
+			return nil, fmt.Errorf("altcha hmac key persist failed: %w", err)
+		}
+		plain, decErr := e.cipher.DecryptSetting(winnerEnc)
+		if decErr != nil {
+			return nil, fmt.Errorf("altcha hmac key verify decrypt failed: %w", decErr)
+		}
+		raw, hexErr := hex.DecodeString(strings.TrimSpace(plain))
+		if hexErr != nil || len(raw) != 32 {
+			return nil, errors.New("altcha hmac key persisted format invalid")
+		}
+		key = raw
 	}
 	e.hmacKey = key
 	return e.hmacKey, nil
@@ -185,20 +230,28 @@ func (e *altchaEngine) CreateChallenge(ctx context.Context, maxNumber int64) (Al
 	sig := e.signChallenge(key, challengeHex)
 
 	return AltchaChallenge{
-		Algorithm: altchaAlgorithm,
-		Challenge: challengeHex,
-		MaxNumber: maxNumber,
-		Salt:      salt,
-		Signature: sig,
+		Algorithm:  altchaAlgorithm,
+		Challenge:  challengeHex,
+		MaxNumber:  maxNumber,
+		Salt:       salt,
+		Signature:  sig,
+		TTLSeconds: int(altchaChallengeTTL.Seconds()),
 	}, nil
 }
 
 // Verify validates a base64-encoded (or raw JSON) ALTCHA v1 solution payload, enforces expiration,
 // checks minimum adaptive difficulty, and atomically consumes the challenge against replay attacks.
 func (e *altchaEngine) Verify(ctx context.Context, token string, minRequiredMax int64) (bool, error) {
+	status, err := e.VerifyDetailed(ctx, token, minRequiredMax)
+	return status == altchaOK, err
+}
+
+// VerifyDetailed validates an ALTCHA v1 solution and distinguishes difficulty-escalation mismatch
+// and replay-table saturation from invalid/forged payloads.
+func (e *altchaEngine) VerifyDetailed(ctx context.Context, token string, minRequiredMax int64) (altchaVerifyStatus, error) {
 	token = strings.TrimSpace(token)
 	if token == "" || len(token) > altchaMaxPayloadBytes {
-		return false, nil
+		return altchaInvalid, nil
 	}
 
 	var rawJSON []byte
@@ -209,81 +262,96 @@ func (e *altchaEngine) Verify(ctx context.Context, token string, minRequiredMax 
 		if err != nil {
 			dec, err = base64.RawStdEncoding.DecodeString(token)
 			if err != nil {
-				return false, nil
+				return altchaInvalid, nil
 			}
 		}
 		rawJSON = dec
 	}
 	if len(rawJSON) > altchaMaxPayloadBytes {
-		return false, nil
+		return altchaInvalid, nil
 	}
 
 	var p AltchaPayload
 	if err := json.Unmarshal(rawJSON, &p); err != nil {
-		return false, nil
+		return altchaInvalid, nil
 	}
 	if p.Algorithm != altchaAlgorithm || p.Challenge == "" || p.Salt == "" || p.Signature == "" {
-		return false, nil
+		return altchaInvalid, nil
 	}
 
 	// 1. Parse and validate embedded salt parameters (expires & max).
 	qIdx := strings.IndexByte(p.Salt, '?')
 	if qIdx < 16 {
-		return false, nil
+		return altchaInvalid, nil
 	}
 	q, err := url.ParseQuery(p.Salt[qIdx+1:])
 	if err != nil {
-		return false, nil
+		return altchaInvalid, nil
 	}
 	expUnix, err := strconv.ParseInt(q.Get("expires"), 10, 64)
 	if err != nil {
-		return false, nil
+		return altchaInvalid, nil
 	}
 	now := time.Now()
 	if now.Unix() > expUnix || expUnix > now.Add(altchaChallengeTTL+10*time.Second).Unix() {
-		return false, nil
+		return altchaInvalid, nil
 	}
 	saltMax, err := strconv.ParseInt(q.Get("max"), 10, 64)
 	if err != nil || saltMax < 1_000 {
-		return false, nil
-	}
-	if minRequiredMax > 0 && saltMax < minRequiredMax {
-		return false, nil
+		return altchaInvalid, nil
 	}
 	if p.Number < 0 || p.Number > saltMax {
-		return false, nil
+		return altchaInvalid, nil
 	}
 
 	// 2. Verify HMAC signature in constant time.
 	key, err := e.loadOrCreateHMACKey(ctx)
 	if err != nil {
-		return false, err
+		return altchaInvalid, err
 	}
 	expectedSig := e.signChallenge(key, p.Challenge)
 	if subtle.ConstantTimeCompare([]byte(strings.ToLower(p.Signature)), []byte(expectedSig)) != 1 {
-		return false, nil
+		return altchaInvalid, nil
 	}
 
 	// 3. Verify SHA-256(salt + number) == challenge in constant time.
 	sum := sha256.Sum256([]byte(p.Salt + strconv.FormatInt(p.Number, 10)))
 	computed := hex.EncodeToString(sum[:])
 	if subtle.ConstantTimeCompare([]byte(strings.ToLower(p.Challenge)), []byte(computed)) != 1 {
-		return false, nil
+		return altchaInvalid, nil
 	}
 
-	// 4. Atomic one-time replay protection.
-	if !e.consumeChallenge(p.Challenge, time.Unix(expUnix, 0)) {
-		return false, nil
+	// 4. Enforce minimum adaptive difficulty AFTER verifying cryptographic authenticity so only
+	// genuinely solved lower-tier challenges trigger the non-penalizing escalation signal.
+	if minRequiredMax > 0 && saltMax < minRequiredMax {
+		return altchaDifficultyTooLow, nil
 	}
-	return true, nil
+
+	// 5. Atomic one-time replay protection (SQLite-backed when Store is attached; fail-closed at capacity).
+	return e.consumeChallenge(ctx, strings.ToLower(p.Challenge), time.Unix(expUnix, 0))
 }
 
-func (e *altchaEngine) consumeChallenge(challenge string, exp time.Time) bool {
+func (e *altchaEngine) consumeChallenge(ctx context.Context, challenge string, exp time.Time) (altchaVerifyStatus, error) {
+	expWithGrace := exp.Add(5 * time.Second)
+	if e.store != nil {
+		ok, full, err := e.store.ConsumeAltchaChallenge(ctx, challenge, expWithGrace.Unix(), altchaMaxConsumedItems)
+		if err != nil {
+			return altchaInvalid, err
+		}
+		if full {
+			return altchaCapacityFull, nil
+		}
+		if !ok {
+			return altchaReplayed, nil
+		}
+		return altchaOK, nil
+	}
+
 	e.replayMu.Lock()
 	defer e.replayMu.Unlock()
 	now := time.Now()
 	if _, already := e.consumed[challenge]; already {
-		return false
+		return altchaReplayed, nil
 	}
 	if len(e.consumed) >= altchaMaxConsumedItems {
 		for k, ts := range e.consumed {
@@ -291,16 +359,13 @@ func (e *altchaEngine) consumeChallenge(challenge string, exp time.Time) bool {
 				delete(e.consumed, k)
 			}
 		}
-		// Still full under extreme flood -> evict one entry to stay bounded.
+		// Still full with unexpired entries -> fail closed (never evict valid replay guards).
 		if len(e.consumed) >= altchaMaxConsumedItems {
-			for k := range e.consumed {
-				delete(e.consumed, k)
-				break
-			}
+			return altchaCapacityFull, nil
 		}
 	}
-	e.consumed[challenge] = exp.Add(5 * time.Second)
-	return true
+	e.consumed[challenge] = expWithGrace
+	return altchaOK, nil
 }
 
 // SolveAltchaChallenge solves an ALTCHA v1 SHA-256 challenge and returns its base64-encoded payload.

@@ -71,4 +71,73 @@ describe('altchaSolver & AltchaWidget', () => {
     const ensured = await wrapper.vm.ensureSolved()
     expect(ensured).toBe(lastToken)
   })
+
+  it('falls back cleanly to chunked inline solver when Worker constructor throws SecurityError (strict CSP)', async () => {
+    const salt = 'fedcba9876543210fedcba98?expires=2000000000&max=6000'
+    const secretNum = 4321
+    const challenge = sha256HexSync(salt + secretNum)
+
+    class BlockedWorker {
+      constructor() {
+        throw new Error('SecurityError: Worker blocked by CSP')
+      }
+    }
+    vi.stubGlobal('Worker', BlockedWorker)
+
+    const res = await solveAltchaChallenge({
+      algorithm: 'SHA-256',
+      challenge,
+      maxnumber: 6000,
+      salt,
+      signature: 'csp-sig',
+    })
+    expect(res.number).toBe(secretNum)
+    expect(JSON.parse(atob(res.payload)).number).toBe(secretNum)
+    vi.unstubAllGlobals()
+  })
+
+  it('re-solves in ensureSolved() if wall-clock moved past TTL during browser sleep', async () => {
+    const salt1 = '111111111111111111111111?expires=2000000000&max=1000'
+    const salt2 = '222222222222222222222222?expires=2000000200&max=1000'
+    const ch1 = sha256HexSync(salt1 + 123)
+    const ch2 = sha256HexSync(salt2 + 456)
+    let calls = 0
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async () => {
+        calls++
+        const isFirst = calls === 1
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          json: async () => ({
+            algorithm: 'SHA-256',
+            challenge: isFirst ? ch1 : ch2,
+            maxnumber: 1000,
+            salt: isFirst ? salt1 : salt2,
+            signature: isFirst ? 'sig1' : 'sig2',
+            ttl_seconds: 30,
+          }),
+        }
+      }),
+    )
+
+    const baseNow = 1_700_000_000_000
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(baseNow)
+
+    const wrapper = mount(AltchaWidget, {
+      global: { plugins: [i18n] },
+    })
+    await flushPromises()
+    expect(calls).toBe(1)
+
+    // Simulate laptop sleep jumping wall clock 40s ahead without setTimeout firing.
+    nowSpy.mockReturnValue(baseNow + 40_000)
+    const fresh = await wrapper.vm.ensureSolved()
+    expect(calls).toBe(2)
+    expect(JSON.parse(atob(fresh)).number).toBe(456)
+    vi.unstubAllGlobals()
+  })
 })
