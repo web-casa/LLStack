@@ -1,22 +1,9 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import type { MetadataRoute } from 'next';
 import { source } from '@/lib/source';
 import { alternatesFor } from '@/lib/site-config';
+import { getDocLastModified } from '@/lib/git-lastmod';
 
 export const dynamic = 'force-static';
-
-const DOCS_CONTENT_ROOT = path.join(process.cwd(), 'content', 'docs');
-
-function pageLastModified(relFilePath: string | undefined, fallback: Date): Date {
-  if (!relFilePath) return fallback;
-  try {
-    const abs = path.join(DOCS_CONTENT_ROOT, relFilePath);
-    return fs.statSync(abs).mtime;
-  } catch {
-    return fallback;
-  }
-}
 
 export default function sitemap(): MetadataRoute.Sitemap {
   const buildFallback = new Date();
@@ -29,14 +16,14 @@ export default function sitemap(): MetadataRoute.Sitemap {
   for (const p of source.getPages('zh')) {
     if (p.slugs.length > 0) {
       zhMap.set(p.slugs.join('/'), { file: p.path });
-      const m = pageLastModified(p.path, buildFallback).getTime();
+      const m = getDocLastModified(p.path, buildFallback).getTime();
       if (m > latestMtime) latestMtime = m;
     }
   }
   for (const p of source.getPages('en')) {
     if (p.slugs.length > 0) {
       enMap.set(p.slugs.join('/'), { file: p.path });
-      const m = pageLastModified(p.path, buildFallback).getTime();
+      const m = getDocLastModified(p.path, buildFallback).getTime();
       if (m > latestMtime) latestMtime = m;
     }
   }
@@ -74,7 +61,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     if (hasZh) {
       entries.push({
         url: alt.zh,
-        lastModified: pageLastModified(zhMap.get(slugPath)?.file, buildFallback),
+        lastModified: getDocLastModified(zhMap.get(slugPath)?.file, buildFallback),
         changeFrequency: 'weekly',
         priority: 0.8,
         alternates: { languages },
@@ -83,7 +70,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     if (hasEn) {
       entries.push({
         url: alt.en,
-        lastModified: pageLastModified(enMap.get(slugPath)?.file, buildFallback),
+        lastModified: getDocLastModified(enMap.get(slugPath)?.file, buildFallback),
         changeFrequency: 'weekly',
         priority: 0.8,
         alternates: { languages },

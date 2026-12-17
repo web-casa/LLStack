@@ -1,0 +1,50 @@
+# LLStack v2.0 Cloudflare Pages Response Headers
+# Reference: https://developers.cloudflare.com/pages/configuration/headers/
+
+/*
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()
+
+# Immutable content-hashed & versioned static assets
+/_next/static/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/fonts/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/screenshots/*
+  Cache-Control: public, max-age=2592000
+
+/demo/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# Interactive Demo sandbox: keep out of search indices & restrict iframe embedding to same-origin
+/demo
+  X-Robots-Tag: noindex, nofollow
+  Content-Security-Policy: frame-ancestors 'self'
+
+/demo/*
+  X-Robots-Tag: noindex, nofollow
+  Content-Security-Policy: frame-ancestors 'self'
+
+# Static search JSON index: keep out of search indices & ensure JSON MIME
+/api/search
+  Content-Type: application/json; charset=utf-8
+  X-Robots-Tag: noindex, nofollow
+  Cache-Control: public, max-age=3600
+
+/api/search/*
+  Content-Type: application/json; charset=utf-8
+  X-Robots-Tag: noindex, nofollow
+  Cache-Control: public, max-age=3600
+
+# AI / LLM plain-text manifests
+/llms.txt
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=3600
+
+/llms-full.txt
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=3600

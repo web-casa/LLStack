@@ -47,6 +47,20 @@ export function alternatesFor(slugPath: string) {
   };
 }
 
+export function ogImageFor(locale: Locale) {
+  const filename = locale === 'en' ? 'og-image-en.png' : 'og-image-zh.png';
+  const alt =
+    locale === 'en'
+      ? 'LLStack v2.0 — Security-First Open-Source Control Panel for Enterprise Linux'
+      : 'LLStack v2.0 — 面向 Enterprise Linux 的安全优先开源服务器管理面板';
+  return {
+    url: `${SITE_URL}/${filename}`,
+    width: 1200,
+    height: 630,
+    alt,
+  };
+}
+
 export const SITE_META: Record<
   Locale,
   {
@@ -60,14 +74,14 @@ export const SITE_META: Record<
     name: 'LLStack',
     tagline: '基于 Go + Vue 3 + LiteHTTPD 的安全优先开源服务器管理面板',
     description:
-      'LLStack v2.0 面向 Enterprise Linux 9 / 10，采用零 sudo 双进程权限分离、SELinux Enforcing、LiteHTTPD .htaccess 兼容引擎、内置 ALTCHA 自适应 PoW 与原生 MCP 调度。',
+      'LLStack v2.0 面向 Enterprise Linux 9/10，采用纯 Go 零 sudo 双进程权限分离、SELinux Enforcing、兼容 .htaccess 的 LiteHTTPD、内置 ALTCHA PoW 与原生 MCP 调度。',
     htmlLang: 'zh-CN',
   },
   en: {
     name: 'LLStack',
     tagline: 'Security-First Open-Source Server Control Panel Powered by Go & LiteHTTPD',
     description:
-      'LLStack v2.0 for Enterprise Linux 9 / 10 combines zero-sudo privilege separation, SELinux Enforcing, Apache-compatible LiteHTTPD, built-in adaptive ALTCHA PoW, and native MCP Streamable HTTP.',
+      'Open-source EL9/EL10 server panel with zero-sudo Go privilege separation, SELinux Enforcing, Apache-compatible LiteHTTPD, ALTCHA PoW & native MCP.',
     htmlLang: 'en',
   },
 };

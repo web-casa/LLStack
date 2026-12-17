@@ -1,4 +1,32 @@
 User-agent: *
 Allow: /
+Disallow: /demo/
+Disallow: /api/
+
+# Explicitly welcome AI search & retrieval crawlers for public documentation
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /demo/
+Disallow: /api/
+
+User-agent: ChatGPT-User
+Allow: /
+Disallow: /demo/
+Disallow: /api/
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /demo/
+Disallow: /api/
+
+User-agent: Claude-SearchBot
+Allow: /
+Disallow: /demo/
+Disallow: /api/
+
+User-agent: Google-Extended
+Allow: /
+Disallow: /demo/
+Disallow: /api/
 
 Sitemap: https://www.llstack.com/sitemap.xml

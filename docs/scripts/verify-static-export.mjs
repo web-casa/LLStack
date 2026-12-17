@@ -58,7 +58,18 @@ if (outFiles.size !== distFiles.size) {
 
 assert(fs.existsSync(path.join(OUT, 'index.html')), 'missing dist/index.html');
 assert(fs.existsSync(path.join(OUT, 'en', 'index.html')), 'missing dist/en/index.html');
+assert(fs.existsSync(path.join(OUT, 'og-image-zh.png')), 'missing dist/og-image-zh.png');
+assert(fs.existsSync(path.join(OUT, 'og-image-en.png')), 'missing dist/og-image-en.png');
+assert(fs.existsSync(path.join(OUT, 'favicon.ico')), 'missing dist/favicon.ico');
+assert(fs.existsSync(path.join(OUT, 'apple-touch-icon.png')), 'missing dist/apple-touch-icon.png');
 assert(fs.existsSync(path.join(OUT, 'demo', 'index.html')), 'missing interactive console demo: dist/demo/index.html');
+if (fs.existsSync(path.join(OUT, 'demo', 'index.html'))) {
+  const demoHtml = fs.readFileSync(path.join(OUT, 'demo', 'index.html'), 'utf8');
+  assert(
+    demoHtml.includes('name="robots" content="noindex, nofollow"'),
+    'dist/demo/index.html missing robots noindex, nofollow meta tag',
+  );
+}
 const demoAssetsDir = path.join(OUT, 'demo', 'assets');
 assert(
   fs.existsSync(demoAssetsDir) && fs.readdirSync(demoAssetsDir).some((f) => f.endsWith('.js')),
@@ -94,7 +105,7 @@ const missingAssets = new Set();
 const imgRe = /src="(\/screenshots\/[^"]+\.webp)"/g;
 const jsonLdRe = /<script type="application\/ld\+json">([\s\S]*?)<\/script>/g;
 
-function verifyHtmlPage(label, file, expectedLang, expectedCanonical) {
+function verifyHtmlPage(label, file, expectedLang, expectedCanonical, expectedTypes = []) {
   if (!fs.existsSync(file)) {
     errors.push(`missing HTML page: ${label} (${path.relative(ROOT, file)})`);
     return false;
@@ -111,9 +122,29 @@ function verifyHtmlPage(label, file, expectedLang, expectedCanonical) {
     html.includes('hrefLang="x-default"') || html.includes('hreflang="x-default"'),
     `${label}: missing hreflang x-default`,
   );
+  assert(
+    html.includes('content="summary_large_image"'),
+    `${label}: missing twitter:card summary_large_image`,
+  );
+  const expectedOgImg = expectedLang === 'lang="en"'
+    ? 'https://www.llstack.com/og-image-en.png'
+    : 'https://www.llstack.com/og-image-zh.png';
+  assert(
+    html.includes(`content="${expectedOgImg}"`),
+    `${label}: missing PNG og:image ${expectedOgImg}`,
+  );
+  assert(
+    !html.includes('og-image.svg'),
+    `${label}: still referencing SVG og-image.svg instead of PNG`,
+  );
+  assert(
+    !/href="https?:\/\/llstack\.com(?:\/|")/.test(html),
+    `${label}: contains non-canonical apex link to llstack.com instead of www.llstack.com`,
+  );
 
-  // Verify JSON-LD parses cleanly
+  // Verify JSON-LD parses cleanly and contains expected schema types
   let jsonLdCount = 0;
+  const foundTypes = new Set();
   jsonLdRe.lastIndex = 0;
   let jm;
   while ((jm = jsonLdRe.exec(html)) !== null) {
@@ -121,11 +152,21 @@ function verifyHtmlPage(label, file, expectedLang, expectedCanonical) {
     try {
       const obj = JSON.parse(jm[1]);
       assert(Boolean(obj && obj['@context']), `${label}: JSON-LD missing @context`);
+      if (Array.isArray(obj['@graph'])) {
+        for (const node of obj['@graph']) {
+          if (node && node['@type']) foundTypes.add(node['@type']);
+        }
+      } else if (obj['@type']) {
+        foundTypes.add(obj['@type']);
+      }
     } catch (e) {
       errors.push(`${label}: invalid JSON-LD (${e.message})`);
     }
   }
   assert(jsonLdCount > 0, `${label}: missing application/ld+json script`);
+  for (const t of expectedTypes) {
+    assert(foundTypes.has(t), `${label}: JSON-LD missing required @type "${t}"`);
+  }
 
   // Verify referenced screenshots exist in dist/
   imgRe.lastIndex = 0;
@@ -140,20 +181,39 @@ function verifyHtmlPage(label, file, expectedLang, expectedCanonical) {
 }
 
 let verifiedPages = 0;
-if (verifyHtmlPage('zh home', path.join(OUT, 'index.html'), 'lang="zh-CN"', 'https://www.llstack.com/')) {
+if (
+  verifyHtmlPage(
+    'zh home',
+    path.join(OUT, 'index.html'),
+    'lang="zh-CN"',
+    'https://www.llstack.com/',
+    ['Organization', 'WebSite', 'SoftwareApplication'],
+  )
+) {
   verifiedPages++;
 }
-if (verifyHtmlPage('en home', path.join(OUT, 'en', 'index.html'), 'lang="en"', 'https://www.llstack.com/en/')) {
+if (
+  verifyHtmlPage(
+    'en home',
+    path.join(OUT, 'en', 'index.html'),
+    'lang="en"',
+    'https://www.llstack.com/en/',
+    ['Organization', 'WebSite', 'SoftwareApplication'],
+  )
+) {
   verifiedPages++;
 }
 
 for (const slug of Array.from(zhSlugs).sort()) {
+  const docTypes =
+    slug === 'reference/faq' ? ['TechArticle', 'BreadcrumbList', 'FAQPage'] : ['TechArticle', 'BreadcrumbList'];
   if (
     verifyHtmlPage(
       `zh/${slug}`,
       path.join(OUT, slug, 'index.html'),
       'lang="zh-CN"',
       `https://www.llstack.com/${slug}/`,
+      docTypes,
     )
   ) {
     verifiedPages++;
@@ -164,6 +224,7 @@ for (const slug of Array.from(zhSlugs).sort()) {
       path.join(OUT, 'en', slug, 'index.html'),
       'lang="en"',
       `https://www.llstack.com/en/${slug}/`,
+      docTypes,
     )
   ) {
     verifiedPages++;
@@ -215,13 +276,56 @@ assert(Boolean(robotsFile), 'missing dist/robots.txt');
 if (robotsFile) {
   const txt = fs.readFileSync(robotsFile, 'utf8');
   assert(txt.includes('Sitemap: https://www.llstack.com/sitemap.xml'), 'robots.txt missing Sitemap directive');
+  assert(txt.includes('Disallow: /demo/'), 'robots.txt missing Disallow: /demo/');
+  assert(txt.includes('Disallow: /api/'), 'robots.txt missing Disallow: /api/');
+}
+
+const headersFile = findArtifact('_headers');
+assert(Boolean(headersFile), 'missing dist/_headers');
+if (headersFile) {
+  const txt = fs.readFileSync(headersFile, 'utf8');
+  assert(txt.includes('X-Robots-Tag: noindex, nofollow'), '_headers missing X-Robots-Tag noindex for /demo & /api');
+  assert(txt.includes("frame-ancestors 'self'"), "_headers missing same-origin frame-ancestors 'self' for /demo");
+  assert(txt.includes('Strict-Transport-Security'), '_headers missing Strict-Transport-Security');
 }
 
 const redirectsFile = findArtifact('_redirects');
 assert(Boolean(redirectsFile), 'missing dist/_redirects');
+let redirectSummary = '0 rules';
 if (redirectsFile) {
   const txt = fs.readFileSync(redirectsFile, 'utf8');
-  assert(txt.includes('/docs/*') && txt.includes('301'), '_redirects missing expected 301 legacy redirect rules');
+  for (const required of ['/sitemap-index.xml', '/sitemap-0.xml', '/docs/*', '/zh/Introduction/*', '/lsws/litespeed/*', '/vhost/https']) {
+    assert(txt.includes(required), `_redirects missing required legacy rule: ${required}`);
+  }
+  let staticCount = 0;
+  let dynamicCount = 0;
+  for (const rawLine of txt.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const parts = line.split(/\s+/);
+    if (parts.length < 3) {
+      errors.push(`_redirects malformed rule: ${line}`);
+      continue;
+    }
+    const [src, dst, code] = parts;
+    assert(code === '301', `_redirects expected 301 status for ${src}, got ${code}`);
+    if (src.includes('*') || src.includes(':')) {
+      dynamicCount++;
+    } else {
+      staticCount++;
+    }
+    if (!dst.includes(':splat') && !dst.startsWith('http://') && !dst.startsWith('https://')) {
+      const rel = dst.replace(/^\//, '');
+      const exists =
+        dst === '/'
+          ? fs.existsSync(path.join(OUT, 'index.html'))
+          : fs.existsSync(path.join(OUT, rel)) || fs.existsSync(path.join(OUT, rel, 'index.html'));
+      assert(exists, `_redirects broken 301 destination (404 in dist): ${src} -> ${dst}`);
+    }
+  }
+  assert(staticCount <= 2000, `_redirects static rule count (${staticCount}) exceeds CF Pages 2000 limit`);
+  assert(dynamicCount <= 100, `_redirects dynamic rule count (${dynamicCount}) exceeds CF Pages 100 limit`);
+  redirectSummary = `${staticCount} static + ${dynamicCount} dynamic (all destinations verified)`;
 }
 
 const llmsFile = findArtifact('llms.txt');
@@ -249,5 +353,5 @@ if (errors.length > 0) {
 }
 
 console.log(
-  `STATIC EXPORT VERIFICATION PASSED: ${verifiedPages} bilingual HTML pages (SEO + JSON-LD), matching out/dist (${distFiles.size} files), /demo/ SPA, search index, sitemap.xml, robots.txt, _redirects, llms.txt, llms-full.txt, and all screenshot assets verified.`,
+  `STATIC EXPORT VERIFICATION PASSED: ${verifiedPages} bilingual HTML pages (SEO + PNG OG + Twitter + JSON-LD @graph), matching out/dist (${distFiles.size} files), /demo/ noindex SPA, search index, sitemap.xml, robots.txt, _headers, _redirects (${redirectSummary}), llms.txt, llms-full.txt, and all screenshot assets verified.`,
 );

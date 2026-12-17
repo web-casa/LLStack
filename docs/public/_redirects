@@ -1,35 +1,142 @@
-# Legacy URL mappings — preserve SEO equity from the old Hugo docs site
+# LLStack v2.0 Cloudflare Pages Redirects
 # Format: /source /destination [status]
-# See https://developers.cloudflare.com/pages/configuration/redirects/
+# Reference: https://developers.cloudflare.com/pages/configuration/redirects/
+# Rules are case-sensitive and evaluated top-to-bottom (first match wins).
+# Every destination below is verified to exist in docs/dist by verify-static-export.mjs.
 
-# ── /lsws/* (LiteSpeed one-click docs) ────────────────────────────────────
-/lsws/install/*            /guide/getting-started/           301
-/lsws/LiteSpeed/*          /guide/litehttpd/                 301
-/lsws/php/*                /guide/php/                       301
-/lsws/mysql/*              /guide/databases/                 301
-/lsws/redis/*              /guide/for-users/                 301
-/lsws/*                    /guide/litehttpd/                 301
+# ── Starlight -> Fumadocs Sitemap transition ──────────────────────────────
+/sitemap-index.xml                 /sitemap.xml                     301
+/sitemap-0.xml                     /sitemap.xml                     301
 
-# ── /ols/* (OpenLiteSpeed variant docs) ───────────────────────────────────
-/ols/openlitespeed/*       /guide/litehttpd/                 301
-/ols/php/*                 /guide/php/                       301
-/ols/mysql/*               /guide/databases/                 301
-/ols/redis/*               /guide/for-users/                 301
-/ols/dockerfiles/*         /guide/installation/              301
-/ols/*                     /guide/litehttpd/                 301
+# ── Section directory roots & common inbound-link shortcuts ───────────────
+/guide                             /guide/getting-started/          301
+/guide/                            /guide/getting-started/          301
+/reference                         /reference/compatibility/        301
+/reference/                        /reference/compatibility/        301
+/en/guide                          /en/guide/getting-started/       301
+/en/guide/                         /en/guide/getting-started/       301
+/en/reference                      /en/reference/compatibility/     301
+/en/reference/                     /en/reference/compatibility/     301
+/install                           /guide/getting-started/          301
+/install/                          /guide/getting-started/          301
+/download                          /guide/getting-started/          301
+/download/                         /guide/getting-started/          301
+/changelog                         /reference/changelog/            301
+/changelog/                        /reference/changelog/            301
+/faq                               /reference/faq/                  301
+/faq/                              /reference/faq/                  301
+/docs                              /guide/getting-started/          301
+/docs/                             /guide/getting-started/          301
+/docs/*                            /guide/getting-started/          301
 
-# ── /others/* (legacy admin articles) ─────────────────────────────────────
-/others/firewall.html      /guide/security/                  301
-/others/Security-group.html /guide/security/                 301
-/others/fdisk.html         /guide/for-admins/                301
-/others/*                  /guide/for-admins/                301
+# ── 2020-2024 VuePress /lsws/* (case-sensitive variants covered) ──────────
+/lsws/install                      /guide/getting-started/          301
+/lsws/install/*                    /guide/getting-started/          301
+/lsws/panel                        /guide/console-overview/         301
+/lsws/panel/*                      /guide/console-overview/         301
+/lsws/php                          /guide/php/                      301
+/lsws/php/*                        /guide/php/                      301
+/lsws/mysql                        /guide/databases/                301
+/lsws/mysql/*                      /guide/databases/                301
+/lsws/redis                        /guide/databases/                301
+/lsws/redis/*                      /guide/databases/                301
+/lsws/others/firewall              /guide/security/                 301
+/lsws/others/firewall.html         /guide/security/                 301
+/lsws/others/Security-group.html   /guide/security/                 301
+/lsws/others/security-group        /guide/security/                 301
+/lsws/others/security-group.html   /guide/security/                 301
+/lsws/others/fdisk                 /guide/for-admins/               301
+/lsws/others/fdisk.html            /guide/for-admins/               301
+/lsws/others                       /guide/for-admins/               301
+/lsws/others/*                     /guide/for-admins/               301
+/lsws/LiteSpeed                    /guide/litehttpd/                301
+/lsws/LiteSpeed/*                  /guide/litehttpd/                301
+/lsws/litespeed                    /guide/litehttpd/                301
+/lsws/litespeed/*                  /guide/litehttpd/                301
+/lsws/Lite                         /guide/litehttpd/                301
+/lsws/Lite/*                       /guide/litehttpd/                301
+/lsws/lite                         /guide/litehttpd/                301
+/lsws/lite/*                       /guide/litehttpd/                301
+/lsws                              /guide/litehttpd/                301
+/lsws/*                            /guide/litehttpd/                301
 
-# ── Getting-started + vhost shortcuts ────────────────────────────────────
-/start/*                   /guide/getting-started/           301
-/vhost/*                   /guide/sites/                     301
+# ── 2020-2024 VuePress /ols/* ─────────────────────────────────────────────
+/ols/openlitespeed                 /guide/litehttpd/                301
+/ols/openlitespeed/*               /guide/litehttpd/                301
+/ols/php                           /guide/php/                      301
+/ols/php/*                         /guide/php/                      301
+/ols/mysql                         /guide/databases/                301
+/ols/mysql/*                       /guide/databases/                301
+/ols/redis                         /guide/databases/                301
+/ols/redis/*                       /guide/databases/                301
+/ols/dockerfiles                   /guide/installation/             301
+/ols/dockerfiles/*                 /guide/installation/             301
+/ols                               /guide/litehttpd/                301
+/ols/*                             /guide/litehttpd/                301
 
-# ── Convenience aliases for common inbound-link patterns ──────────────────
-/install                   /guide/getting-started/           301
-/download                  /guide/getting-started/           301
-/docs                      /guide/                           301
-/docs/*                    /guide/:splat                     301
+# ── 2020-2024 VuePress /others/* (.html + clean + case variants) ──────────
+/others/firewall                   /guide/security/                 301
+/others/firewall.html              /guide/security/                 301
+/others/Security-group.html        /guide/security/                 301
+/others/security-group             /guide/security/                 301
+/others/security-group.html        /guide/security/                 301
+/others/changelog                  /reference/changelog/            301
+/others/changelog.html             /reference/changelog/            301
+/others/fdisk                      /guide/for-admins/               301
+/others/fdisk.html                 /guide/for-admins/               301
+/others                            /guide/for-admins/               301
+/others/*                          /guide/for-admins/               301
+
+# ── 2020-2024 VuePress /start/* & /vhost/* ────────────────────────────────
+/start                             /guide/getting-started/          301
+/start/*                           /guide/getting-started/          301
+/vhost/https                       /guide/ssl/                      301
+/vhost/https.html                  /guide/ssl/                      301
+/vhost/HTTPS.html                  /guide/ssl/                      301
+/vhost/https/*                     /guide/ssl/                      301
+/vhost                             /guide/sites/                    301
+/vhost/*                           /guide/sites/                    301
+
+# ── 2019 Legacy VuePress /zh/* (previously 404 across all paths) ──────────
+/zh/Introduction                   /guide/getting-started/          301
+/zh/Introduction/*                 /guide/getting-started/          301
+/zh/introduction                   /guide/getting-started/          301
+/zh/introduction/*                 /guide/getting-started/          301
+/zh/install                        /guide/installation/             301
+/zh/install/*                      /guide/installation/             301
+/zh/panel                          /guide/console-overview/         301
+/zh/panel/*                        /guide/console-overview/         301
+/zh/php                            /guide/php/                      301
+/zh/php/*                          /guide/php/                      301
+/zh/mysql                          /guide/databases/                301
+/zh/mysql/*                        /guide/databases/                301
+/zh/redis                          /guide/databases/                301
+/zh/redis/*                        /guide/databases/                301
+/zh/Lite                           /guide/litehttpd/                301
+/zh/Lite/*                         /guide/litehttpd/                301
+/zh/lite                           /guide/litehttpd/                301
+/zh/lite/*                         /guide/litehttpd/                301
+/zh/LiteSpeed                      /guide/litehttpd/                301
+/zh/LiteSpeed/*                    /guide/litehttpd/                301
+/zh/litespeed                      /guide/litehttpd/                301
+/zh/litespeed/*                    /guide/litehttpd/                301
+/zh/vhost/HTTPS.html               /guide/ssl/                      301
+/zh/vhost/https                    /guide/ssl/                      301
+/zh/vhost/https.html               /guide/ssl/                      301
+/zh/vhost/https/*                  /guide/ssl/                      301
+/zh/vhost                          /guide/sites/                    301
+/zh/vhost/*                        /guide/sites/                    301
+/zh/others/Security-group.html     /guide/security/                 301
+/zh/others/security-group          /guide/security/                 301
+/zh/others/security-group.html     /guide/security/                 301
+/zh/others/firewall                /guide/security/                 301
+/zh/others/firewall.html           /guide/security/                 301
+/zh/others/changelog               /reference/changelog/            301
+/zh/others/changelog.html          /reference/changelog/            301
+/zh/others/fdisk                   /guide/for-admins/               301
+/zh/others/fdisk.html              /guide/for-admins/               301
+/zh/others                         /guide/for-admins/               301
+/zh/others/*                       /guide/for-admins/               301
+/zh                                /                                301
+/zh/                               /                                301
+/zh/*                              /                                301

@@ -1,16 +1,28 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#0f172a"/>
-      <stop offset="100%" stop-color="#1e293b"/>
+      <stop offset="0%" stop-color="#09090b"/>
+      <stop offset="100%" stop-color="#111114"/>
+    </linearGradient>
+    <linearGradient id="beam" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#10b981" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
     </linearGradient>
   </defs>
   <rect width="1200" height="630" fill="url(#bg)"/>
-  <rect x="0" y="0" width="1200" height="4" fill="#f59e0b"/>
-  <text x="100" y="220" font-family="system-ui, -apple-system, sans-serif" font-size="72" font-weight="700" fill="#f59e0b">LLStack</text>
-  <text x="100" y="300" font-family="system-ui, -apple-system, sans-serif" font-size="32" fill="#94a3b8">Open-source server management panel</text>
-  <text x="100" y="350" font-family="system-ui, -apple-system, sans-serif" font-size="32" fill="#94a3b8">powered by LiteHttpd</text>
-  <text x="100" y="440" font-family="system-ui, -apple-system, sans-serif" font-size="22" fill="#64748b">Apache-level compatibility | LiteSpeed-level performance</text>
-  <text x="100" y="520" font-family="monospace" font-size="18" fill="#475569">curl -fsSL https://llstack.com/install.sh | sudo bash</text>
-  <rect x="80" y="490" width="520" height="44" rx="6" fill="none" stroke="#334155" stroke-width="1"/>
+  <rect x="0" y="0" width="1200" height="4" fill="#10b981"/>
+  <polygon points="740,0 880,0 740,630 600,630" fill="url(#beam)"/>
+  <polygon points="940,0 1080,0 940,630 800,630" fill="url(#beam)"/>
+  <g transform="translate(88, 128) scale(1.1)">
+    <path fill="#10B981" d="M15.5 11h10L19 44h13.5l-2.2 10H6.5L15.5 11Z"/>
+    <path fill="#34D399" d="M35.5 11h10L39 44h16.5l-2.2 10H26.5l9-43Z"/>
+  </g>
+  <text x="176" y="182" font-family="system-ui, -apple-system, sans-serif" font-size="56" font-weight="700" fill="#ffffff">LLStack v2.0</text>
+  <text x="96" y="280" font-family="system-ui, -apple-system, sans-serif" font-size="38" font-weight="700" fill="#fafafa">Security-First Control Panel for Enterprise Linux</text>
+  <text x="96" y="344" font-family="system-ui, -apple-system, sans-serif" font-size="24" fill="#a1a1aa">Pure-Go zero-sudo separation · SELinux Enforcing · LiteHTTPD · ALTCHA · MCP</text>
+  <rect x="96" y="420" width="600" height="52" rx="10" fill="#18181b" stroke="#27272a" stroke-width="1"/>
+  <text x="120" y="453" font-family="ui-monospace, SFMono-Regular, monospace" font-size="20" fill="#34d399">sudo dnf install -y llstack llstack-selinux</text>
+  <text x="96" y="560" font-family="ui-monospace, SFMono-Regular, monospace" font-size="18" fill="#6ee7b7">https://www.llstack.com/</text>
+  <text x="920" y="560" font-family="ui-monospace, SFMono-Regular, monospace" font-size="18" fill="#71717a">AGPL-3.0 · Open Source</text>
 </svg>

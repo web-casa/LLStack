@@ -1,7 +1,16 @@
 ---
 title: 故障排查
-description: 常见问题解决方案和日志位置
+description: LLStack Panel v2.0 常见故障诊断指南：面板访问、SELinux 上下文、站点 403/500、LiteHTTPD、lsphp、SSL 签发与日志定位
 ---
+
+## 快速体检
+
+排查任何异常前，建议优先运行内建诊断与审计链校验命令：
+
+```bash
+sudo -u llstack llstack -config /etc/llstack/llstack.yaml doctor
+sudo -u llstack llstack -config /etc/llstack/llstack.yaml audit-verify
+```
 
 ## 常见问题
 
@@ -10,35 +19,38 @@ description: 常见问题解决方案和日志位置
 <Steps>
 
 <Step>
-### 检查面板服务是否运行
+### 检查双进程服务是否运行
 
 ```bash
 sudo systemctl status llstack llstack-priv
+sudo journalctl -u llstack -u llstack-priv -n 100 --no-pager
 ```
 </Step>
 
 <Step>
-### 检查端口是否监听
+### 检查监听端口与特权 Socket
 
 ```bash
-ss -tlnp | grep 8080
+ss -tlnp | grep -E '8080|2222'
+ls -lZ /run/llstack/priv.sock
 ```
 </Step>
 
 <Step>
-### 检查防火墙
+### 检查防火墙（firewalld）
 
 ```bash
 sudo firewall-cmd --list-ports
-# 确认包含 8080/tcp（以及独立 SFTP 所需的 2222/tcp）
+# 确认包含 8080/tcp（面板）、443/tcp（HTTPS）及 2222/tcp（独立纯 Go SFTP）
 ```
 </Step>
 
 <Step>
-### 检查 SELinux
+### 检查 SELinux 拒绝记录（AVC）
 
 ```bash
-sudo setsebool -P httpd_can_network_connect 1
+getenforce
+sudo ausearch -m avc -ts recent
 ```
 </Step>
 
@@ -48,17 +60,16 @@ sudo setsebool -P httpd_can_network_connect 1
 
 可能的原因：
 
-- **文件权限不正确** — 确保站点目录所有者是对应的系统用户
-- **文档根目录不存在** — 检查 vhost 配置中的 docRoot 路径
-- **缺少 index 文件** — 确保目录下有 index.html 或 index.php
+- **文件所有权或 SELinux 上下文不正确** — 确保站点目录归属于隔离系统用户 `www-<site>` 并具有正确的 `httpd_sys_content_t` 标签
+- **文档根目录不存在** — 检查 vhost 配置中的 `docRoot` 路径
+- **缺少索引文件** — 确保目录下存在 `index.html` 或 `index.php`
 
 ```bash
-# 检查文件权限
-ls -la /home/user/public_html/example.com/
+# 检查站点目录权限与 SELinux 标签
+ls -laZ /srv/llstack/sites/<site>/home/
 
-# 修复权限
-sudo chown -R user:user /home/user/public_html/example.com/
-sudo chmod -R 755 /home/user/public_html/example.com/
+# 恢复默认 SELinux 上下文
+sudo restorecon -Rv /srv/llstack/sites/<site>/
 ```
 
 ### PHP 页面显示空白或 500
@@ -66,26 +77,19 @@ sudo chmod -R 755 /home/user/public_html/example.com/
 <Steps>
 
 <Step>
-### 检查 PHP 错误日志
-
-```bash
-tail -f /opt/remi/php83/root/var/log/php-fpm/error.log
-```
-</Step>
-
-<Step>
-### 检查 LiteHttpd 错误日志
+### 检查 LiteHTTPD 与站点错误日志
 
 ```bash
 tail -f /usr/local/lsws/logs/error.log
+tail -f /srv/llstack/sites/<site>/logs/error.log
 ```
 </Step>
 
 <Step>
-### 确认 PHP 版本正确安装
+### 确认 REMI php-litespeed (lsphp) 二进制正常
 
 ```bash
-/opt/remi/php83/root/usr/bin/php -v
+/opt/remi/php85/root/usr/bin/lsphp -v
 ```
 </Step>
 
@@ -93,27 +97,21 @@ tail -f /usr/local/lsws/logs/error.log
 
 ### SSL 证书签发失败
 
-- **域名未解析** — 确认域名 A 记录指向服务器 IP
-- **80 端口不通** — Let's Encrypt 需要通过 80 端口验证
-- **防火墙限制** — 确保 80 端口在安全组中已开放
-
-```bash
-# 手动测试 acme.sh
-/root/.acme.sh/acme.sh --issue -d example.com -w /home/user/public_html/example.com --debug
-```
+- **域名未解析** — 确认域名 A / AAAA 记录已正确指向当前服务器 IP
+- **80 端口不通** — Let's Encrypt HTTP-01 验证需放行公网 `80/tcp`
+- **云厂商安全组限制** — 确保云安全组与 `firewalld` 均已放行 `80/tcp` 与 `443/tcp`
 
 ### MariaDB 连接失败
 
-- **ERROR 1698 (Access denied)** — MariaDB 10.11+ 默认使用 unix_socket 认证
+- **ERROR 1698 (Access denied)** — MariaDB 10.11+ / 12.3 默认对 root 启用 `unix_socket` 认证，普通业务账号请使用密码认证：
 
   ```sql
   ALTER USER 'username'@'localhost' IDENTIFIED VIA mysql_native_password USING PASSWORD('password');
   ```
 
-- **服务未启动**
+- **确认数据库服务状态**
 
   ```bash
-  sudo systemctl start mariadb
   sudo systemctl status mariadb
   ```
 
@@ -122,23 +120,23 @@ tail -f /usr/local/lsws/logs/error.log
 <Steps>
 
 <Step>
-### 检查 .htaccess 权限
+### 检查 `.htaccess` 与目录权限
 
 ```bash
-ls -la /home/user/public_html/example.com/.htaccess
+ls -laZ /srv/llstack/sites/<site>/home/.htaccess
 ```
 </Step>
 
 <Step>
-### 确认 PHP handler 映射正确
+### 确认 LiteHTTPD 虚拟主机 PHP 处理器映射
 
 ```bash
-grep scripthandler /usr/local/lsws/conf/vhosts/example.com/vhconf.conf
+grep -n scripthandler /usr/local/lsws/conf/vhosts/<domain>/vhconf.conf
 ```
 </Step>
 
 <Step>
-### 重载 LiteHttpd
+### 平滑重载 LiteHTTPD
 
 ```bash
 sudo /usr/local/lsws/bin/lswsctrl reload
@@ -147,37 +145,32 @@ sudo /usr/local/lsws/bin/lswsctrl reload
 
 </Steps>
 
-## 日志位置
+## 核心日志与数据路径 (v2.0)
 
-| 日志 | 路径 |
+| 组件 / 日志 | 路径或命令 |
 |------|------|
-| LiteHttpd 错误日志 | `/usr/local/lsws/logs/error.log` |
-| LiteHttpd 访问日志 | `/usr/local/lsws/logs/access.log` |
-| 面板应用日志 | `/opt/llstack/logs/panel.log` |
-| 面板审计日志 | 面板数据库 `audit_logs` 表 |
-| PHP 错误日志 | `/opt/remi/php{VER}/root/var/log/php-fpm/error.log` |
-| MariaDB 日志 | `/var/log/mariadb/mariadb.log` |
-| acme.sh 日志 | `/root/.acme.sh/acme.sh.log` |
+| 面板主进程与特权守护日志 | `journalctl -u llstack -u llstack-priv` |
+| 面板配置与数据目录 | `/etc/llstack/llstack.yaml`、`/var/lib/llstack/llstack.db` |
+| 特权 IPC Unix Socket | `/run/llstack/priv.sock`（`0660 root:llstack`） |
+| 站点隔离根目录与站点日志 | `/srv/llstack/sites/<site>/home/`、`/srv/llstack/sites/<site>/logs/` |
+| LiteHTTPD 错误与访问日志 | `/usr/local/lsws/logs/error.log`、`/usr/local/lsws/logs/access.log` |
+| 面板防篡改审计日志 | SQLite `audit_logs` 表（`llstack audit-verify` 校验哈希链） |
+| MariaDB / PostgreSQL 日志 | `/var/log/mariadb/mariadb.log`、`journalctl -u postgresql*` |
 
-## 服务重启
+## 服务平滑重载与重启
 
 ```bash
-# 重启面板
+# 重启面板双进程
 sudo systemctl restart llstack-priv llstack
 
-# 重载 LiteHttpd (不中断连接)
+# 平滑重载 LiteHTTPD（不中断现有连接）
 sudo /usr/local/lsws/bin/lswsctrl reload
 
-# 重启 LiteHttpd
-sudo /usr/local/lsws/bin/lswsctrl restart
-
-# 重启 MariaDB
+# 重启数据库与缓存服务
 sudo systemctl restart mariadb
-
-# 重启 Redis
-sudo systemctl restart redis
+sudo systemctl restart valkey
 ```
 
 <Callout type="info">
-优先使用 `reload`（平滑重载）而非 `restart`（完全重启），避免中断正在进行的连接。
+对 LiteHTTPD 优先使用 `reload`（平滑重载）而非 `restart`（完全重启），避免中断正在处理的线上请求。
 </Callout>

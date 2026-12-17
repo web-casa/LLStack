@@ -15,7 +15,7 @@ import { FeatureBento } from './feature-bento';
 import { VerificationLedger } from './verification-ledger';
 import type { Locale } from '@/lib/i18n';
 import { localeHref } from '@/lib/i18n';
-import { demoHref, GITHUB_URL, GITHUB_V2_URL, safeJsonLd, SITE_URL } from '@/lib/site-config';
+import { demoHref, GITHUB_URL, GITHUB_V2_URL, ogImageFor, safeJsonLd, SITE_META, SITE_URL } from '@/lib/site-config';
 
 /**
  * Bespoke Twin-Pillar 12° geometric signal field for the Hero section.
@@ -115,21 +115,73 @@ export function HomePageView({ locale }: { locale: Locale }) {
     },
   ];
 
+  const homeUrl = isEn ? `${SITE_URL}/en/` : `${SITE_URL}/`;
+  const ogImg = ogImageFor(locale);
   const jsonLd = {
     '@context': 'https://schema.org',
-    '@type': 'SoftwareApplication',
-    name: 'LLStack Panel v2.0',
-    applicationCategory: 'DeveloperApplication',
-    operatingSystem: 'Enterprise Linux 9, Enterprise Linux 10 (AlmaLinux, Rocky Linux, RHEL, CentOS Stream)',
-    license: 'https://www.gnu.org/licenses/agpl-3.0.html',
-    url: isEn ? `${SITE_URL}/en/` : `${SITE_URL}/`,
-    downloadUrl: GITHUB_URL,
-    softwareVersion: '2.0.0',
-    offers: {
-      '@type': 'Offer',
-      price: '0',
-      priceCurrency: 'USD',
-    },
+    '@graph': [
+      {
+        '@type': 'Organization',
+        '@id': `${SITE_URL}/#organization`,
+        name: 'LLStack',
+        url: `${SITE_URL}/`,
+        logo: {
+          '@type': 'ImageObject',
+          url: `${SITE_URL}/apple-touch-icon.png`,
+          width: 180,
+          height: 180,
+        },
+        sameAs: [GITHUB_URL, 'https://github.com/web-casa'],
+      },
+      {
+        '@type': 'WebSite',
+        '@id': `${SITE_URL}/#website`,
+        name: 'LLStack',
+        url: homeUrl,
+        inLanguage: isEn ? 'en' : 'zh-CN',
+        description: SITE_META[locale].description,
+        publisher: { '@id': `${SITE_URL}/#organization` },
+      },
+      {
+        '@type': 'SoftwareApplication',
+        '@id': `${SITE_URL}/#software`,
+        name: 'LLStack Panel v2.0',
+        applicationCategory: 'DeveloperApplication',
+        applicationSubCategory: 'Server Management Control Panel',
+        operatingSystem:
+          'Enterprise Linux 9, Enterprise Linux 10 (AlmaLinux, Rocky Linux, RHEL, CentOS Stream)',
+        license: 'https://www.gnu.org/licenses/agpl-3.0.html',
+        url: homeUrl,
+        downloadUrl: GITHUB_V2_URL,
+        codeRepository: GITHUB_URL,
+        softwareVersion: '2.0.0',
+        image: ogImg.url,
+        description: SITE_META[locale].description,
+        author: { '@id': `${SITE_URL}/#organization` },
+        featureList: isEn
+          ? [
+              'Zero-sudo dual-process Go privilege separation with os.Root jail',
+              'SELinux Enforcing full policy compliance on EL9 and EL10',
+              'Apache .htaccess-compatible LiteHTTPD engine with 5D BotChallenge',
+              'Built-in adaptive ALTCHA v1 SHA-256 Proof-of-Work login defense',
+              'Native MCP Streamable HTTP (2025-03-26) for AI agent automation',
+              'Standalone pure-Go SFTP server, MultiPHP 8.0-8.6, PostgreSQL 16-19, MariaDB 12.3 LTS',
+            ]
+          : [
+              '纯 Go 零 sudo 双进程权限分离与 os.Root 文件系统沙箱',
+              'EL9/EL10 全程 SELinux Enforcing 策略原生兼容',
+              '兼容 Apache .htaccess 的 LiteHTTPD 引擎与 5D BotChallenge',
+              '内置零外网自适应 ALTCHA v1 PoW 登录防爆破',
+              '原生 MCP Streamable HTTP (2025-03-26) AI 智能体调度',
+              '独立纯 Go SFTP、MultiPHP 8.0-8.6、PostgreSQL 16-19 与 MariaDB 12.3 LTS',
+            ],
+        offers: {
+          '@type': 'Offer',
+          price: '0',
+          priceCurrency: 'USD',
+        },
+      },
+    ],
   };
 
   return (

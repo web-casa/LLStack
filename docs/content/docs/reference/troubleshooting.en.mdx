@@ -1,7 +1,16 @@
 ---
 title: Troubleshooting
-description: Common issues and solutions, log locations
+description: Diagnose LLStack Panel v2.0 issues including service startup, SELinux AVC denials, site 403/500 errors, LiteHTTPD, lsphp, SSL, and v2 log locations
 ---
+
+## Quick Health Diagnostics
+
+Before diving into individual services, run the built-in health and audit-chain verifiers:
+
+```bash
+sudo -u llstack llstack -config /etc/llstack/llstack.yaml doctor
+sudo -u llstack llstack -config /etc/llstack/llstack.yaml audit-verify
+```
 
 ## Common Issues
 
@@ -10,76 +19,92 @@ description: Common issues and solutions, log locations
 <Steps>
 
 <Step>
-### Check panel services: `sudo systemctl status llstack llstack-priv`
+### Check dual-process panel services
 
+```bash
+sudo systemctl status llstack llstack-priv
+sudo journalctl -u llstack -u llstack-priv -n 100 --no-pager
+```
 </Step>
 
 <Step>
-### Check port: `ss -tlnp | grep 8080`
+### Check listening ports & privileged socket
 
+```bash
+ss -tlnp | grep -E '8080|2222'
+ls -lZ /run/llstack/priv.sock
+```
 </Step>
 
 <Step>
-### Check firewall: `sudo firewall-cmd --list-ports`
+### Check firewalld ports
 
+```bash
+sudo firewall-cmd --list-ports
+# Confirm 8080/tcp (panel), 443/tcp (HTTPS), and 2222/tcp (pure-Go SFTP)
+```
 </Step>
 
 <Step>
-### Check SELinux: `sudo setsebool -P httpd_can_network_connect 1`
+### Inspect SELinux AVC denials
 
+```bash
+getenforce
+sudo ausearch -m avc -ts recent
+```
 </Step>
 
 </Steps>
 
 ### Site Shows 403 Forbidden
 
-- Incorrect file permissions — ensure site directory is owned by the system user
-- Document root doesn't exist
-- Missing index file (index.html or index.php)
+- Incorrect file ownership or SELinux context — confirm the site tree is owned by its isolated `www-<site>` user with proper `httpd_sys_content_t` labels
+- Document root does not exist in vhost config
+- Missing index file (`index.html` or `index.php`)
 
 ```bash
-sudo chown -R user:user /home/user/public_html/example.com/
-sudo chmod -R 755 /home/user/public_html/example.com/
+ls -laZ /srv/llstack/sites/<site>/home/
+sudo restorecon -Rv /srv/llstack/sites/<site>/
 ```
 
 ### PHP Pages Show Blank or 500
 
-Check PHP error log, LiteHttpd error log, and verify PHP installation.
+Check LiteHTTPD logs (`/usr/local/lsws/logs/error.log`), per-site logs (`/srv/llstack/sites/<site>/logs/error.log`), and verify the REMI `lsphp` binary (`/opt/remi/php85/root/usr/bin/lsphp -v`).
 
 ### SSL Certificate Issuance Failed
 
-- Domain DNS not pointing to server
-- Port 80 blocked by firewall
-- Security group not configured
+- Domain DNS A/AAAA record does not point to this server
+- Port `80/tcp` blocked by `firewalld` or cloud security group
+- Rate limits reached on Let's Encrypt production endpoint
 
 ### MariaDB Connection Failed (ERROR 1698)
 
-MariaDB 10.11+ defaults to unix_socket auth:
+MariaDB 10.11+ / 12.3 defaults to `unix_socket` authentication for root:
 
 ```sql
 ALTER USER 'user'@'localhost' IDENTIFIED VIA mysql_native_password USING PASSWORD('password');
 ```
 
-## Log Locations
+## Core Log & Data Locations (v2.0)
 
-| Log | Path |
+| Component / Log | Path or Command |
 |-----|------|
-| LiteHttpd error | `/usr/local/lsws/logs/error.log` |
-| LiteHttpd access | `/usr/local/lsws/logs/access.log` |
-| Panel app | `/opt/llstack/logs/panel.log` |
-| PHP error | `/opt/remi/php{VER}/root/var/log/php-fpm/error.log` |
-| MariaDB | `/var/log/mariadb/mariadb.log` |
-| acme.sh | `/root/.acme.sh/acme.sh.log` |
+| Panel & privilege daemon logs | `journalctl -u llstack -u llstack-priv` |
+| Panel config & SQLite WAL | `/etc/llstack/llstack.yaml`, `/var/lib/llstack/llstack.db` |
+| Privileged IPC Unix socket | `/run/llstack/priv.sock` (`0660 root:llstack`) |
+| Isolated site root & site logs | `/srv/llstack/sites/<site>/home/`, `/srv/llstack/sites/<site>/logs/` |
+| LiteHTTPD error & access logs | `/usr/local/lsws/logs/error.log`, `/usr/local/lsws/logs/access.log` |
+| MariaDB / PostgreSQL logs | `/var/log/mariadb/mariadb.log`, `journalctl -u postgresql*` |
 
-## Service Restart
+## Service Reload & Restart
 
 ```bash
 sudo systemctl restart llstack-priv llstack # Panel & Privilege Helper
-sudo /usr/local/lsws/bin/lswsctrl reload # LiteHttpd (graceful)
-sudo systemctl restart mariadb           # MariaDB
-sudo systemctl restart redis             # Redis
+sudo /usr/local/lsws/bin/lswsctrl reload    # LiteHTTPD (graceful)
+sudo systemctl restart mariadb              # MariaDB
+sudo systemctl restart valkey               # Valkey / Redis
 ```
 
 <Callout type="info">
-Prefer `reload` (graceful) over `restart` to avoid dropping active connections.
+Prefer `reload` (graceful) over `restart` for LiteHTTPD to avoid dropping active client connections.
 </Callout>
