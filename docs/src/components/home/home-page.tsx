@@ -15,7 +15,7 @@ import { FeatureBento } from './feature-bento';
 import { VerificationLedger } from './verification-ledger';
 import type { Locale } from '@/lib/i18n';
 import { localeHref } from '@/lib/i18n';
-import { demoHref, GITHUB_URL, GITHUB_V2_URL, SITE_URL } from '@/lib/site-config';
+import { demoHref, GITHUB_URL, GITHUB_V2_URL, safeJsonLd, SITE_URL } from '@/lib/site-config';
 
 /**
  * Bespoke Twin-Pillar 12° geometric signal field for the Hero section.
@@ -136,7 +136,7 @@ export function HomePageView({ locale }: { locale: Locale }) {
     <div className="flex flex-1 flex-col">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }}
       />
 
       {/* Outer Fumadocs architectural container */}

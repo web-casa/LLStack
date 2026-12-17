@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Play, RotateCw } from 'lucide-react';
 import type { Locale } from '@/lib/i18n';
 
@@ -71,6 +71,7 @@ interface PoWResult {
   number: number;
   tookMs: number;
   rateKhs: number;
+  tier: 25000 | 50000;
 }
 
 export function LiveAltchaDemo({ locale }: { locale: Locale }) {
@@ -78,59 +79,86 @@ export function LiveAltchaDemo({ locale }: { locale: Locale }) {
   const [tier, setTier] = useState<25000 | 50000>(50000);
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<PoWResult | null>(null);
+  const runIdRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      runIdRef.current++;
+    };
+  }, []);
+
+  function selectTier(next: 25000 | 50000) {
+    if (running) return;
+    setTier(next);
+    setResult(null);
+  }
 
   async function runLiveChallenge() {
     if (running) return;
+    const myRun = ++runIdRef.current;
+    const activeTier = tier;
     setRunning(true);
-    await new Promise((r) => setTimeout(r, 16));
 
-    const enc = new TextEncoder();
-    const salt = `llstack-demo-${Math.floor(Math.random() * 1e6).toString(16)}?max=${tier}&n=`;
-    const saltBytes = enc.encode(salt);
-    const secret = Math.floor(tier * 0.25 + Math.random() * (tier * 0.65));
+    try {
+      await new Promise((r) => setTimeout(r, 16));
+      if (!mountedRef.current || runIdRef.current !== myRun) return;
 
-    const maxPadded = Math.ceil((saltBytes.length + 20 + 9) / 64) * 64;
-    const buf = new Uint8Array(maxPadded);
-    buf.set(saltBytes);
-    const dv = new DataView(buf.buffer);
-    const w = new Uint32Array(64);
-    const target = new Uint32Array(8);
-    const out = new Uint32Array(8);
-    const digits = new Uint8Array(20);
+      const enc = new TextEncoder();
+      const salt = `llstack-demo-${Math.floor(Math.random() * 1e6).toString(16)}?max=${activeTier}&n=`;
+      const saltBytes = enc.encode(salt);
+      const secret = Math.floor(activeTier * 0.25 + Math.random() * (activeTier * 0.65));
 
-    const secretLen = writeNumBytes(buf, saltBytes.length, secret, digits);
-    sha256Words(buf, secretLen, dv, w, target);
+      const maxPadded = Math.ceil((saltBytes.length + 20 + 9) / 64) * 64;
+      const buf = new Uint8Array(maxPadded);
+      buf.set(saltBytes);
+      const dv = new DataView(buf.buffer);
+      const w = new Uint32Array(64);
+      const target = new Uint32Array(8);
+      const out = new Uint32Array(8);
+      const digits = new Uint8Array(20);
 
-    const t0 = performance.now();
-    const chunk = 5000;
-    let found = -1;
-    for (let start = 0; start <= tier; start += chunk) {
-      const end = Math.min(tier, start + chunk - 1);
-      for (let n = start; n <= end; n++) {
-        const len = writeNumBytes(buf, saltBytes.length, n, digits);
-        sha256Words(buf, len, dv, w, out);
-        if (
-          out[0] === target[0] &&
-          out[1] === target[1] &&
-          out[2] === target[2] &&
-          out[3] === target[3] &&
-          out[4] === target[4] &&
-          out[5] === target[5] &&
-          out[6] === target[6] &&
-          out[7] === target[7]
-        ) {
-          found = n;
-          break;
+      const secretLen = writeNumBytes(buf, saltBytes.length, secret, digits);
+      sha256Words(buf, secretLen, dv, w, target);
+
+      const t0 = performance.now();
+      const chunk = 5000;
+      let found = -1;
+      for (let start = 0; start <= activeTier; start += chunk) {
+        if (!mountedRef.current || runIdRef.current !== myRun) return;
+        const end = Math.min(activeTier, start + chunk - 1);
+        for (let n = start; n <= end; n++) {
+          const len = writeNumBytes(buf, saltBytes.length, n, digits);
+          sha256Words(buf, len, dv, w, out);
+          if (
+            out[0] === target[0] &&
+            out[1] === target[1] &&
+            out[2] === target[2] &&
+            out[3] === target[3] &&
+            out[4] === target[4] &&
+            out[5] === target[5] &&
+            out[6] === target[6] &&
+            out[7] === target[7]
+          ) {
+            found = n;
+            break;
+          }
         }
+        if (found >= 0) break;
+        await new Promise((r) => setTimeout(r, 0));
       }
-      if (found >= 0) break;
-      await new Promise((r) => setTimeout(r, 0));
-    }
 
-    const elapsed = Math.max(1, Math.round(performance.now() - t0));
-    const rateKhs = Math.round(found / Math.max(elapsed, 1));
-    setResult({ number: found, tookMs: elapsed, rateKhs });
-    setRunning(false);
+      if (!mountedRef.current || runIdRef.current !== myRun) return;
+      const elapsed = Math.max(1, Math.round(performance.now() - t0));
+      const rateKhs = Math.round(found / elapsed);
+      setResult({ number: found, tookMs: elapsed, rateKhs, tier: activeTier });
+    } finally {
+      if (mountedRef.current && runIdRef.current === myRun) {
+        setRunning(false);
+      }
+    }
   }
 
   return (
@@ -139,8 +167,9 @@ export function LiveAltchaDemo({ locale }: { locale: Locale }) {
         <div className="inline-flex items-center gap-1 rounded-lg border border-fd-border bg-fd-muted/35 p-1 font-mono text-[13px]">
           <button
             type="button"
-            onClick={() => setTier(25000)}
-            className={`rounded-md px-2.5 py-1 transition-colors ${
+            disabled={running}
+            onClick={() => selectTier(25000)}
+            className={`rounded-md px-2.5 py-1 transition-colors disabled:opacity-50 ${
               tier === 25000
                 ? 'bg-fd-background font-semibold text-fd-foreground'
                 : 'text-fd-muted-foreground hover:text-fd-foreground'
@@ -150,8 +179,9 @@ export function LiveAltchaDemo({ locale }: { locale: Locale }) {
           </button>
           <button
             type="button"
-            onClick={() => setTier(50000)}
-            className={`rounded-md px-2.5 py-1 transition-colors ${
+            disabled={running}
+            onClick={() => selectTier(50000)}
+            className={`rounded-md px-2.5 py-1 transition-colors disabled:opacity-50 ${
               tier === 50000
                 ? 'bg-fd-background font-semibold text-fd-foreground'
                 : 'text-fd-muted-foreground hover:text-fd-foreground'
@@ -196,7 +226,7 @@ export function LiveAltchaDemo({ locale }: { locale: Locale }) {
               <span>{isEn ? 'Verified locally · 0 external calls' : '本机验证通过 · 零外联请求'}</span>
             </span>
             <span className="ll-nums font-mono text-[13px] text-fd-muted-foreground">
-              <strong className="text-fd-foreground">{result.tookMs} ms</strong> · nonce {result.number.toLocaleString()}
+              <strong className="text-fd-foreground">{result.tookMs} ms</strong> · ~{result.rateKhs} kH/s · nonce {result.number.toLocaleString()}
             </span>
           </div>
         ) : (

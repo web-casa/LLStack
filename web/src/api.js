@@ -1,8 +1,10 @@
+import { safeGetItem } from './utils/safeStorage'
+
 // API istemcisi: oturum cookie + CSRF başlığı, hata normalizasyonu.
 export async function api(path, opts = {}) {
   const method = opts.method || 'GET'
   const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) }
-  const csrf = localStorage.getItem('ap_csrf')
+  const csrf = safeGetItem('ap_csrf')
   if (csrf && !['GET', 'HEAD'].includes(method)) headers['X-CSRF-Token'] = csrf
 
   const res = await fetch('/api/v1' + path, {

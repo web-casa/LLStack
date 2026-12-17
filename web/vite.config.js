@@ -21,6 +21,10 @@ function preserveGitkeep(outDir) {
 export default defineConfig({
   plugins: [vue(), preserveGitkeep('../internal/webui/dist')],
   base: '/',
+  // Explicitly lock demo mode off so leaked VITE_DEMO_MODE env vars can never hijack the Go-embedded build.
+  define: {
+    'import.meta.env.VITE_DEMO_MODE': JSON.stringify('false'),
+  },
   build: {
     outDir: '../internal/webui/dist',
     emptyOutDir: true,

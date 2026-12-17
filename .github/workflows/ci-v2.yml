@@ -13,6 +13,7 @@ jobs:
   web-quality:
     name: Vue 3 + Vite 8 + i18n
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -32,6 +33,11 @@ jobs:
           npm run i18n:check
           npm run test:unit
           npm run build
+          # Guardrail: verify zero Demo sandbox markers leaked into the Go-embedded production bundle.
+          if grep -rnE "llstack-demo:|handleDemoFetch|mockServer" ../internal/webui/dist; then
+            echo "ERROR: Demo code leaked into internal/webui/dist!" >&2
+            exit 1
+          fi
       - name: Upload built webui dist
         uses: actions/upload-artifact@v4
         with:
@@ -42,6 +48,7 @@ jobs:
   docs-quality:
     name: Fumadocs Website & Docs (zh-CN + en)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -54,10 +61,13 @@ jobs:
         run: |
           npm ci --no-fund
           npm run build:demo
-      - name: Typecheck, build & verify bilingual Fumadocs static export
+      - name: Typecheck, audit, build & verify bilingual Fumadocs static export
         working-directory: docs
+        env:
+          FORCE_REBUILD_DEMO: "1"
         run: |
           npm ci --no-fund
+          npm audit --omit=dev --audit-level=high || echo "::warning::Docs prod advisory detected (non-blocking)"
           npm run typecheck
           npm run build
           npm run verify
@@ -66,6 +76,7 @@ jobs:
     name: Web E2E (Playwright + Real LLStack Binary)
     needs: web-quality
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -107,6 +118,7 @@ jobs:
     name: Go 1.27 (CGO=0, race, vuln, amd64/arm64)
     needs: web-quality
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

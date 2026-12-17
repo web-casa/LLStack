@@ -5,6 +5,36 @@ function nowIso(offsetMin = 0) {
   return new Date(Date.now() + offsetMin * 60_000).toISOString()
 }
 
+function encodeUtf8Base64(text) {
+  const bytes = new TextEncoder().encode(String(text))
+  let bin = ''
+  bytes.forEach((b) => { bin += String.fromCharCode(b) })
+  return btoa(bin)
+}
+
+function decodeUtf8Base64(b64) {
+  const bin = atob(String(b64))
+  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0))
+  return new TextDecoder().decode(bytes)
+}
+
+function sleepWithSignal(ms, signal) {
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException('The operation was aborted.', 'AbortError'))
+  }
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    function onAbort() {
+      clearTimeout(timer)
+      reject(new DOMException('The operation was aborted.', 'AbortError'))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 function makeMetricsSeries() {
   const out = []
   const now = Date.now()
@@ -73,6 +103,22 @@ function sha256Hex(str) {
   return [h0, h1, h2, h3, h4, h5, h6, h7].map((x) => x.toString(16).padStart(8, '0')).join('')
 }
 
+function makeDefaultFileTree(siteId) {
+  return {
+    '': [
+      { Name: 'public_html', Path: 'public_html', IsDir: true, Size: 4096, ModTime: nowIso(-20) },
+      { Name: 'logs', Path: 'logs', IsDir: true, Size: 4096, ModTime: nowIso(-5) },
+    ],
+    public_html: [
+      { Name: '.htaccess', Path: 'public_html/.htaccess', IsDir: false, Size: 318, ModTime: nowIso(-30) },
+      { Name: 'index.php', Path: 'public_html/index.php', IsDir: false, Size: 240, ModTime: nowIso(-180) },
+    ],
+    logs: [
+      { Name: 'access.log', Path: 'logs/access.log', IsDir: false, Size: 84210, ModTime: nowIso(-2) },
+    ],
+  }
+}
+
 function createInitialState() {
   const sites = [
     {
@@ -95,7 +141,7 @@ function createInitialState() {
       domain: 'api.acme-demo.test',
       runtime: 'php',
       app_type: 'php',
-      php_version: '8.5',
+      php_version: '8.6',
       status: 'active',
       linux_user: 'www-api',
       home_dir: '/srv/llstack/sites/api/home',
@@ -157,12 +203,16 @@ function createInitialState() {
         { Name: 'error.log', Path: 'logs/error.log', IsDir: false, Size: 1240, ModTime: nowIso(-15) },
       ],
     },
+    api: makeDefaultFileTree('api'),
+    app: makeDefaultFileTree('app'),
+    staging: makeDefaultFileTree('staging'),
   }
 
+  // Per-site isolated file content store (`${siteId}:${relPath}`)
   const fileContents = {
-    'public_html/.htaccess': `# BEGIN WordPress + LSCache\n<IfModule mod_rewrite.c>\nRewriteEngine On\nRewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]\nRewriteBase /\nRewriteRule ^index\\.php$ - [L]\nRewriteCond %{REQUEST_FILENAME} !-f\nRewriteCond %{REQUEST_FILENAME} !-d\nRewriteRule . /index.php [L]\n</IfModule>\n# END WordPress\n`,
-    'public_html/index.php': `<?php\ndefine( 'WP_USE_THEMES', true );\nrequire __DIR__ . '/wp-blog-header.php';\n`,
-    'public_html/wp-config.php': `<?php\ndefine( 'DB_NAME', 'shop_wp' );\ndefine( 'DB_USER', 'shop_user' );\ndefine( 'DB_HOST', '127.0.0.1' );\ndefine( 'WP_REDIS_PATH', '/run/llstack-valkey/shop.sock' );\ndefine( 'DISALLOW_FILE_EDIT', true );\n`,
+    'shop:public_html/.htaccess': `# BEGIN WordPress + LSCache\n<IfModule mod_rewrite.c>\nRewriteEngine On\nRewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]\nRewriteBase /\nRewriteRule ^index\\.php$ - [L]\nRewriteCond %{REQUEST_FILENAME} !-f\nRewriteCond %{REQUEST_FILENAME} !-d\nRewriteRule . /index.php [L]\n</IfModule>\n# END WordPress\n`,
+    'shop:public_html/index.php': `<?php\ndefine( 'WP_USE_THEMES', true );\nrequire __DIR__ . '/wp-blog-header.php';\n`,
+    'shop:public_html/wp-config.php': `<?php\ndefine( 'DB_NAME', 'shop_wp' );\ndefine( 'DB_USER', 'shop_user' );\ndefine( 'DB_HOST', '127.0.0.1' );\ndefine( 'WP_REDIS_PATH', '/run/llstack-valkey/shop.sock' );\ndefine( 'DISALLOW_FILE_EDIT', true );\n`,
   }
 
   return {
@@ -179,6 +229,28 @@ function createInitialState() {
     sites,
     filesBySite,
     fileContents,
+    uploads: {},
+    domainsBySite: {
+      shop: [
+        { id: 1, domain: 'shop.acme-demo.test', kind: 'primary', is_primary: true },
+        { id: 2, domain: 'www.shop.acme-demo.test', kind: 'alias', is_primary: false },
+      ],
+    },
+    hostingBySite: {
+      shop: { doc_root_rel: 'public_html', maintenance_mode: false, force_https: true },
+    },
+    redirectsBySite: {
+      shop: [{ id: 1, source: '/old-blog', target: '/blog', code: 301, preserve_query: true }],
+    },
+    errorPagesBySite: {
+      shop: { '404': '/404.html', '503': '/maintenance.html' },
+    },
+    dirPrivacyBySite: {},
+    ipRulesBySite: {},
+    proxiesBySite: {},
+    phpIniBySite: {
+      shop: { memory_limit: '256M', upload_max_filesize: '64M', post_max_size: '64M', max_execution_time: '60', 'opcache.enable': '1' },
+    },
     databases: {
       shop: [
         { name: 'shop_wp', engine: 'mariadb', charset: 'utf8mb4', size_mb: 142.8 },
@@ -233,6 +305,9 @@ function createInitialState() {
         { id: 102, location: 'api-full-20261217-0400.llbak.enc', kind: 'full', storage: 's3', status: 'success', size_bytes: 51204100, created_at: nowIso(-300) },
       ],
     },
+    backupScheduleBySite: {
+      shop: { enabled: '1', time: '04:00', frequency: 'daily', kind: 'full' },
+    },
     rehearsals: {
       shop: [
         {
@@ -271,7 +346,11 @@ function createInitialState() {
     },
     mcpProposals: [
       { token: 'prop_7a9c1f402d8e4b19', tool: 'backup_run', summary: 'Run encrypted full backup for site shop (S3/R2)', state: 'executed', created_at: nowIso(-95) },
-      { token: 'prop_3e2b8c901f4a7c12', tool: 'site_php_switch', summary: 'Switch site api PHP LSAPI runtime from 8.4 → 8.5', state: 'executed', created_at: nowIso(-410) },
+      { token: 'prop_3e2b8c901f4a7c12', tool: 'site_php_switch', summary: 'Switch site api PHP LSAPI runtime from 8.4 → 8.6', state: 'executed', created_at: nowIso(-410) },
+    ],
+    wpInstances: [
+      { site_id: 'shop', domain: 'shop.acme-demo.test', wp_version: '6.8.1', redis_cache_configured: true },
+      { site_id: 'staging', domain: 'staging.acme-demo.test', wp_version: '6.8.1', redis_cache_configured: true },
     ],
     wpScan: {
       detected: true,
@@ -314,7 +393,7 @@ function createInitialState() {
       'llstack-priv': 'active',
       lshttpd: 'active',
       mariadb: 'active',
-      'postgresql-17': 'active',
+      'postgresql-19': 'active',
       valkey: 'active',
       firewalld: 'active',
       fail2ban: 'active',
@@ -349,17 +428,45 @@ function createInitialState() {
       s3_bucket: 'llstack-dr-backups',
       s3_region: 'auto',
     },
-    botChallenge: {
-      enabled: true,
-      mode: 'adaptive',
-      difficulty: 'medium',
-      cookie_ttl_sec: 1800,
-      exempt_verified_bots: true,
+    panelDomain: {
+      domain: 'panel.acme-demo.test',
+      https_enabled: true,
+      hsts_enabled: true,
+      acme_email: 'ops@acme-demo.test',
+      status: 'active',
+    },
+    m5Flags: {
+      web_terminal: false,
+      web_terminal_private_network: true,
+    },
+    driftEvents: [],
+    driftAutoRepair: false,
+    alertsChannels: [{ id: 1, name: 'Ops Webhook', kind: 'webhook', enabled: true, config: { url: 'https://hooks.acme-demo.test/ops' } }],
+    alertsDeliveries: [],
+    cloudflareAccount: { email: '', api_token: '', connected: false },
+    cloudflareBySite: {},
+    optimizerSnapshots: [],
+    botChallengeBySite: {
+      shop: {
+        enabled: true,
+        mode: 'adaptive',
+        difficulty: 'medium',
+        cookie_ttl: 1800,
+        exempt_verified_bots: true,
+        exempt_ua: '',
+      },
     },
   }
 }
 
 let state = createInitialState()
+
+function ensureSiteFiles(siteId) {
+  if (!state.filesBySite[siteId]) {
+    state.filesBySite[siteId] = makeDefaultFileTree(siteId)
+  }
+  return state.filesBySite[siteId]
+}
 
 function jsonResp(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -372,33 +479,38 @@ function jsonResp(data, status = 200) {
 }
 
 export async function handleDemoFetch(resource, config = {}) {
-  const urlObj = new URL(resource, window.location.origin)
+  const urlStr =
+    typeof resource === 'string'
+      ? resource
+      : resource instanceof URL
+        ? resource.toString()
+        : resource?.url || ''
+  const urlObj = new URL(urlStr, window.location.origin)
   const rawPath = urlObj.pathname.replace(/^\/api\/v1/, '') || '/'
-  const method = String(config.method || 'GET').toUpperCase()
+  const method = String(config.method || resource?.method || 'GET').toUpperCase()
   let body = {}
   if (config.body && typeof config.body === 'string') {
     try { body = JSON.parse(config.body) } catch { body = {} }
   }
 
-  // Tiny authentic feel latency (non-blocking)
-  await new Promise((r) => setTimeout(r, 25))
+  await sleepWithSignal(20, config.signal)
 
   // Health & Status
-  if (rawPath === '/health') {
+  if (rawPath === '/health' && method === 'GET') {
     return jsonResp({
       overall: true,
       selinux: 'Enforcing',
       avc_denials_24h: 0,
       checks: [
         { name: 'llstack-priv (SO_PEERCRED)', ok: true, detail: '0660 root:llstack' },
-        { name: 'LiteHTTPD (lshttpd)', ok: true, detail: 'active · 4 vhosts' },
-        { name: 'MariaDB 12.3 LTS + PostgreSQL 17', ok: true, detail: 'reachable' },
+        { name: 'LiteHTTPD (lshttpd)', ok: true, detail: `active · ${state.sites.length} vhosts` },
+        { name: 'MariaDB 12.3 LTS + PostgreSQL 19', ok: true, detail: 'reachable' },
         { name: 'SELinux Enforcing', ok: true, detail: '0 AVC denials' },
       ],
     })
   }
 
-  if (rawPath === '/status') {
+  if (rawPath === '/status' && method === 'GET') {
     return jsonResp({
       version: '2.0.0',
       license: 'AGPL-3.0-or-later',
@@ -410,7 +522,7 @@ export async function handleDemoFetch(resource, config = {}) {
     })
   }
 
-  if (rawPath === '/system/stats') {
+  if (rawPath === '/system/stats' && method === 'GET') {
     return jsonResp({
       cpu: { cores: 4, usage: 6.4 },
       ram: { used: 1.42 * 1024 ** 3, total: 4.0 * 1024 ** 3, usage: 35.5 },
@@ -419,12 +531,13 @@ export async function handleDemoFetch(resource, config = {}) {
     })
   }
 
-  if (rawPath === '/system/quota') {
+  if (rawPath === '/system/quota' && method === 'GET') {
     return jsonResp({ enabled: true, filesystem: 'xfs', soft_mb: 25600, hard_mb: 30720, used_mb: 1480 })
   }
 
-  if (rawPath === '/php/versions') {
+  if (rawPath === '/php/versions' && method === 'GET') {
     return jsonResp([
+      { version: '8.6', binary: '/opt/remi/php86/root/usr/bin/lsphp', installed: true },
       { version: '8.5', binary: '/opt/remi/php85/root/usr/bin/lsphp', installed: true },
       { version: '8.4', binary: '/opt/remi/php84/root/usr/bin/lsphp', installed: true },
       { version: '8.3', binary: '/opt/remi/php83/root/usr/bin/lsphp', installed: true },
@@ -432,7 +545,7 @@ export async function handleDemoFetch(resource, config = {}) {
   }
 
   // Auth & ALTCHA
-  if (rawPath === '/settings/public') {
+  if (rawPath === '/settings/public' && method === 'GET') {
     return jsonResp({
       panel_name: state.settings.panel_name,
       captcha_provider: 'altcha',
@@ -442,7 +555,7 @@ export async function handleDemoFetch(resource, config = {}) {
     })
   }
 
-  if (rawPath === '/auth/altcha/challenge') {
+  if (rawPath === '/auth/altcha/challenge' && method === 'GET') {
     const salt = `llstack-demo-${Math.floor(Math.random() * 1e6).toString(16)}?expires=${Math.floor(Date.now() / 1000) + 180}&`
     const secret = 2200 + Math.floor(Math.random() * 4500)
     const challenge = sha256Hex(`${salt}${secret}`)
@@ -455,7 +568,7 @@ export async function handleDemoFetch(resource, config = {}) {
     })
   }
 
-  if (rawPath === '/auth/me') {
+  if (rawPath === '/auth/me' && method === 'GET') {
     if (!state.loggedIn) return jsonResp({ error: 'session required' }, 401)
     return jsonResp(state.user)
   }
@@ -470,6 +583,22 @@ export async function handleDemoFetch(resource, config = {}) {
     return jsonResp({ ok: true })
   }
 
+  if (rawPath === '/auth/mfa/start') {
+    const secret = 'JBSWY3DPEHPK3PXP'
+    return jsonResp({ secret, otpauth_url: `otpauth://totp/LLStack:${state.user.username}?secret=${secret}&issuer=LLStack` })
+  }
+  if (rawPath === '/auth/mfa/enable' && method === 'POST') {
+    state.user.mfa_enabled = true
+    return jsonResp({ ok: true, mfa_enabled: true })
+  }
+  if (rawPath === '/auth/mfa/disable' && method === 'POST') {
+    state.user.mfa_enabled = false
+    return jsonResp({ ok: true, mfa_enabled: false })
+  }
+  if ((rawPath === '/auth/change-username' || rawPath === '/auth/change-password') && method === 'POST') {
+    return jsonResp({ ok: true })
+  }
+
   if (rawPath === '/auth/pat') {
     if (method === 'POST') {
       const id = Date.now()
@@ -477,7 +606,7 @@ export async function handleDemoFetch(resource, config = {}) {
       state.pats.unshift({ id, name: body.name || 'demo-pat', prefix: token.slice(0, 13), scopes: body.scopes || 'mcp:read', created_at: nowIso(), last_used_at: '' })
       return jsonResp({ id, token, scopes: body.scopes || 'mcp:read' })
     }
-    return jsonResp(state.pats)
+    if (method === 'GET') return jsonResp(state.pats)
   }
 
   if (rawPath.startsWith('/auth/pat/') && method === 'DELETE') {
@@ -486,10 +615,40 @@ export async function handleDemoFetch(resource, config = {}) {
     return jsonResp({ ok: true })
   }
 
-  if (rawPath === '/auth/sessions') {
+  if (rawPath === '/auth/sessions' && method === 'GET') {
     return jsonResp([
       { id: 'sess_current', ip: '198.51.100.24', user_agent: 'Demo Browser Session', current: true, created_at: nowIso(-20), last_seen_at: nowIso() },
     ])
+  }
+
+  // Chunked Upload (FileManager)
+  if (rawPath === '/upload/init' && method === 'POST') {
+    const uploadId = `up_${Date.now()}`
+    state.uploads[uploadId] = { siteId: body.site_id || 'shop', path: body.path || '', name: body.filename || 'uploaded.txt', chunks: [] }
+    return jsonResp({ upload_id: uploadId })
+  }
+  if (rawPath === '/upload/chunk' && method === 'POST') {
+    return jsonResp({ ok: true })
+  }
+  if (rawPath === '/upload/finalize' && method === 'POST') {
+    const up = state.uploads[body.upload_id]
+    if (up) {
+      const tree = ensureSiteFiles(up.siteId)
+      const dir = up.path || ''
+      tree[dir] = tree[dir] || []
+      const fullPath = dir ? `${dir}/${up.name}` : up.name
+      tree[dir].push({ Name: up.name, Path: fullPath, IsDir: false, Size: 1024, ModTime: nowIso() })
+      delete state.uploads[body.upload_id]
+    }
+    return jsonResp({ ok: true })
+  }
+  if (rawPath === '/upload/abort' && method === 'POST') {
+    delete state.uploads[body.upload_id]
+    return jsonResp({ ok: true })
+  }
+
+  if (rawPath === '/adminer/open' && method === 'POST') {
+    return jsonResp({ error: 'Adminer redirect is disabled in browser-only Demo mode.' }, 400)
   }
 
   // Sites CRUD
@@ -497,12 +656,14 @@ export async function handleDemoFetch(resource, config = {}) {
     if (method === 'POST') {
       const domain = String(body.domain || body.name || 'new-site.acme-demo.test').trim()
       const id = domain.split('.')[0].replace(/[^a-z0-9-]/gi, '').toLowerCase() || `site${state.sites.length + 1}`
+      const runtime = body.app_type || body.runtime || 'php'
       const created = {
         id,
         name: domain,
         domain,
-        runtime: body.runtime || 'php',
-        php_version: body.php_version || '8.4',
+        runtime,
+        app_type: runtime,
+        php_version: body.php_version || (runtime === 'nodejs' ? '' : '8.4'),
         status: 'active',
         linux_user: `www-${id}`,
         home_dir: `/srv/llstack/sites/${id}/home`,
@@ -511,42 +672,81 @@ export async function handleDemoFetch(resource, config = {}) {
         created_at: nowIso(),
       }
       state.sites.push(created)
+      ensureSiteFiles(id)
       return jsonResp(created, 201)
     }
-    return jsonResp(state.sites)
+    if (method === 'GET') return jsonResp(state.sites)
   }
 
   const siteMatch = rawPath.match(/^\/sites\/([^/]+)(\/.*)?$/)
   if (siteMatch) {
     const siteId = decodeURIComponent(siteMatch[1])
     const sub = siteMatch[2] || ''
-    const site = state.sites.find((s) => s.id === siteId) || state.sites[0]
+    const site = state.sites.find((s) => s.id === siteId)
+    if (!site) return jsonResp({ error: `site not found: ${siteId}` }, 404)
 
     if (!sub && method === 'DELETE') {
       state.sites = state.sites.filter((s) => s.id !== siteId)
       return jsonResp({ ok: true })
     }
-    if (sub === '/metrics') return jsonResp(makeMetricsSeries())
+    if (sub === '/metrics' && method === 'GET') return jsonResp(makeMetricsSeries())
+
+    // Hosting: domains, settings, redirects, error-pages, dir-privacy, ip-rules, proxies, limits
     if (sub === '/domains') {
-      if (method === 'POST') return jsonResp({ id: Date.now(), domain: body.domain, kind: body.kind || 'alias', is_primary: false }, 201)
-      return jsonResp([
-        { id: 1, domain: site.name, kind: 'primary', is_primary: true },
-        { id: 2, domain: `www.${site.name}`, kind: 'alias', is_primary: false },
-      ])
+      state.domainsBySite[siteId] = state.domainsBySite[siteId] || [{ id: 1, domain: site.name, kind: 'primary', is_primary: true }]
+      if (method === 'POST') {
+        const added = { id: Date.now(), domain: body.domain, kind: body.kind || 'alias', is_primary: false }
+        state.domainsBySite[siteId].push(added)
+        return jsonResp(added, 201)
+      }
+      if (method === 'GET') return jsonResp(state.domainsBySite[siteId])
     }
+    const domMatch = sub.match(/^\/domains\/(\d+)(\/primary)?$/)
+    if (domMatch) {
+      const domId = Number(domMatch[1])
+      state.domainsBySite[siteId] = state.domainsBySite[siteId] || []
+      if (domMatch[2] && method === 'POST') {
+        state.domainsBySite[siteId].forEach((d) => { d.is_primary = d.id === domId })
+        return jsonResp({ ok: true })
+      }
+      if (!domMatch[2] && method === 'DELETE') {
+        state.domainsBySite[siteId] = state.domainsBySite[siteId].filter((d) => d.id !== domId)
+        return jsonResp({ ok: true })
+      }
+    }
+
     if (sub === '/hosting') {
-      return jsonResp({ doc_root_rel: 'public_html', maintenance_mode: false, force_https: true, php_version: site.php_version || '8.4' })
+      state.hostingBySite[siteId] = state.hostingBySite[siteId] || { doc_root_rel: 'public_html', maintenance_mode: false, force_https: true }
+      if (method === 'PUT') {
+        state.hostingBySite[siteId] = { ...state.hostingBySite[siteId], ...body }
+      }
+      return jsonResp({ ...state.hostingBySite[siteId], php_version: site.php_version || '8.4' })
     }
+    if ((sub === '/suspend' || sub === '/resume') && method === 'POST') {
+      site.status = sub === '/suspend' ? 'suspended' : 'active'
+      return jsonResp({ ok: true, status: site.status })
+    }
+    if (sub === '/clone' && method === 'POST') {
+      const domain = String(body.target_domain || `clone.${site.name}`).trim()
+      const id = domain.split('.')[0].replace(/[^a-z0-9-]/gi, '').toLowerCase() || `clone${Date.now()}`
+      const cloned = { ...site, id, name: domain, domain, linux_user: `www-${id}`, home_dir: `/srv/llstack/sites/${id}/home` }
+      state.sites.push(cloned)
+      ensureSiteFiles(id)
+      return jsonResp(cloned, 201)
+    }
+
     if (sub === '/php/switch' && method === 'POST') {
       site.php_version = body.version || '8.4'
       return jsonResp({ ok: true, php_version: site.php_version })
     }
+    if (sub === '/php/verify-ini' && method === 'POST') return jsonResp({ ok: true, valid: true })
+    if (sub === '/php/opcache-reset' && method === 'POST') return jsonResp({ ok: true })
     if (sub === '/php/ini') {
-      return jsonResp({
-        settings: { memory_limit: '256M', upload_max_filesize: '64M', post_max_size: '64M', max_execution_time: '60', 'opcache.enable': '1' },
-      })
+      state.phpIniBySite[siteId] = state.phpIniBySite[siteId] || { memory_limit: '256M', upload_max_filesize: '64M', post_max_size: '64M', max_execution_time: '60', 'opcache.enable': '1' }
+      if (method === 'PUT' && body.settings) state.phpIniBySite[siteId] = { ...state.phpIniBySite[siteId], ...body.settings }
+      return jsonResp({ settings: state.phpIniBySite[siteId] })
     }
-    if (sub === '/php/extensions') {
+    if (sub === '/php/extensions' && method === 'GET') {
       return jsonResp({
         extensions: [
           { name: 'opcache', enabled: true },
@@ -559,88 +759,186 @@ export async function handleDemoFetch(resource, config = {}) {
         ],
       })
     }
-    if (sub === '/redirects') return jsonResp([{ id: 1, source: '/old-blog', target: '/blog', code: 301 }])
-    if (sub === '/error-pages') return jsonResp({ pages: { '404': '/404.html', '503': '/maintenance.html' } })
-    if (sub === '/dir-privacy' || sub === '/ip-rules' || sub === '/proxies') return jsonResp([])
-    if (sub === '/limits') return jsonResp({ memory_mb: 2048, cpu_quota_pct: 200, pids_max: 256, disk_mb: 25600 })
 
-    // Files
-    if (sub === '/files') {
+    if (sub === '/redirects') {
+      state.redirectsBySite[siteId] = state.redirectsBySite[siteId] || []
+      if (method === 'POST') {
+        const r = { id: Date.now(), ...body }
+        state.redirectsBySite[siteId].push(r)
+        return jsonResp(r, 201)
+      }
+      return jsonResp(state.redirectsBySite[siteId])
+    }
+    if (sub.startsWith('/redirects/') && method === 'DELETE') {
+      const id = Number(sub.split('/').pop())
+      state.redirectsBySite[siteId] = (state.redirectsBySite[siteId] || []).filter((r) => r.id !== id)
+      return jsonResp({ ok: true })
+    }
+    if (sub === '/error-pages') {
+      state.errorPagesBySite[siteId] = state.errorPagesBySite[siteId] || { '404': '/404.html', '503': '/maintenance.html' }
+      if (method === 'PUT' && body.pages) state.errorPagesBySite[siteId] = { ...body.pages }
+      return jsonResp({ pages: state.errorPagesBySite[siteId] })
+    }
+    for (const [key, store] of [
+      ['/dir-privacy', state.dirPrivacyBySite],
+      ['/ip-rules', state.ipRulesBySite],
+      ['/proxies', state.proxiesBySite],
+    ]) {
+      if (sub === key) {
+        store[siteId] = store[siteId] || []
+        if (method === 'POST') {
+          const item = { id: Date.now(), ...body }
+          store[siteId].push(item)
+          return jsonResp(item, 201)
+        }
+        return jsonResp(store[siteId])
+      }
+      if (sub.startsWith(`${key}/`) && method === 'DELETE') {
+        const id = Number(sub.split('/').pop())
+        store[siteId] = (store[siteId] || []).filter((i) => i.id !== id)
+        return jsonResp({ ok: true })
+      }
+    }
+    if (sub === '/limits') {
+      if (method === 'PUT' || method === 'POST') return jsonResp({ ok: true, ...body })
+      return jsonResp({ memory_mb: 2048, cpu_quota_pct: 200, pids_max: 256, disk_mb: 25600 })
+    }
+
+    // Files (exact FileManager.vue contract: GET /files returns array, GET /files/content returns { content_b64, modified_at })
+    if (sub === '/files' && method === 'GET') {
       const p = urlObj.searchParams.get('path') || ''
-      const tree = state.filesBySite[siteId] || state.filesBySite.shop
-      return jsonResp({ entries: tree[p] || [] })
+      const tree = ensureSiteFiles(siteId)
+      return jsonResp(tree[p] || [])
+    }
+    if (sub === '/files/search' && method === 'GET') {
+      const q = (urlObj.searchParams.get('q') || '').toLowerCase()
+      const tree = ensureSiteFiles(siteId)
+      const all = Object.values(tree).flat().filter((e) => (e.Name || '').toLowerCase().includes(q))
+      return jsonResp(all)
     }
     if (sub === '/files/content') {
       const p = urlObj.searchParams.get('path') || 'public_html/.htaccess'
+      const key = `${siteId}:${p}`
       if (method === 'PUT' || method === 'POST') {
-        state.fileContents[p] = body.content_b64 ? atob(body.content_b64) : (body.content || '')
-        return jsonResp({ ok: true })
+        const content = body.content_b64 ? decodeUtf8Base64(body.content_b64) : (body.content || '')
+        state.fileContents[key] = content
+        const tree = ensureSiteFiles(siteId)
+        const parent = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : ''
+        const name = p.includes('/') ? p.slice(p.lastIndexOf('/') + 1) : p
+        tree[parent] = tree[parent] || []
+        const existing = tree[parent].find((e) => e.Path === p)
+        if (existing) {
+          existing.Size = content.length
+          existing.ModTime = nowIso()
+        } else {
+          tree[parent].push({ Name: name, Path: p, IsDir: false, Size: content.length, ModTime: nowIso() })
+        }
+        return jsonResp({ ok: true, modified_at: nowIso() })
       }
-      const txt = state.fileContents[p] || `# ${p}\n# LLStack Demo Sandbox File\n`
-      return jsonResp({ path: p, content: btoa(unescape(encodeURIComponent(txt))) })
+      const txt = state.fileContents[key] ?? `# ${site.name} :: ${p}\n# LLStack Demo Sandbox File\n`
+      return jsonResp({ path: p, content_b64: encodeUtf8Base64(txt), modified_at: nowIso() })
     }
     if (sub === '/files/mkdir' && method === 'POST') {
       const p = String(body.path || '').replace(/^\/+/, '')
       const parent = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : ''
       const name = p.includes('/') ? p.slice(p.lastIndexOf('/') + 1) : p
-      const tree = state.filesBySite[siteId] || state.filesBySite.shop
+      const tree = ensureSiteFiles(siteId)
       tree[parent] = tree[parent] || []
-      tree[parent].unshift({ Name: name, Path: p, IsDir: true, Size: 4096, ModTime: nowIso() })
-      tree[p] = []
+      if (!tree[parent].some((e) => e.Path === p)) {
+        tree[parent].unshift({ Name: name, Path: p, IsDir: true, Size: 4096, ModTime: nowIso() })
+      }
+      tree[p] = tree[p] || []
+      return jsonResp({ ok: true })
+    }
+    if (sub === '/files/delete' && method === 'POST') {
+      const targets = Array.isArray(body.paths) ? body.paths : [body.path].filter(Boolean)
+      const tree = ensureSiteFiles(siteId)
+      for (const dir of Object.keys(tree)) {
+        tree[dir] = tree[dir].filter((e) => !targets.includes(e.Path))
+      }
+      return jsonResp({ ok: true })
+    }
+    if ((sub === '/files/rename' || sub === '/files/copy' || sub === '/files/chmod' || sub === '/files/symlink' || sub === '/archive' || sub === '/trash/empty') && method === 'POST') {
       return jsonResp({ ok: true })
     }
 
     // Databases & SQL
     if (sub === '/databases') {
+      state.databases[siteId] = state.databases[siteId] || []
       if (method === 'POST') {
-        state.databases[siteId] = state.databases[siteId] || []
         const db = { name: body.name || `${siteId}_db`, engine: body.engine || 'mariadb', charset: 'utf8mb4', size_mb: 0.2 }
         state.databases[siteId].push(db)
         return jsonResp(db, 201)
       }
-      return jsonResp(state.databases[siteId] || state.databases.shop)
+      if (method === 'GET') return jsonResp(state.databases[siteId])
     }
-    if (sub.match(/^\/databases\/[^/]+\/query$/) && method === 'POST') {
-      const sql = String(body.query || '').trim().toUpperCase()
-      if (sql.includes('SHOW TABLES')) {
-        return jsonResp({ columns: ['Tables_in_shop_wp'], rows: [['lls_posts'], ['lls_options'], ['lls_users'], ['lls_wc_orders'], ['lls_postmeta']], row_count: 5, duration_ms: 1.4 })
+    const dbNameMatch = sub.match(/^\/databases\/([^/]+)(\/query|\/import)?$/)
+    if (dbNameMatch) {
+      const dbName = decodeURIComponent(dbNameMatch[1])
+      const action = dbNameMatch[2] || ''
+      if (!action && method === 'DELETE') {
+        state.databases[siteId] = (state.databases[siteId] || []).filter((d) => d.name !== dbName)
+        return jsonResp({ ok: true })
       }
-      return jsonResp({ columns: ['ok'], rows: [['1']], row_count: 1, duration_ms: 0.8 })
+      if (action === '/query' && method === 'POST') {
+        const sql = String(body.query || '').trim().toUpperCase()
+        if (sql.includes('SHOW TABLES') || sql.includes('PG_TABLES')) {
+          return jsonResp({ columns: ['table_name'], rows: [['lls_posts'], ['lls_options'], ['lls_users'], ['lls_wc_orders'], ['lls_postmeta']], row_count: 5, duration_ms: 1.4 })
+        }
+        return jsonResp({ columns: ['ok'], rows: [['1']], row_count: 1, duration_ms: 0.8 })
+      }
+      if (action === '/import' && method === 'POST') {
+        return jsonResp({ ok: true, imported: true })
+      }
     }
     if (sub === '/db-users') {
+      state.dbUsers[siteId] = state.dbUsers[siteId] || []
       if (method === 'POST') {
-        state.dbUsers[siteId] = state.dbUsers[siteId] || []
         const u = { username: body.username || `${siteId}_app`, engine: body.engine || 'mariadb', host: '127.0.0.1' }
         state.dbUsers[siteId].push(u)
         return jsonResp({ ...u, password: `Demo!${Math.random().toString(36).slice(2, 10)}` }, 201)
       }
-      return jsonResp(state.dbUsers[siteId] || state.dbUsers.shop)
+      if (method === 'GET') return jsonResp(state.dbUsers[siteId])
     }
+    const dbUserMatch = sub.match(/^\/db-users\/([^/]+)(\/password)?$/)
+    if (dbUserMatch) {
+      const uname = decodeURIComponent(dbUserMatch[1])
+      if (dbUserMatch[2] && method === 'POST') {
+        return jsonResp({ username: uname, password: `Reset!${Math.random().toString(36).slice(2, 10)}` })
+      }
+      if (!dbUserMatch[2] && method === 'DELETE') {
+        state.dbUsers[siteId] = (state.dbUsers[siteId] || []).filter((u) => u.username !== uname)
+        return jsonResp({ ok: true })
+      }
+    }
+    if (sub === '/db-grant' && method === 'POST') return jsonResp({ ok: true })
     if (sub === '/redis') {
       return jsonResp({ enabled: true, socket: `/run/llstack-valkey/${siteId}.sock`, ping: 'PONG', used_memory_human: '14.2M', connected_clients: 4 })
     }
 
-    // SSL
-    if (sub === '/ssl') return jsonResp(state.ssl[siteId] || { enabled: false, domain: site.name })
-    if (sub === '/ssl/precheck') return jsonResp({ results: [{ domain: site.name, resolved: true, ips: ['203.0.113.42'] }] })
-    if (sub === '/ssl/letsencrypt' || sub === '/ssl/renew') {
-      state.ssl[siteId] = { enabled: true, domain: site.name, issuer: "Let's Encrypt E6 (ECDSA P-256)", not_before: nowIso(), not_after: nowIso(129600), auto_renew: true }
+    // SSL (exact SSL.vue contract: precheck returns { checks })
+    if (sub === '/ssl' && method === 'GET') return jsonResp(state.ssl[siteId] || { enabled: false, domain: site.name })
+    if (sub === '/ssl/precheck' && method === 'GET') {
+      return jsonResp({ checks: [{ domain: site.name, resolved: true, ips: ['203.0.113.42'] }] })
+    }
+    if ((sub === '/ssl/letsencrypt' || sub === '/ssl/renew' || sub === '/ssl/custom') && method === 'POST') {
+      state.ssl[siteId] = { enabled: true, domain: site.name, issuer: sub === '/ssl/custom' ? 'Custom Certificate' : "Let's Encrypt E6 (ECDSA P-256)", not_before: nowIso(), not_after: nowIso(129600), auto_renew: sub !== '/ssl/custom' }
       return jsonResp(state.ssl[siteId])
     }
-    if (sub === '/ssl/disable') {
+    if (sub === '/ssl/disable' && method === 'POST') {
       state.ssl[siteId] = { enabled: false, domain: site.name }
       return jsonResp({ ok: true })
     }
 
     // SFTP
     if (sub === '/sftp') {
+      state.sftp[siteId] = state.sftp[siteId] || []
       if (method === 'POST') {
         const login = `${siteId}_${body.username || 'dev'}`
-        state.sftp[siteId] = state.sftp[siteId] || []
         state.sftp[siteId].push({ username: login, uid: 2001, home: site.home_dir, has_pubkey: Boolean(body.public_key) })
         return jsonResp({ login_username: login, port: 2222, password: `Sftp!${Math.random().toString(36).slice(2, 10)}` }, 201)
       }
-      return jsonResp(state.sftp[siteId] || state.sftp.shop)
+      if (method === 'GET') return jsonResp(state.sftp[siteId])
     }
     if (sub.startsWith('/sftp/') && method === 'DELETE') {
       const uname = decodeURIComponent(sub.slice('/sftp/'.length))
@@ -650,25 +948,34 @@ export async function handleDemoFetch(resource, config = {}) {
 
     // Crons
     if (sub === '/crons') {
+      state.crons[siteId] = state.crons[siteId] || []
       if (method === 'POST') {
-        state.crons[siteId] = state.crons[siteId] || []
         const item = { id: Date.now(), label: body.label || 'Custom Job', schedule: body.schedule || '0 * * * *', command: body.command || 'php artisan schedule:run', enabled: true, last_status: 'ok', last_run_at: nowIso() }
         state.crons[siteId].push(item)
         return jsonResp(item, 201)
       }
-      return jsonResp(state.crons[siteId] || state.crons.shop)
+      if (method === 'GET') return jsonResp(state.crons[siteId])
+    }
+    const cronMatch = sub.match(/^\/crons\/(\d+)(\/run)?$/)
+    if (cronMatch) {
+      const cid = Number(cronMatch[1])
+      if (cronMatch[2] && method === 'POST') return jsonResp({ ok: true, output: 'Executed cleanly (exit 0)' })
+      if (!cronMatch[2] && method === 'DELETE') {
+        state.crons[siteId] = (state.crons[siteId] || []).filter((c) => c.id !== cid)
+        return jsonResp({ ok: true })
+      }
     }
 
-    // Security Profile
+    // Security Profile (exact Security.vue contract: returns { profile, profiles, waf_enabled })
     if (sub === '/security') {
       const cur = state.securityProfile[siteId] || { profile: 'strict', waf_enabled: true }
       if (method === 'POST') {
         cur.profile = body.profile || cur.profile
         state.securityProfile[siteId] = cur
-        return jsonResp({ ok: true, current_profile: cur.profile })
+        return jsonResp({ ok: true, profile: cur.profile })
       }
       return jsonResp({
-        current_profile: cur.profile,
+        profile: cur.profile,
         waf_enabled: cur.waf_enabled,
         profiles: [
           { id: 'strict', label: 'Strict Enterprise', description: 'Zero-trust PHP isolation + SELinux Enforcing + disabled dangerous functions.', settings: ['open_basedir=/srv/llstack/sites/<site>/home', 'disable_functions=exec,passthru,shell_exec,system,proc_open', 'expose_php=Off', 'allow_url_include=Off'] },
@@ -684,22 +991,14 @@ export async function handleDemoFetch(resource, config = {}) {
       return jsonResp({ ok: true, waf_enabled: cur.waf_enabled })
     }
 
-    // LiteHTTPD
+    // LiteHTTPD (exact LiteHttpd.vue contract: bot-challenge returns { config, rendered_block })
     if (sub === '/litehttpd/audit' && method === 'POST') {
       return jsonResp({
         passed: true,
         job_id: 'audit_demo_20261217',
         summary: { files_scanned: 2, supported: 14, partial: 0, unsupported: 0 },
         findings: [],
-        report: {
-          engine: 'LiteHTTPD 2.0',
-          strict: Boolean(body.strict),
-          files_scanned: 2,
-          supported: 14,
-          partial: 0,
-          unsupported: 0,
-          status: 'PASS',
-        },
+        report: { engine: 'LiteHTTPD 2.0', strict: Boolean(body.strict), files_scanned: 2, supported: 14, partial: 0, unsupported: 0, status: 'PASS' },
       })
     }
     if (sub === '/litehttpd/explain' && method === 'POST') {
@@ -717,10 +1016,15 @@ export async function handleDemoFetch(resource, config = {}) {
       })
     }
     if (sub === '/litehttpd/bot-challenge') {
+      const cur = state.botChallengeBySite[siteId] || { enabled: true, mode: 'adaptive', difficulty: 'medium', cookie_ttl: 1800, exempt_verified_bots: true, exempt_ua: '' }
       if (method === 'PUT') {
-        state.botChallenge = { ...state.botChallenge, ...body }
+        state.botChallengeBySite[siteId] = { ...cur, ...body }
       }
-      return jsonResp({ ...state.botChallenge, server_block: `# Generated by LLStack\nBotChallenge on\nBotChallengeMode ${state.botChallenge.mode}\nBotChallengeDifficulty ${state.botChallenge.difficulty}\n` })
+      const cfg = state.botChallengeBySite[siteId] || cur
+      return jsonResp({
+        config: cfg,
+        rendered_block: `# Generated by LLStack\nBotChallenge ${cfg.enabled ? 'on' : 'off'}\nBotChallengeMode ${cfg.mode}\nBotChallengeDifficulty ${cfg.difficulty}\n`,
+      })
     }
     if (sub === '/litehttpd/ai-policy') {
       return jsonResp({ enabled: true, block_training_crawlers: true, allow_search_bots: true, signed: true, key_version: 'v3' })
@@ -728,10 +1032,19 @@ export async function handleDemoFetch(resource, config = {}) {
     if (sub === '/litehttpd/modsec-bridge') {
       return jsonResp({ enabled: true, mode: 'On', ruleset: 'OWASP CRS 4.x', blocked_24h: 19 })
     }
+    if (sub.startsWith('/litehttpd/policy/') && method === 'POST') {
+      return jsonResp({ ok: true, signed: true, verified: true, key_version: 'v3' })
+    }
 
     // WordPress Toolkit
-    if (sub === '/wordpress/scan') return jsonResp(state.wpScan)
-    if (sub === '/wordpress/security-scan') {
+    if (sub === '/wordpress/install' && method === 'POST') {
+      if (!state.wpInstances.some((i) => i.site_id === siteId)) {
+        state.wpInstances.push({ site_id: siteId, domain: site.name, wp_version: '6.8.1', redis_cache_configured: true })
+      }
+      return jsonResp({ ok: true, wp_version: '6.8.1', admin_url: `https://${site.name}/wp-admin/`, username: body.admin_user || 'admin' })
+    }
+    if (sub === '/wordpress/scan' && method === 'POST') return jsonResp(state.wpScan)
+    if (sub === '/wordpress/security-scan' && method === 'POST') {
       return jsonResp({
         score: 94,
         passed_count: 9,
@@ -745,11 +1058,14 @@ export async function handleDemoFetch(resource, config = {}) {
         ],
       })
     }
+    if ((sub === '/wordpress/harden' || sub === '/wordpress/redis-cache' || sub === '/wordpress/plugins') && method === 'POST') {
+      return jsonResp({ ok: true })
+    }
     if (sub === '/wordpress/auto-update') {
-      return jsonResp({ core: 'minor', plugins: true, themes: true, smart_update_check: true })
+      return jsonResp({ core: 'minor', plugins: true, themes: true, smart_update_check: true, ...body })
     }
     if (sub === '/wordpress/options') {
-      return jsonResp({ blogname: 'Acme Commerce Demo', siteurl: `https://${site.name}`, blog_public: '1' })
+      return jsonResp({ blogname: 'Acme Commerce Demo', siteurl: `https://${site.name}`, blog_public: '1', ...body })
     }
     if (sub.startsWith('/wordpress/plugins/') && method === 'PATCH') {
       const slug = decodeURIComponent(sub.slice('/wordpress/plugins/'.length))
@@ -757,10 +1073,13 @@ export async function handleDemoFetch(resource, config = {}) {
       if (pl) pl.status = body.action === 'deactivate' ? 'inactive' : 'active'
       return jsonResp({ ok: true })
     }
+    if (sub.startsWith('/wordpress/themes/') && method === 'PATCH') {
+      return jsonResp({ ok: true })
+    }
 
-    // Backups & Rehearsals
-    if (sub === '/backups') return jsonResp(state.backups[siteId] || state.backups.shop)
-    if (sub === '/backups/rehearsals') return jsonResp({ rehearsals: state.rehearsals[siteId] || state.rehearsals.shop })
+    // Backups & Rehearsals (exact Backups.vue contract)
+    if (sub === '/backups' && method === 'GET') return jsonResp(state.backups[siteId] || [])
+    if (sub === '/backups/rehearsals' && method === 'GET') return jsonResp({ rehearsals: state.rehearsals[siteId] || [] })
     if (sub === '/backups/run' && method === 'POST') {
       const id = Date.now()
       const item = { id, location: `${siteId}-${body.kind || 'full'}-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-now.llbak.enc`, kind: body.kind || 'full', storage: body.storage || 'local', status: 'success', size_bytes: 142000000, created_at: nowIso() }
@@ -775,43 +1094,62 @@ export async function handleDemoFetch(resource, config = {}) {
       state.rehearsals[siteId].unshift(rep)
       return jsonResp(rep)
     }
+    if (sub.match(/^\/backups\/\d+\/restore$/) && method === 'POST') {
+      return jsonResp({ ok: true, files_restored: true, dbs_restored: [`${siteId}_wp`], duration_ms: 1420 })
+    }
     if (sub === '/backup-schedule') {
-      return jsonResp({ enabled: true, cron: '0 4 * * *', storage: 's3', retention_days: 14, kind: 'full' })
+      state.backupScheduleBySite[siteId] = state.backupScheduleBySite[siteId] || { enabled: '1', time: '04:00', frequency: 'daily', kind: 'full' }
+      if (method === 'POST' || method === 'PUT') {
+        state.backupScheduleBySite[siteId] = { ...state.backupScheduleBySite[siteId], ...body }
+      }
+      return jsonResp(state.backupScheduleBySite[siteId])
+    }
+
+    // Terminal Ticket (returns clear Sandbox explanation so WebSocket never dials undefined)
+    if (sub === '/terminal/ticket' && method === 'POST') {
+      return jsonResp({ error: 'Interactive PTY shell is disabled in static browser-only Demo mode.' }, 400)
     }
 
     // Git / Node.js / Staging / CDN / Cloudflare per-site
     if (sub === '/git') return jsonResp({ configured: true, repo_url: 'https://github.com/acme-demo/shop-theme.git', branch: 'main', auto_deploy: true, webhook_url: `https://panel.acme-demo.test/api/v1/webhooks/git/${siteId}` })
     if (sub === '/git/history') return jsonResp([{ id: 1, commit: 'a8f41c2', branch: 'main', status: 'success', duration_ms: 4210, created_at: nowIso(-180) }])
+    if (sub === '/git/deploy' && method === 'POST') return jsonResp({ ok: true, commit: 'a8f41c2' })
     if (sub === '/nodejs') return jsonResp([{ id: 'web-next', name: 'Next.js Storefront', entry: 'server.js', port: 3101, node_version: '22.14.0', status: 'running', memory_mb: 128 }])
+    if (sub.startsWith('/nodejs/') && (method === 'POST' || method === 'DELETE')) return jsonResp({ ok: true })
     if (sub === '/staging') return jsonResp([{ id: 'stg-1', domain: 'staging.acme-demo.test', created_at: nowIso(-360), status: 'ready' }])
+    if (sub.startsWith('/staging') && (method === 'POST' || method === 'DELETE')) return jsonResp({ ok: true })
     if (sub === '/cdn/stats') return jsonResp({ hit_ratio: 94.8, total_requests: 128400, cache_hits: 121723, origin_saved_gb: 48.2 })
     if (sub === '/cdn/rules') return jsonResp([{ id: 1, pattern: '/wp-admin/*', action: 'bypass' }, { id: 2, pattern: '/assets/*', action: 'cache_30d' }])
-    if (sub === '/cloudflare') return jsonResp({ connected: false, zone_id: '', domain: site.name })
+    if ((sub === '/cdn/purge' || sub === '/cdn/cf-purge') && method === 'POST') return jsonResp({ purged: 24 })
+    if (sub === '/cloudflare') {
+      if (method === 'POST' || method === 'PUT') {
+        state.cloudflareBySite[siteId] = { connected: Boolean(body.zone_id), zone_id: body.zone_id || '', domain: site.name }
+      }
+      return jsonResp(state.cloudflareBySite[siteId] || { connected: false, zone_id: '', domain: site.name })
+    }
+    if (sub === '/cloudflare/dns' || sub === '/cloudflare/firewall') return jsonResp([])
+    if (sub === '/cloudflare/settings') return jsonResp({ ssl: 'full', always_use_https: 'on', min_tls_version: '1.2' })
+    if (sub === '/cloudflare/analytics') return jsonResp({ requests: 0, bandwidth: 0, threats: 0 })
 
-    return jsonResp({ ok: true, demo: true })
+    return jsonResp({ error: `demo endpoint not implemented: ${method} /sites/${siteId}${sub}` }, 404)
   }
 
   // Global Admin endpoints
-  if (rawPath === '/databases/engines') {
+  if (rawPath === '/databases/engines' && method === 'GET') {
     return jsonResp([
       { id: 'mariadb', name: 'MariaDB', installed: true, reachable: true, recommended_version: '12.3 LTS' },
-      { id: 'postgresql', name: 'PostgreSQL', installed: true, reachable: true, recommended_version: '17.4' },
+      { id: 'postgresql', name: 'PostgreSQL', installed: true, reachable: true, recommended_version: '19' },
       { id: 'mysql', name: 'MySQL', installed: false, reachable: false, recommended_version: '8.4 LTS' },
       { id: 'percona', name: 'Percona Server', installed: false, reachable: false, recommended_version: '8.4' },
     ])
   }
 
-  if (rawPath === '/wordpress/instances') {
-    return jsonResp([
-      { site_id: 'shop', domain: 'shop.acme-demo.test', wp_version: '6.8.1', redis_cache_configured: true },
-      { site_id: 'staging', domain: 'staging.acme-demo.test', wp_version: '6.8.1', redis_cache_configured: true },
-    ])
-  }
+  if (rawPath === '/wordpress/instances' && method === 'GET') return jsonResp(state.wpInstances)
   if (rawPath === '/wordpress/vulnerabilities/status' || rawPath === '/wordpress/vulnerabilities/sync') {
     return jsonResp({ source: 'Wordfence Intelligence v2', count: 21840, last_updated: nowIso(-60) })
   }
 
-  if (rawPath === '/backups/signing-key') return jsonResp(state.signingKey)
+  if (rawPath === '/backups/signing-key' && method === 'GET') return jsonResp(state.signingKey)
   if (rawPath === '/backups/signing-key/rotate' && method === 'POST') {
     const nextNum = state.signingKey.keys.length + 2
     state.signingKey.keys.forEach((k) => { k.active = false })
@@ -819,22 +1157,24 @@ export async function handleDemoFetch(resource, config = {}) {
     state.signingKey.keys.unshift({ version: `v${nextNum}`, fingerprint: `ed25519:${Math.random().toString(16).slice(2, 6)}:demo:91ab`, active: true, created_at: nowIso() })
     return jsonResp(state.signingKey)
   }
+  if (rawPath === '/backups/s3/test' && method === 'POST') return jsonResp({ ok: true, latency_ms: 42 })
 
-  if (rawPath === '/mcp/status') return jsonResp(state.mcp)
+  if (rawPath === '/mcp/status' && method === 'GET') return jsonResp(state.mcp)
   if (rawPath === '/mcp/config' && method === 'PUT') {
     state.mcp.enabled = Boolean(body.enabled)
     state.mcp.allow_write = Boolean(body.allow_write)
     return jsonResp(state.mcp)
   }
-  if (rawPath === '/mcp/proposals') return jsonResp(state.mcpProposals)
+  if (rawPath === '/mcp/proposals' && method === 'GET') return jsonResp(state.mcpProposals)
 
-  if (rawPath === '/advisor') return jsonResp(state.advisor)
-  if (rawPath === '/advisor/fix') return jsonResp({ ok: true })
+  if (rawPath === '/advisor' && method === 'GET') return jsonResp(state.advisor)
+  if (rawPath === '/advisor/fix' && method === 'POST') return jsonResp({ ok: true })
 
-  if (rawPath === '/server/metrics') {
+  if (rawPath === '/server/metrics' && method === 'GET') {
     return jsonResp({ cpu_percent: 6.4, ram_used_mb: 1454, ram_total_mb: 4096, ram_percent: 35.5, disk_used_gb: 18.6, disk_total_gb: 80.0, disk_percent: 23.3, uptime_sec: 1249200 })
   }
-  if (rawPath === '/server/services') return jsonResp(state.services)
+  if (rawPath === '/server/services' && method === 'GET') return jsonResp(state.services)
+  if (rawPath === '/server/action' && method === 'POST') return jsonResp({ ok: true })
   if (rawPath === '/server/firewall') {
     if (method === 'POST') {
       state.firewallRules.push({ port: Number(body.port), proto: body.proto || 'tcp', comment: body.comment || 'custom' })
@@ -843,11 +1183,15 @@ export async function handleDemoFetch(resource, config = {}) {
     }
     return jsonResp({ rules: state.firewallRules })
   }
-  if (rawPath === '/upgrade/status') return jsonResp({ current_version: '2.0.0', channel: 'stable', selinux_policy_version: '2.0.0-1.el10', last_checked_at: nowIso(-30) })
+  if ((rawPath === '/server/ssh-port' || rawPath === '/server/panel-port') && method === 'POST') {
+    return jsonResp({ ok: true })
+  }
+  if (rawPath === '/upgrade/status' && method === 'GET') return jsonResp({ current_version: '2.0.0', channel: 'stable', selinux_policy_version: '2.0.0-1.el10', last_checked_at: nowIso(-30) })
   if (rawPath === '/upgrade/check') return jsonResp({ current_version: '2.0.0', latest_version: '2.0.0', up_to_date: true })
 
-  if (rawPath === '/audit/verify') return jsonResp({ valid: true, total_events: 1248, broken_links: 0, latest_checkpoint: '#18 (Ed25519 Verified)' })
-  if (rawPath === '/audit/logs') {
+  if (rawPath === '/audit/verify' && method === 'GET') return jsonResp({ valid: true, total_events: 1248, broken_links: 0, latest_checkpoint: '#18 (Ed25519 Verified)' })
+  if (rawPath === '/audit/checkpoint' && method === 'POST') return jsonResp({ ok: true, id: 19 })
+  if (rawPath === '/audit/logs' && method === 'GET') {
     return jsonResp([
       { id: 1248, actor: 'admin', action: 'backup.rehearse', target: 'shop', status: 'ok', created_at: nowIso(-12) },
       { id: 1247, actor: 'mcp:claude-code', action: 'site.php.switch', target: 'api', status: 'ok', created_at: nowIso(-48) },
@@ -855,10 +1199,10 @@ export async function handleDemoFetch(resource, config = {}) {
       { id: 1245, actor: 'admin', action: 'auth.login', target: 'altcha_pow_tier0', status: 'ok', created_at: nowIso(-140) },
     ])
   }
-  if (rawPath === '/audit/checkpoints') {
+  if (rawPath === '/audit/checkpoints' && method === 'GET') {
     return jsonResp([{ id: 18, seq_end: 1248, root_hash: 'sha256:9f2a4c...81e2', signer: 'ed25519:v3', created_at: nowIso(-60) }])
   }
-  if (rawPath === '/jobs') {
+  if (rawPath === '/jobs' && method === 'GET') {
     return jsonResp([
       { id: 'job_914', kind: 'backup.rehearse.l2', site_id: 'shop', state: 'completed', duration_ms: 1681, created_at: nowIso(-12) },
       { id: 'job_913', kind: 'litehttpd.audit', site_id: 'shop', state: 'completed', duration_ms: 84, created_at: nowIso(-45) },
@@ -866,14 +1210,25 @@ export async function handleDemoFetch(resource, config = {}) {
     ])
   }
 
-  if (rawPath === '/drift') return jsonResp({ drifted: 0, checked: 14, last_scan_at: nowIso(-15), items: [] })
+  // Drift (exact Drift.vue contract: GET /drift returns array, POST /drift/scan returns { found })
+  if (rawPath === '/drift' && method === 'GET') return jsonResp(state.driftEvents)
+  if (rawPath === '/drift/scan' && method === 'POST') return jsonResp({ found: state.driftEvents.length })
+  if (rawPath === '/drift/repair' && method === 'POST') {
+    state.driftEvents = state.driftEvents.filter((e) => e.site_id !== body.site_id)
+    return jsonResp({ ok: true })
+  }
+  if (rawPath === '/drift/auto-repair' && method === 'POST') {
+    state.driftAutoRepair = Boolean(body.enabled)
+    return jsonResp({ ok: true, enabled: state.driftAutoRepair })
+  }
+
   if (rawPath === '/plans') {
     if (method === 'POST') {
       const p = { id: Date.now(), ...body }
       state.plans.push(p)
       return jsonResp(p, 201)
     }
-    return jsonResp(state.plans)
+    if (method === 'GET') return jsonResp(state.plans)
   }
   if (rawPath.startsWith('/plans/') && method === 'DELETE') {
     const id = Number(rawPath.split('/').pop())
@@ -887,7 +1242,7 @@ export async function handleDemoFetch(resource, config = {}) {
       state.users.push(u)
       return jsonResp(u, 201)
     }
-    return jsonResp(state.users)
+    if (method === 'GET') return jsonResp(state.users)
   }
   if (rawPath.startsWith('/users/')) {
     const id = Number(rawPath.split('/').pop())
@@ -899,40 +1254,101 @@ export async function handleDemoFetch(resource, config = {}) {
     if (u && method === 'PUT') {
       if (body.status) u.Status = body.status
       if (body.plan_id !== undefined) u.PlanID = Number(body.plan_id)
+      return jsonResp(u)
     }
-    return jsonResp(u || { ok: true })
+    return jsonResp({ error: 'user not found' }, 404)
   }
 
-  if (rawPath === '/optimizer/recommend') {
+  // Optimizer (exact Optimizer.vue contract: { profile, recommendations }, { snapshots }, { target_path })
+  if (rawPath === '/optimizer/recommend' && method === 'GET') {
+    const tier = urlObj.searchParams.get('tier') || '2c4g'
     return jsonResp({
-      tier: urlObj.searchParams.get('tier') || '2c4g',
-      services: [
-        { name: 'LiteHTTPD', params: { maxConnections: 4000, lsphpMaxConns: 35 } },
-        { name: 'MariaDB 12.3', params: { innodb_buffer_pool_size: '1024M', max_connections: 150 } },
-        { name: 'PHP 8.4 OPcache', params: { 'opcache.memory_consumption': 192, 'opcache.jit': 'tracing' } },
-        { name: 'Valkey', params: { maxmemory: '256mb', maxmemory_policy: 'allkeys-lru' } },
+      profile: { cpu_cores: 4, ram_mb: 4096, recommended_tier: '2c4g', selected_tier: tier === 'auto' ? '2c4g' : tier },
+      recommendations: [
+        { service: 'litehttpd', tier: tier === 'auto' ? '2c4g' : tier, target_path: '/usr/local/lsws/conf/httpd_config.conf', params: { maxConnections: 4000, lsphpMaxConns: 35 } },
+        { service: 'mariadb', tier: tier === 'auto' ? '2c4g' : tier, target_path: '/etc/my.cnf.d/llstack.cnf', params: { innodb_buffer_pool_size: '1024M', max_connections: 150 } },
+        { service: 'php', tier: tier === 'auto' ? '2c4g' : tier, target_path: '/etc/opt/remi/php84/php.d/99-llstack.ini', params: { 'opcache.memory_consumption': 192, 'opcache.jit': 'tracing' } },
+        { service: 'valkey', tier: tier === 'auto' ? '2c4g' : tier, target_path: '/etc/valkey/llstack.conf', params: { maxmemory: '256mb', maxmemory_policy: 'allkeys-lru' } },
       ],
     })
   }
-  if (rawPath === '/optimizer/snapshots') return jsonResp([])
-  if (rawPath === '/features/m5') return jsonResp({ web_terminal_enabled: false, max_sessions_per_site: 2, max_sessions_global: 8, private_network: true })
-  if (rawPath === '/terminal/sessions') return jsonResp([])
-  if (rawPath === '/alerts/channels') return jsonResp([{ id: 1, name: 'Ops Webhook', kind: 'webhook', enabled: true }])
-  if (rawPath === '/alerts/deliveries') return jsonResp([])
-  if (rawPath === '/cloudflare/account') return jsonResp({ email: '', api_token: '', connected: false })
-  if (rawPath === '/cloudflare/zones') return jsonResp([])
-  if (rawPath === '/panel-domain') return jsonResp({ enabled: true, domain: 'panel.acme-demo.test', ssl_active: true, issuer: "Let's Encrypt E6" })
+  if (rawPath === '/optimizer/snapshots' && method === 'GET') return jsonResp({ snapshots: state.optimizerSnapshots })
+  if (rawPath === '/optimizer/apply' && method === 'POST') {
+    const snap = { id: `snap_${Date.now()}`, service: body.service || 'litehttpd', tier: body.tier || '2c4g', created_at: nowIso() }
+    state.optimizerSnapshots.unshift(snap)
+    return jsonResp({ ok: true, target_path: `/etc/llstack/tuned-${snap.service}.conf`, snapshot_id: snap.id })
+  }
+
+  // M5 Feature Flags & Terminal (exact Terminal.vue contract)
+  if (rawPath === '/features/m5') {
+    if (method === 'PUT') {
+      if (body.web_terminal !== undefined) state.m5Flags.web_terminal = Boolean(body.web_terminal)
+      if (body.web_terminal_private_network !== undefined) state.m5Flags.web_terminal_private_network = Boolean(body.web_terminal_private_network)
+    }
+    return jsonResp(state.m5Flags)
+  }
+  if (rawPath === '/terminal/sessions' && method === 'GET') return jsonResp({ sessions: [] })
+
+  // Alerts
+  if (rawPath === '/alerts/channels') {
+    if (method === 'POST') {
+      const ch = { id: Date.now(), name: body.name || 'Webhook', kind: body.kind || 'webhook', enabled: true, config: body.config || {} }
+      state.alertsChannels.push(ch)
+      return jsonResp(ch, 201)
+    }
+    if (method === 'GET') return jsonResp(state.alertsChannels)
+  }
+  if (rawPath.match(/^\/alerts\/channels\/\d+\/test$/) && method === 'POST') return jsonResp({ ok: true })
+  if (rawPath.match(/^\/alerts\/channels\/\d+$/) && method === 'DELETE') {
+    const id = Number(rawPath.split('/').pop())
+    state.alertsChannels = state.alertsChannels.filter((c) => c.id !== id)
+    return jsonResp({ ok: true })
+  }
+  if (rawPath === '/alerts/deliveries' && method === 'GET') return jsonResp(state.alertsDeliveries)
+  if (rawPath === '/alerts/mail-dns' && method === 'GET') {
+    return jsonResp({ spf: 'v=spf1 mx ~all', dkim_present: true, dmarc: 'v=DMARC1; p=quarantine;' })
+  }
+
+  if (rawPath === '/cloudflare/account') {
+    if (method === 'POST') {
+      state.cloudflareAccount = body.disconnect ? { email: '', api_token: '', connected: false } : { email: body.email || '', api_token: body.api_token || '', connected: Boolean(body.api_token) }
+    }
+    return jsonResp(state.cloudflareAccount)
+  }
+  if (rawPath === '/cloudflare/verify' && method === 'POST') return jsonResp({ ok: true, status: 'active' })
+  if (rawPath === '/cloudflare/zones' && method === 'GET') return jsonResp([])
+
+  // Panel Domain (exact Settings.vue contract: { config, emergency_loopback })
+  if (rawPath === '/panel-domain') {
+    if (method === 'PUT') {
+      state.panelDomain = { ...state.panelDomain, ...body, status: body.domain ? 'active' : 'unbound' }
+    } else if (method === 'DELETE') {
+      state.panelDomain = { domain: '', https_enabled: false, hsts_enabled: false, acme_email: '', status: 'unbound' }
+    }
+    return jsonResp({ config: state.panelDomain, emergency_loopback: 'http://127.0.0.1:8080' })
+  }
+  if (rawPath === '/panel-domain/precheck' && method === 'POST') {
+    return jsonResp({ ok: true, resolved: true, ips: ['203.0.113.42'], domain: body.domain || state.panelDomain.domain })
+  }
+
   if (rawPath === '/settings' || rawPath === '/settings/s3') {
     if (method === 'PUT' || method === 'POST') state.settings = { ...state.settings, ...body }
     return jsonResp(state.settings)
   }
+  if (rawPath === '/ssl/acme-account/rotate' && method === 'POST') return jsonResp({ ok: true })
+  if (rawPath === '/litehttpd/confconv/preview' && method === 'POST') {
+    return jsonResp({ converted: '# Converted LiteHTTPD virtual host preview\nrewrite {\n  enable 1\n}\n', warnings: [] })
+  }
   if (rawPath.startsWith('/litehttpd/policy/status')) {
     return jsonResp({ signed: true, active_key: 'v3', verified_at: nowIso(-20), detection_only_rejected: true })
   }
+  if (rawPath.startsWith('/litehttpd/policy/') && method === 'POST') return jsonResp({ ok: true })
   if (rawPath === '/litehttpd/firewalld/status') return jsonResp({ running: true, zone: 'public', banned_ips: [] })
   if (rawPath === '/litehttpd/firewalld/metrics') return jsonResp({ active_bans: 0, total_blocked_24h: 42 })
+  if (rawPath.startsWith('/litehttpd/firewalld/') && method === 'POST') return jsonResp({ ok: true })
   if (rawPath === '/litehttpd/modsec/native') return jsonResp({ available: true, version: '3.0.13', owasp_crs: '4.9.0' })
   if (rawPath === '/litehttpd/verified-bots') return jsonResp({ updated_at: nowIso(-720), count: 18, bots: ['Googlebot', 'Bingbot', 'DuckDuckBot', 'Applebot'] })
+  if (rawPath === '/litehttpd/verified-bots/update' && method === 'POST') return jsonResp({ ok: true, count: 18 })
 
-  return jsonResp(method === 'GET' ? {} : { ok: true, demo: true })
+  return jsonResp({ error: `demo endpoint not implemented: ${method} ${rawPath}` }, 404)
 }

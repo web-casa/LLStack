@@ -66,7 +66,13 @@ router.onError((error, to) => {
     error?.message?.includes('Importing a module script failed') ||
     error?.message?.includes('Strict MIME type checking')
   ) {
-    window.location.href = to.fullPath
+    const target = to?.fullPath || '/'
+    if (import.meta.env.VITE_DEMO_MODE === 'true') {
+      window.location.hash = '#' + (target.startsWith('/') ? target : '/' + target)
+      window.location.reload()
+    } else {
+      window.location.href = target
+    }
   }
 })
 

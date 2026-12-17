@@ -11,7 +11,7 @@ import { getLLMText, source } from '@/lib/source';
 import { getMDXComponents } from '@/components/mdx/mdx-components';
 import { DocPageActions } from '@/components/mdx/page-actions';
 import type { Locale } from '@/lib/i18n';
-import { alternatesFor, canonicalUrl, GITHUB_URL, SITE_URL } from '@/lib/site-config';
+import { alternatesFor, canonicalUrl, GITHUB_URL, safeJsonLd, SITE_URL } from '@/lib/site-config';
 
 export async function generateDocMetadata(locale: Locale, slug: string[]): Promise<Metadata> {
   const page = source.getPage(slug, locale);
@@ -69,7 +69,7 @@ export async function DocPageView({ locale, slug }: { locale: Locale; slug: stri
     <DocsPage toc={data.toc} full={page.data.full}>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }}
       />
       <DocsTitle>{page.data.title}</DocsTitle>
       <DocsDescription className="mb-2">{page.data.description}</DocsDescription>

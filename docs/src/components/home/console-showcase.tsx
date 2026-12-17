@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowUpRight,
@@ -107,22 +107,54 @@ const SHOWCASE_VIEWS: ShowcaseView[] = [
   },
 ];
 
+function matchShowcaseRoute(routePath: string): ShowcaseView | undefined {
+  const clean = routePath.split('?')[0].split('#')[0];
+  return SHOWCASE_VIEWS.find((v) =>
+    v.route === '/'
+      ? clean === '/'
+      : clean === v.route || clean.startsWith(`${v.route}/`),
+  );
+}
+
 export function ConsoleShowcase({ locale }: { locale: Locale }) {
   const isEn = locale === 'en';
   const [mode, setMode] = useState<'interactive' | 'gallery'>('interactive');
   const [activeId, setActiveId] = useState(SHOWCASE_VIEWS[0].id);
   const [canvasTheme, setCanvasTheme] = useState<'light' | 'dark'>('light');
   const [lightboxOpen, setLightboxOpen] = useState(false);
+
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const initialSrcRef = useRef<string>(
     demoHref(locale, { embed: true, theme: 'light', route: '/' }),
   );
 
   const current = SHOWCASE_VIEWS.find((v) => v.id === activeId) ?? SHOWCASE_VIEWS[0];
+  const latestStateRef = useRef({ canvasTheme, locale, current });
+  latestStateRef.current = { canvasTheme, locale, current };
+
   const shotSrc =
     canvasTheme === 'dark' && current.hasDark
       ? `/screenshots/${locale}/${current.shot}-dark.webp`
       : `/screenshots/${locale}/${current.shot}.webp`;
+
+  const syncIframeAll = useCallback(() => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win) return;
+    const { canvasTheme: th, locale: loc, current: cur } = latestStateRef.current;
+    win.postMessage({ type: 'llstack-demo:theme', theme: th }, window.location.origin);
+    win.postMessage({ type: 'llstack-demo:lang', lang: loc === 'en' ? 'en' : 'zh' }, window.location.origin);
+    win.postMessage(
+      {
+        type: 'llstack-demo:navigate',
+        route: cur.route,
+        perspective: cur.perspective,
+        siteId: 'shop',
+      },
+      window.location.origin,
+    );
+  }, []);
 
   // Sync page dark mode on initial mount so the embedded console matches the visitor's theme
   useEffect(() => {
@@ -149,20 +181,53 @@ export function ConsoleShowcase({ locale }: { locale: Locale }) {
     win.postMessage({ type: 'llstack-demo:lang', lang: locale === 'en' ? 'en' : 'zh' }, window.location.origin);
   }, [locale]);
 
-  // Listen for route updates when the visitor navigates inside the live console
+  // Listen strictly to verified same-origin messages from our own iframe
   useEffect(() => {
     function onMsg(ev: MessageEvent) {
       if (ev.origin !== window.location.origin) return;
+      if (ev.source !== iframeRef.current?.contentWindow) return;
       const msg = ev.data;
-      if (!msg || msg.type !== 'llstack-demo:route' || typeof msg.route !== 'string') return;
-      const matched = SHOWCASE_VIEWS.find((v) =>
-        v.route === '/' ? msg.route === '/' : msg.route.startsWith(v.route),
-      );
-      if (matched) setActiveId(matched.id);
+      if (!msg || typeof msg !== 'object') return;
+
+      if (msg.type === 'llstack-demo:ready') {
+        syncIframeAll();
+        return;
+      }
+
+      if (msg.type === 'llstack-demo:route' && typeof msg.route === 'string') {
+        const matched = matchShowcaseRoute(msg.route);
+        if (matched) setActiveId(matched.id);
+      }
     }
     window.addEventListener('message', onMsg);
     return () => window.removeEventListener('message', onMsg);
-  }, []);
+  }, [syncIframeAll]);
+
+  // Accessible Lightbox lifecycle: Escape to close, Tab focus trap, body scroll lock, focus restoration
+  useEffect(() => {
+    if (!lightboxOpen) return;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    closeBtnRef.current?.focus();
+
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setLightboxOpen(false);
+      } else if (e.key === 'Tab') {
+        // Only one focusable control exists inside the lightbox: keep focus trapped on the close button
+        e.preventDefault();
+        closeBtnRef.current?.focus();
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = prevOverflow;
+      previousFocusRef.current?.focus();
+    };
+  }, [lightboxOpen]);
 
   function selectView(view: ShowcaseView) {
     setActiveId(view.id);
@@ -177,22 +242,6 @@ export function ConsoleShowcase({ locale }: { locale: Locale }) {
         window.location.origin,
       );
     }
-  }
-
-  function handleIframeLoad() {
-    const win = iframeRef.current?.contentWindow;
-    if (!win) return;
-    win.postMessage({ type: 'llstack-demo:theme', theme: canvasTheme }, window.location.origin);
-    win.postMessage({ type: 'llstack-demo:lang', lang: locale === 'en' ? 'en' : 'zh' }, window.location.origin);
-    win.postMessage(
-      {
-        type: 'llstack-demo:navigate',
-        route: current.route,
-        perspective: current.perspective,
-        siteId: 'shop',
-      },
-      window.location.origin,
-    );
   }
 
   return (
@@ -302,30 +351,35 @@ export function ConsoleShowcase({ locale }: { locale: Locale }) {
                 <iframe
                   ref={iframeRef}
                   src={initialSrcRef.current}
-                  onLoad={handleIframeLoad}
+                  onLoad={syncIframeAll}
                   title={isEn ? 'LLStack v2 Live Interactive Console Demo' : 'LLStack v2 实时可操作控制台演示'}
                   className="h-full w-full border-0"
                 />
               </div>
             ) : (
               <div className="relative aspect-[16/10] w-full bg-fd-muted/15">
-                <img
-                  key={`${current.id}-${canvasTheme}`}
-                  src={shotSrc}
-                  alt={current.label[locale]}
-                  width={2880}
-                  height={1800}
-                  onClick={() => setLightboxOpen(true)}
-                  className="ll-shot-fade h-full w-full cursor-zoom-in object-cover object-top"
-                />
                 <button
                   type="button"
                   onClick={() => setLightboxOpen(true)}
-                  className="absolute right-4 bottom-4 inline-flex items-center gap-1.5 rounded-lg border border-fd-border bg-fd-background/90 px-3 py-1.5 text-[13px] font-medium text-fd-foreground backdrop-blur-xs transition-colors hover:bg-fd-background"
+                  aria-label={isEn ? `Zoom ${current.label[locale]} screenshot` : `放大查看 ${current.label[locale]} 原图`}
+                  className="block h-full w-full cursor-zoom-in p-0 text-left"
+                >
+                  <img
+                    key={`${current.id}-${canvasTheme}`}
+                    src={shotSrc}
+                    alt={current.label[locale]}
+                    width={2880}
+                    height={1800}
+                    className="ll-shot-fade h-full w-full object-cover object-top"
+                  />
+                </button>
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-4 bottom-4 inline-flex items-center gap-1.5 rounded-lg border border-fd-border bg-fd-background/90 px-3 py-1.5 text-[13px] font-medium text-fd-foreground backdrop-blur-xs"
                 >
                   <Maximize2 className="size-3.5 text-fd-primary" />
                   <span>{isEn ? 'Zoom 2880×1800' : '查看 2880×1800 原图'}</span>
-                </button>
+                </span>
               </div>
             )}
 
@@ -346,7 +400,7 @@ export function ConsoleShowcase({ locale }: { locale: Locale }) {
         </div>
       </div>
 
-      {/* Fullscreen lossless 2880x1800 image Lightbox */}
+      {/* Accessible fullscreen lossless 2880x1800 image Lightbox */}
       {lightboxOpen && (
         <div
           role="dialog"
@@ -356,9 +410,10 @@ export function ConsoleShowcase({ locale }: { locale: Locale }) {
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs sm:p-8"
         >
           <button
+            ref={closeBtnRef}
             type="button"
             onClick={() => setLightboxOpen(false)}
-            aria-label={isEn ? 'Close' : '关闭'}
+            aria-label={isEn ? 'Close fullscreen preview (Escape)' : '关闭全屏原图预览（Esc）'}
             className="absolute top-5 right-5 inline-flex size-10 items-center justify-center rounded-full bg-white/15 text-white transition-colors hover:bg-white/25"
           >
             <X className="size-5" />

@@ -19,6 +19,19 @@ export function canonicalUrl(pathname: string): string {
   return `${SITE_URL}${normalized}`;
 }
 
+/**
+ * Safely serializes a JSON-LD object for injection inside `<script type="application/ld+json">`.
+ * Escapes `<`, `>`, `&`, and Unicode line separators to prevent script-tag breakout XSS.
+ */
+export function safeJsonLd(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
 export function alternatesFor(slugPath: string) {
   // slugPath is '' for home, or 'guide/getting-started' for inner pages.
   const zhPath = slugPath ? `/${slugPath}/` : '/';

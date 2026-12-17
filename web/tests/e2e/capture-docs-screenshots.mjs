@@ -24,23 +24,25 @@ const { chromium } = require('@playwright/test');
 
 const BASE_URL = (process.env.LLSTACK_BASE_URL || 'http://127.0.0.1:18880').replace(/\/$/, '');
 const ADMIN_USER = process.env.LLSTACK_ADMIN_USER || 'admin';
-const ADMIN_PASS = process.env.LLSTACK_ADMIN_PASS || 'LLStackDemo!2026#Admin';
+const ADMIN_PASS = process.env.LLSTACK_ADMIN_PASS || '';
+if (!ADMIN_PASS) {
+  console.error('ERROR: LLSTACK_ADMIN_PASS environment variable is required (no hardcoded default password).');
+  process.exit(2);
+}
 const RAW_OUT_DIR = process.env.LLSTACK_RAW_SHOTS_DIR || path.join(process.env.HOME, '.cache/qa-verify/llstack-ovh-20261217/screenshots');
 const DOCS_ASSETS_DIR = path.join(REPO_ROOT, 'docs', 'public', 'screenshots');
 const PILOT_MODE = process.argv.includes('--pilot');
 const ONLY_ARG = (process.argv.find((a) => a.startsWith('--only=')) || '').slice('--only='.length);
 const ONLY_IDS = ONLY_ARG ? new Set(ONLY_ARG.split(',').map((s) => s.trim()).filter(Boolean)) : null;
 
+// Named leak-detection rules (never embed real credentials or print matched raw secret text)
 const FORBIDDEN_PATTERNS = [
-  /148\.113\.152\.164/,
-  /hicyou\.de/i,
-  /ns5020718/i,
-  /llp_[A-Za-z0-9_-]{12,}/,
-  /LLStackDemo!2026/,
-  /LLStackQAS3Secret/,
-  /admin-fbe756d1/,
-  /admin-58564de2/,
-  /Yönetimi|Bağlı Değil|Kaydediliyor|Doğrulanıyor/,
+  { name: 'personal_access_token', re: /\bllp_[A-Za-z0-9_-]{12,}\b/ },
+  { name: 'private_key_header', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
+  { name: 'untranslated_turkish_ui', re: /Yönetimi|Bağlı Değil|Kaydediliyor|Doğrulanıyor/ },
+  ...(process.env.LLSTACK_FORBIDDEN_HOST_RE
+    ? [{ name: 'forbidden_host_env', re: new RegExp(process.env.LLSTACK_FORBIDDEN_HOST_RE, 'i') }]
+    : []),
 ];
 
 const SHOTS = [
@@ -133,9 +135,13 @@ async function assertCleanDOM(page, shotId, lang) {
   });
   if (info.textLen < 40) throw new Error(`[${lang}/${shotId}] Empty body (${info.textLen} chars)`);
   if (info.overflowX > 2) throw new Error(`[${lang}/${shotId}] Horizontal overflow: ${info.overflowX}px`);
-  for (const pat of FORBIDDEN_PATTERNS) {
-    const m = pat.exec(info.text);
-    if (m) throw new Error(`[${lang}/${shotId}] Sensitive/forbidden leak matched: ${m[0]}`);
+  for (const rule of FORBIDDEN_PATTERNS) {
+    if (rule.re.test(info.text)) {
+      throw new Error(`[${lang}/${shotId}] Sensitive/forbidden leak rule triggered: ${rule.name}`);
+    }
+  }
+  if (ADMIN_PASS.length >= 6 && info.text.includes(ADMIN_PASS)) {
+    throw new Error(`[${lang}/${shotId}] Sensitive/forbidden leak rule triggered: admin_password_echo`);
   }
 }
 
@@ -207,6 +213,7 @@ async function main() {
     const pubShots = targetShots.filter((s) => !s.auth);
     for (const lang of ['zh', 'en']) {
       for (const s of pubShots) {
+        const errBefore = errs.length;
         await gotoRetry(page, `${BASE_URL}${s.route}`);
         await applyPrefs(page, lang, s.theme);
         await page.reload({ waitUntil: 'domcontentloaded', timeout: 35000 });
@@ -214,6 +221,9 @@ async function main() {
         if (s.route === '/login') {
           await page.locator('[data-testid="altcha-verified"]').waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
           await page.waitForTimeout(150);
+        }
+        if (errs.length > errBefore) {
+          throw new Error(`[${lang}/${s.id}] Runtime/5xx errors: ${errs.slice(errBefore).join('; ')}`);
         }
         results[lang].push(await saveShot(page, s, lang));
       }
@@ -238,8 +248,14 @@ async function main() {
         await page.reload({ waitUntil: 'domcontentloaded', timeout: 35000 });
         await settle(page, 600);
 
+        let lastTheme = 'light';
         for (const s of authShots) {
           const errBefore = errs.length;
+          if (s.theme !== lastTheme) {
+            await applyPrefs(page, lang, s.theme);
+            await page.reload({ waitUntil: 'domcontentloaded', timeout: 35000 });
+            lastTheme = s.theme;
+          }
           await gotoRetry(page, `${BASE_URL}${s.route}`);
           await applyPrefs(page, lang, s.theme);
           await settle(page, 650);
@@ -322,7 +338,10 @@ async function main() {
       writeReviewGallery(manifest);
     } else if (ONLY_IDS) {
       // Refresh manifest.json sizes from all existing WebP files on disk
-      const allPairs = SHOTS.map((s) => {
+      const allPairs = SHOTS.filter((s) =>
+        fs.existsSync(path.join(DOCS_ASSETS_DIR, 'zh', `${s.id}.webp`)) &&
+        fs.existsSync(path.join(DOCS_ASSETS_DIR, 'en', `${s.id}.webp`)),
+      ).map((s) => {
         const zhFile = path.join(DOCS_ASSETS_DIR, 'zh', `${s.id}.webp`);
         const enFile = path.join(DOCS_ASSETS_DIR, 'en', `${s.id}.webp`);
         return {

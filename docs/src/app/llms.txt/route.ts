@@ -1,6 +1,7 @@
 import { source } from '@/lib/source';
 import { SITE_URL } from '@/lib/site-config';
 
+export const dynamic = 'force-static';
 export const revalidate = false;
 
 export async function GET() {

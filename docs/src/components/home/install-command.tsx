@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Terminal } from 'lucide-react';
 import type { Locale } from '@/lib/i18n';
 
@@ -39,14 +39,34 @@ export function InstallCommandBar({ locale }: { locale: Locale }) {
   const items = COMMANDS[locale];
   const [active, setActive] = useState(0);
   const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const current = items[active];
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  function selectTab(idx: number) {
+    setActive(idx);
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    setCopied(false);
+  }
 
   async function onCopy() {
     try {
       await navigator.clipboard.writeText(current.cmd);
       setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => {
+        setCopied(false);
+        timerRef.current = null;
+      }, 1800);
     } catch {
       // ignore
     }
@@ -61,7 +81,7 @@ export function InstallCommandBar({ locale }: { locale: Locale }) {
             <button
               key={item.id}
               type="button"
-              onClick={() => setActive(idx)}
+              onClick={() => selectTab(idx)}
               className={`ll-spring shrink-0 whitespace-nowrap rounded-md px-3 py-1 text-[13px] font-medium transition-colors ${
                 active === idx
                   ? 'bg-fd-background text-fd-foreground ring-1 ring-fd-border'
