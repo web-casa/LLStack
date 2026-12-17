@@ -1,7 +1,28 @@
 <template>
   <div class="login-shell">
-    <!-- Left Architectural Swiss Grid Manifesto -->
+    <!-- Left Swiss Editorial Manifesto over Twin-Pillar 12° Signal Field (L04 × L06) -->
     <section class="login-aside">
+      <svg class="aside-field" viewBox="0 0 800 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <defs>
+          <linearGradient id="ll-beam-a" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="var(--brand-p1)" stop-opacity="0.14" />
+            <stop offset="100%" stop-color="var(--brand-p2)" stop-opacity="0.01" />
+          </linearGradient>
+          <linearGradient id="ll-beam-b" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="var(--brand-p2)" stop-opacity="0.085" />
+            <stop offset="100%" stop-color="var(--brand-p1)" stop-opacity="0" />
+          </linearGradient>
+        </defs>
+        <polygon points="480,-40 610,-40 430,940 300,940" fill="url(#ll-beam-a)" />
+        <polygon points="650,-40 780,-40 600,940 470,940" fill="url(#ll-beam-b)" />
+        <g class="aside-contours" fill="none" stroke="currentColor" stroke-width="1">
+          <path d="M-40 650 Q 220 550 440 680 T 860 610" />
+          <path d="M-40 700 Q 240 600 460 730 T 860 660" />
+          <path d="M-40 750 Q 260 650 480 780 T 860 710" />
+          <path d="M-40 800 Q 280 700 500 830 T 860 760" />
+        </g>
+      </svg>
+
       <div class="aside-top">
         <BrandMark :size="24" badge="v2" />
         <span class="badge ok">
@@ -11,29 +32,29 @@
       </div>
 
       <div class="aside-hero">
-        <div class="aside-kicker mono">
-          <span class="kicker-num">01</span>
-          <span class="kicker-rule" aria-hidden="true"></span>
-          <span>INFRASTRUCTURE CONTROL PLANE</span>
-        </div>
+        <div class="aside-ver mono" aria-hidden="true">v2.0</div>
         <h1 class="aside-title">
-          <span class="title-chunk">{{ $t('login.headline_prefix') }}</span>{{ ' ' }}<span class="title-chunk">{{ $t('login.headline_accent') }}</span>
+          <span class="title-chunk">{{ $t('login.headline_prefix') }}</span>
+          <span class="title-chunk">{{ $t('login.headline_accent') }}</span>
         </h1>
         <p class="aside-lead">{{ $t('login.lead') }}</p>
       </div>
 
-      <div class="aside-specs">
-        <div class="spec-cell">
-          <span class="spec-k mono">{{ $t('login.spec_selinux_k') }}</span>
-          <strong class="spec-v mono">{{ $t('login.spec_selinux_v') }}</strong>
+      <div class="aside-ledger">
+        <div class="ledger-cell">
+          <span class="ledger-idx mono">01</span>
+          <strong class="ledger-title">{{ $t('login.spec_selinux_k') }}</strong>
+          <span class="ledger-desc">{{ $t('login.spec_selinux_v') }}</span>
         </div>
-        <div class="spec-cell">
-          <span class="spec-k mono">{{ $t('login.spec_engine_k') }}</span>
-          <strong class="spec-v mono">{{ $t('login.spec_engine_v') }}</strong>
+        <div class="ledger-cell">
+          <span class="ledger-idx mono">02</span>
+          <strong class="ledger-title">{{ $t('login.spec_engine_k') }}</strong>
+          <span class="ledger-desc">{{ $t('login.spec_engine_v') }}</span>
         </div>
-        <div class="spec-cell">
-          <span class="spec-k mono">{{ $t('login.spec_priv_k') }}</span>
-          <strong class="spec-v mono">{{ $t('login.spec_priv_v') }}</strong>
+        <div class="ledger-cell">
+          <span class="ledger-idx mono">03</span>
+          <strong class="ledger-title">{{ $t('login.spec_priv_k') }}</strong>
+          <span class="ledger-desc">{{ $t('login.spec_priv_v') }}</span>
         </div>
       </div>
     </section>
@@ -188,17 +209,38 @@ async function submit() {
 }
 
 .login-aside {
+  position: relative;
+  overflow: hidden;
   border-right: 1px solid var(--border);
-  background-color: var(--surface-2);
-  background-image: radial-gradient(var(--border) 1px, transparent 1px);
-  background-size: 28px 28px;
-  padding: 36px 48px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
+  background: var(--surface);
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+}
+
+.aside-field {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+  color: var(--ink);
+}
+
+.aside-contours {
+  opacity: var(--aside-contour-opacity);
+}
+
+.aside-top,
+.aside-hero,
+.aside-ledger {
+  position: relative;
+  z-index: 1;
 }
 
 .aside-top {
+  padding: 28px 46px 24px;
+  border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -206,65 +248,56 @@ async function submit() {
 }
 
 .aside-hero {
-  max-width: 580px;
+  padding: 40px 46px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  max-width: 620px;
 }
 
-.aside-kicker {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  color: var(--muted);
+.aside-ver {
+  font-size: clamp(54px, 4.8vw, 72px);
+  font-weight: 800;
+  line-height: 0.92;
+  letter-spacing: -0.05em;
+  color: var(--aside-ver-color);
   margin-bottom: 18px;
-}
-
-.kicker-num {
-  color: var(--brand-p1);
-}
-
-.kicker-rule {
-  width: 28px;
-  height: 1px;
-  background: var(--border-strong);
-  display: inline-block;
+  user-select: none;
 }
 
 .aside-title {
-  font-size: clamp(26px, 2.35vw, 34px);
+  font-size: clamp(28px, 2.55vw, 40px);
   font-weight: 800;
-  line-height: 1.24;
-  letter-spacing: -0.025em;
+  line-height: 1.2;
+  letter-spacing: -0.032em;
   color: var(--ink);
   margin: 0 0 16px;
-  text-wrap: balance;
 }
 
 .title-chunk {
-  display: inline-block;
+  display: block;
   white-space: nowrap;
 }
 
 .aside-lead {
   margin: 0;
+  max-width: 500px;
   font-size: 14.5px;
-  line-height: 1.65;
+  line-height: 1.7;
   color: var(--ink-secondary);
   text-wrap: balance;
 }
 
-.aside-specs {
+.aside-ledger {
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
+  backdrop-filter: blur(8px);
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-  overflow: hidden;
 }
 
-.spec-cell {
-  padding: 14px 16px;
+.ledger-cell {
+  padding: 20px 22px 22px 26px;
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
@@ -273,24 +306,40 @@ async function submit() {
   transition: background-color var(--t-fast) var(--ease-swiss);
 }
 
-.spec-cell:hover {
-  background: var(--surface-2);
+.ledger-cell:first-child {
+  padding-left: 46px;
 }
 
-.spec-cell:last-child {
+.ledger-cell:last-child {
   border-right: 0;
+  padding-right: 32px;
 }
 
-.spec-k {
-  font-size: 10px;
-  letter-spacing: 0.07em;
-  color: var(--muted);
+.ledger-cell:hover {
+  background: color-mix(in srgb, var(--surface-subtle) 65%, transparent);
 }
 
-.spec-v {
-  font-size: clamp(10.5px, 0.9vw, 12px);
-  font-weight: 650;
+.ledger-idx {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--brand-p1);
+  letter-spacing: 0.04em;
+}
+
+.ledger-title {
+  font-size: 13px;
+  font-weight: 700;
   color: var(--ink);
+  line-height: 1.3;
+}
+
+.ledger-desc {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--muted);
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  text-wrap: balance;
 }
 
 .login-stage {

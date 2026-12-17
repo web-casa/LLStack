@@ -75,6 +75,8 @@
   --radius-sm: 7px;
   --radius: 10px;
   --radius-lg: 12px;
+  --aside-contour-opacity: 0.065;
+  --aside-ver-color: #e4e4e7;
   --shadow-overlay: 0 18px 48px -12px rgba(9, 9, 11, 0.18), 0 0 0 1px var(--border);
   --ease-swiss: cubic-bezier(0.22, 1, 0.36, 1);
   --t-fast: 140ms;
@@ -132,6 +134,8 @@
   --info: #60a5fa;
   --info-soft: rgba(96, 165, 250, 0.12);
   --info-border: rgba(96, 165, 250, 0.3);
+  --aside-contour-opacity: 0.1;
+  --aside-ver-color: #202028;
 
   --shadow-overlay: 0 24px 64px -12px rgba(0, 0, 0, 0.72), 0 0 0 1px var(--border-strong);
 }
