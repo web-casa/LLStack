@@ -241,15 +241,22 @@ async function loadData() {
       api('/sites'),
       api('/php/versions').catch(() => null),
     ])
+    let rawPhpList = []
     if (Array.isArray(vs) && vs.length) {
-      phpVersions.value = vs.map((v) => (typeof v === 'string' ? v : v.version || v.id)).filter(Boolean)
+      rawPhpList = vs
+      const installed = vs.filter((v) => typeof v === 'string' || v.installed !== false)
+      const list = installed.length ? installed : vs
+      phpVersions.value = list.map((v) => (typeof v === 'string' ? v : v.version || v.id)).filter(Boolean)
     }
     workspace.sites = Array.isArray(allSites) ? allSites : []
     workspace.loaded = true
     site.value = workspace.sites.find((s) => String(s.id) === String(siteId.value)) || null
     if (site.value) {
       workspace.selectSite(site.value.id)
-      selectedPhp.value = site.value.php_version || phpVersions.value[0] || '8.5'
+      const matchedById = site.value.php_version_id
+        ? rawPhpList.find((v) => typeof v === 'object' && v.id === site.value.php_version_id)?.version
+        : null
+      selectedPhp.value = site.value.php_version || matchedById || phpVersions.value[0] || '8.5'
       subdomains.value = workspace.sites.filter(
         (s) => String(s.id) !== String(siteId.value) && s.name.endsWith('.' + site.value.name),
       )

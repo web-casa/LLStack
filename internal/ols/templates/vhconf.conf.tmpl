@@ -159,6 +159,13 @@ context /.well-known/acme-challenge/ {
   allowBrowse             1
 }
 
+module cache {
+  ls_enabled              1
+  storagePath             {{ .CacheDir }}
+  checkPrivateCache       1
+  checkPublicCache        1
+}
+
 {{- if .WAF }}
 module mod_security {
   modsecurity  on

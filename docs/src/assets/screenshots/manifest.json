@@ -1,0 +1,686 @@
+{
+  "generated_at": "2026-12-17T03:17:56.913Z",
+  "mode": "full",
+  "viewport": "1440x900@2x->1920x1200 WebP q84",
+  "total_pairs": 45,
+  "total_images": 90,
+  "total_bytes": 5401772,
+  "max_image_bytes": 107398,
+  "pairs": [
+    {
+      "id": "01-login",
+      "route": "/login",
+      "theme": "light",
+      "title_zh": "登录界面",
+      "title_en": "Sign In",
+      "zh": {
+        "file": "zh/01-login.webp",
+        "bytes": 39880
+      },
+      "en": {
+        "file": "en/01-login.webp",
+        "bytes": 42306
+      }
+    },
+    {
+      "id": "02-dashboard",
+      "route": "/",
+      "theme": "light",
+      "title_zh": "控制台总览",
+      "title_en": "Console Dashboard",
+      "zh": {
+        "file": "zh/02-dashboard.webp",
+        "bytes": 87376
+      },
+      "en": {
+        "file": "en/02-dashboard.webp",
+        "bytes": 87252
+      }
+    },
+    {
+      "id": "03-whm-directory",
+      "route": "/whm",
+      "theme": "light",
+      "title_zh": "WHM 宿主机运维目录",
+      "title_en": "Host WHM Operations Directory",
+      "zh": {
+        "file": "zh/03-whm-directory.webp",
+        "bytes": 86706
+      },
+      "en": {
+        "file": "en/03-whm-directory.webp",
+        "bytes": 82540
+      }
+    },
+    {
+      "id": "04-sites",
+      "route": "/sites",
+      "theme": "light",
+      "title_zh": "站点列表",
+      "title_en": "Sites Overview",
+      "zh": {
+        "file": "zh/04-sites.webp",
+        "bytes": 48562
+      },
+      "en": {
+        "file": "en/04-sites.webp",
+        "bytes": 48086
+      }
+    },
+    {
+      "id": "05-site-dashboard",
+      "route": "/sites/shop/dashboard",
+      "theme": "light",
+      "title_zh": "站点仪表盘（WordPress 电商站）",
+      "title_en": "Site Dashboard (WordPress Commerce)",
+      "zh": {
+        "file": "zh/05-site-dashboard.webp",
+        "bytes": 82274
+      },
+      "en": {
+        "file": "en/05-site-dashboard.webp",
+        "bytes": 79384
+      }
+    },
+    {
+      "id": "06-site-hosting-domains",
+      "route": "/sites/shop/hosting",
+      "theme": "light",
+      "title_zh": "主机管理：域名与别名",
+      "title_en": "Site Hosting: Domains & Aliases",
+      "zh": {
+        "file": "zh/06-site-hosting-domains.webp",
+        "bytes": 57288
+      },
+      "en": {
+        "file": "en/06-site-hosting-domains.webp",
+        "bytes": 58800
+      }
+    },
+    {
+      "id": "07-site-hosting-php",
+      "route": "/sites/shop/hosting",
+      "theme": "light",
+      "title_zh": "主机管理：MultiPHP INI 与扩展",
+      "title_en": "Site Hosting: MultiPHP INI & Extensions",
+      "zh": {
+        "file": "zh/07-site-hosting-php.webp",
+        "bytes": 78114
+      },
+      "en": {
+        "file": "en/07-site-hosting-php.webp",
+        "bytes": 76400
+      }
+    },
+    {
+      "id": "08-site-git-deploy",
+      "route": "/sites/shop/git",
+      "theme": "light",
+      "title_zh": "Git 自动部署",
+      "title_en": "Git Deploy",
+      "zh": {
+        "file": "zh/08-site-git-deploy.webp",
+        "bytes": 32684
+      },
+      "en": {
+        "file": "en/08-site-git-deploy.webp",
+        "bytes": 34370
+      }
+    },
+    {
+      "id": "09-site-nodejs",
+      "route": "/sites/app/nodejs",
+      "theme": "light",
+      "title_zh": "Node.js 应用托管",
+      "title_en": "Node.js Applications",
+      "zh": {
+        "file": "zh/09-site-nodejs.webp",
+        "bytes": 30698
+      },
+      "en": {
+        "file": "en/09-site-nodejs.webp",
+        "bytes": 29978
+      }
+    },
+    {
+      "id": "10-site-staging",
+      "route": "/sites/shop/staging",
+      "theme": "light",
+      "title_zh": "Staging 预发布环境",
+      "title_en": "Staging Environment",
+      "zh": {
+        "file": "zh/10-site-staging.webp",
+        "bytes": 34814
+      },
+      "en": {
+        "file": "en/10-site-staging.webp",
+        "bytes": 33658
+      }
+    },
+    {
+      "id": "11-site-cdn-lscache",
+      "route": "/sites/shop/cdn",
+      "theme": "light",
+      "title_zh": "CDN 与 LSCache 源站缓存",
+      "title_en": "CDN & LSCache Origin Cache",
+      "zh": {
+        "file": "zh/11-site-cdn-lscache.webp",
+        "bytes": 45206
+      },
+      "en": {
+        "file": "en/11-site-cdn-lscache.webp",
+        "bytes": 42604
+      }
+    },
+    {
+      "id": "12-site-cloudflare",
+      "route": "/sites/shop/cloudflare",
+      "theme": "light",
+      "title_zh": "站点 Cloudflare 集成",
+      "title_en": "Site Cloudflare Integration",
+      "zh": {
+        "file": "zh/12-site-cloudflare.webp",
+        "bytes": 42374
+      },
+      "en": {
+        "file": "en/12-site-cloudflare.webp",
+        "bytes": 34522
+      }
+    },
+    {
+      "id": "13-file-manager",
+      "route": "/files",
+      "theme": "light",
+      "title_zh": "安全文件管理器（os.Root 沙箱）",
+      "title_en": "File Manager (os.Root Sandbox)",
+      "zh": {
+        "file": "zh/13-file-manager.webp",
+        "bytes": 31692
+      },
+      "en": {
+        "file": "en/13-file-manager.webp",
+        "bytes": 31450
+      }
+    },
+    {
+      "id": "14-databases",
+      "route": "/databases",
+      "theme": "light",
+      "title_zh": "多引擎数据库管理（MariaDB / PostgreSQL）",
+      "title_en": "Multi-Engine Databases (MariaDB / PostgreSQL)",
+      "zh": {
+        "file": "zh/14-databases.webp",
+        "bytes": 59370
+      },
+      "en": {
+        "file": "en/14-databases.webp",
+        "bytes": 58588
+      }
+    },
+    {
+      "id": "15-ssl",
+      "route": "/ssl",
+      "theme": "light",
+      "title_zh": "SSL/TLS 证书管理",
+      "title_en": "SSL/TLS Certificates",
+      "zh": {
+        "file": "zh/15-ssl.webp",
+        "bytes": 38152
+      },
+      "en": {
+        "file": "en/15-ssl.webp",
+        "bytes": 38710
+      }
+    },
+    {
+      "id": "16-sftp",
+      "route": "/sftp",
+      "theme": "light",
+      "title_zh": "独立纯 Go SFTP 账号管理",
+      "title_en": "Standalone Pure-Go SFTP Accounts",
+      "zh": {
+        "file": "zh/16-sftp.webp",
+        "bytes": 31288
+      },
+      "en": {
+        "file": "en/16-sftp.webp",
+        "bytes": 31784
+      }
+    },
+    {
+      "id": "17-cron",
+      "route": "/cron",
+      "theme": "light",
+      "title_zh": "Systemd 定时器计划任务",
+      "title_en": "Systemd Timer Cron Jobs",
+      "zh": {
+        "file": "zh/17-cron.webp",
+        "bytes": 30424
+      },
+      "en": {
+        "file": "en/17-cron.webp",
+        "bytes": 30050
+      }
+    },
+    {
+      "id": "18-security-profiles",
+      "route": "/security",
+      "theme": "light",
+      "title_zh": "站点安全档案（SELinux / open_basedir）",
+      "title_en": "Site Security Profiles",
+      "zh": {
+        "file": "zh/18-security-profiles.webp",
+        "bytes": 28750
+      },
+      "en": {
+        "file": "en/18-security-profiles.webp",
+        "bytes": 28948
+      }
+    },
+    {
+      "id": "19-litehttpd-audit",
+      "route": "/litehttpd",
+      "theme": "light",
+      "title_zh": "LiteHTTPD 原生控制台：.htaccess 审计",
+      "title_en": "LiteHTTPD Console: .htaccess Audit",
+      "zh": {
+        "file": "zh/19-litehttpd-audit.webp",
+        "bytes": 84036
+      },
+      "en": {
+        "file": "en/19-litehttpd-audit.webp",
+        "bytes": 83340
+      }
+    },
+    {
+      "id": "20-litehttpd-explain",
+      "route": "/litehttpd",
+      "theme": "light",
+      "title_zh": "LiteHTTPD：请求路由追踪",
+      "title_en": "LiteHTTPD: Route Explain",
+      "zh": {
+        "file": "zh/20-litehttpd-explain.webp",
+        "bytes": 64600
+      },
+      "en": {
+        "file": "en/20-litehttpd-explain.webp",
+        "bytes": 65020
+      }
+    },
+    {
+      "id": "21-litehttpd-bot-challenge",
+      "route": "/litehttpd",
+      "theme": "light",
+      "title_zh": "LiteHTTPD：Bot Challenge 防护",
+      "title_en": "LiteHTTPD: Bot Challenge",
+      "zh": {
+        "file": "zh/21-litehttpd-bot-challenge.webp",
+        "bytes": 78792
+      },
+      "en": {
+        "file": "en/21-litehttpd-bot-challenge.webp",
+        "bytes": 79776
+      }
+    },
+    {
+      "id": "22-litehttpd-security",
+      "route": "/litehttpd",
+      "theme": "light",
+      "title_zh": "LiteHTTPD：高级安全与 AI 策略",
+      "title_en": "LiteHTTPD: Advanced Security & AI Policy",
+      "zh": {
+        "file": "zh/22-litehttpd-security.webp",
+        "bytes": 91580
+      },
+      "en": {
+        "file": "en/22-litehttpd-security.webp",
+        "bytes": 94102
+      }
+    },
+    {
+      "id": "23-wordpress-overview",
+      "route": "/wordpress",
+      "theme": "light",
+      "title_zh": "WordPress 工具箱总览",
+      "title_en": "WordPress Toolkit Overview",
+      "zh": {
+        "file": "zh/23-wordpress-overview.webp",
+        "bytes": 65120
+      },
+      "en": {
+        "file": "en/23-wordpress-overview.webp",
+        "bytes": 65248
+      }
+    },
+    {
+      "id": "24-wordpress-extensions",
+      "route": "/wordpress",
+      "theme": "light",
+      "title_zh": "WordPress 深度插件与主题管理（10 插件）",
+      "title_en": "WordPress Extensions (10 Active Plugins & Themes)",
+      "zh": {
+        "file": "zh/24-wordpress-extensions.webp",
+        "bytes": 72756
+      },
+      "en": {
+        "file": "en/24-wordpress-extensions.webp",
+        "bytes": 77452
+      }
+    },
+    {
+      "id": "25-optimizer",
+      "route": "/optimizer",
+      "theme": "light",
+      "title_zh": "5 服务 6 档位性能调优器",
+      "title_en": "5-Service Configuration Optimizer",
+      "zh": {
+        "file": "zh/25-optimizer.webp",
+        "bytes": 107398
+      },
+      "en": {
+        "file": "en/25-optimizer.webp",
+        "bytes": 102472
+      }
+    },
+    {
+      "id": "26-terminal",
+      "route": "/terminal",
+      "theme": "light",
+      "title_zh": "沙箱 Web Terminal（默认关闭守卫）",
+      "title_en": "Sandboxed Web Terminal (Default-Disabled Guard)",
+      "zh": {
+        "file": "zh/26-terminal.webp",
+        "bytes": 65610
+      },
+      "en": {
+        "file": "en/26-terminal.webp",
+        "bytes": 69250
+      }
+    },
+    {
+      "id": "27-logs",
+      "route": "/logs",
+      "theme": "light",
+      "title_zh": "实时日志查看器",
+      "title_en": "Live Log Viewer",
+      "zh": {
+        "file": "zh/27-logs.webp",
+        "bytes": 36928
+      },
+      "en": {
+        "file": "en/27-logs.webp",
+        "bytes": 34442
+      }
+    },
+    {
+      "id": "28-backups",
+      "route": "/backups",
+      "theme": "light",
+      "title_zh": "Ed25519 签名加密备份与 L1/L2 恢复演练",
+      "title_en": "Signed Encrypted Backups & Rehearsals",
+      "zh": {
+        "file": "zh/28-backups.webp",
+        "bytes": 81066
+      },
+      "en": {
+        "file": "en/28-backups.webp",
+        "bytes": 78912
+      }
+    },
+    {
+      "id": "29-cloudflare",
+      "route": "/cloudflare",
+      "theme": "light",
+      "title_zh": "全局 Cloudflare 集成",
+      "title_en": "Global Cloudflare Integration",
+      "zh": {
+        "file": "zh/29-cloudflare.webp",
+        "bytes": 43484
+      },
+      "en": {
+        "file": "en/29-cloudflare.webp",
+        "bytes": 44740
+      }
+    },
+    {
+      "id": "30-drift",
+      "route": "/drift",
+      "theme": "light",
+      "title_zh": "配置漂移监测与自动修复",
+      "title_en": "Configuration Drift Monitoring",
+      "zh": {
+        "file": "zh/30-drift.webp",
+        "bytes": 30264
+      },
+      "en": {
+        "file": "en/30-drift.webp",
+        "bytes": 28690
+      }
+    },
+    {
+      "id": "31-audit-jobs",
+      "route": "/audit",
+      "theme": "light",
+      "title_zh": "防篡改审计链与持久化任务队列",
+      "title_en": "Tamper-Evident Audit Chain & Durable Jobs",
+      "zh": {
+        "file": "zh/31-audit-jobs.webp",
+        "bytes": 56850
+      },
+      "en": {
+        "file": "en/31-audit-jobs.webp",
+        "bytes": 56864
+      }
+    },
+    {
+      "id": "32-advisor",
+      "route": "/advisor",
+      "theme": "light",
+      "title_zh": "LLStack 安全与健康巡检顾问",
+      "title_en": "LLStack Security & Health Advisor",
+      "zh": {
+        "file": "zh/32-advisor.webp",
+        "bytes": 91590
+      },
+      "en": {
+        "file": "en/32-advisor.webp",
+        "bytes": 88712
+      }
+    },
+    {
+      "id": "33-plans",
+      "route": "/plans",
+      "theme": "light",
+      "title_zh": "服务套餐与配额计划",
+      "title_en": "Service Plans & Quotas",
+      "zh": {
+        "file": "zh/33-plans.webp",
+        "bytes": 53532
+      },
+      "en": {
+        "file": "en/33-plans.webp",
+        "bytes": 49538
+      }
+    },
+    {
+      "id": "34-alerts",
+      "route": "/alerts",
+      "theme": "light",
+      "title_zh": "告警通知与出站邮件中继",
+      "title_en": "Alerting & Outbound SMTP Relay",
+      "zh": {
+        "file": "zh/34-alerts.webp",
+        "bytes": 51890
+      },
+      "en": {
+        "file": "en/34-alerts.webp",
+        "bytes": 51772
+      }
+    },
+    {
+      "id": "35-mcp-hub",
+      "route": "/mcp-hub",
+      "theme": "light",
+      "title_zh": "MCP 与 Agent Skills 调度中心",
+      "title_en": "MCP & Agent Skills Hub",
+      "zh": {
+        "file": "zh/35-mcp-hub.webp",
+        "bytes": 70846
+      },
+      "en": {
+        "file": "en/35-mcp-hub.webp",
+        "bytes": 69332
+      }
+    },
+    {
+      "id": "36-migrate-v1",
+      "route": "/migrate",
+      "theme": "light",
+      "title_zh": "LLStack v1 → v2 迁移向导",
+      "title_en": "LLStack v1 → v2 Migration Wizard",
+      "zh": {
+        "file": "zh/36-migrate-v1.webp",
+        "bytes": 36726
+      },
+      "en": {
+        "file": "en/36-migrate-v1.webp",
+        "bytes": 36522
+      }
+    },
+    {
+      "id": "37-settings",
+      "route": "/settings",
+      "theme": "light",
+      "title_zh": "系统设置、面板 HTTPS 与升级中心",
+      "title_en": "Settings, Panel HTTPS & Upgrade Center",
+      "zh": {
+        "file": "zh/37-settings.webp",
+        "bytes": 60574
+      },
+      "en": {
+        "file": "en/37-settings.webp",
+        "bytes": 63964
+      }
+    },
+    {
+      "id": "38-server-dashboard",
+      "route": "/server/dashboard",
+      "theme": "light",
+      "title_zh": "服务器监控与防火墙",
+      "title_en": "Server Telemetry & Firewall",
+      "zh": {
+        "file": "zh/38-server-dashboard.webp",
+        "bytes": 68490
+      },
+      "en": {
+        "file": "en/38-server-dashboard.webp",
+        "bytes": 67044
+      }
+    },
+    {
+      "id": "39-users",
+      "route": "/users",
+      "theme": "light",
+      "title_zh": "多租户用户与角色管理",
+      "title_en": "Multi-Tenant Users & Roles",
+      "zh": {
+        "file": "zh/39-users.webp",
+        "bytes": 35958
+      },
+      "en": {
+        "file": "en/39-users.webp",
+        "bytes": 33804
+      }
+    },
+    {
+      "id": "02-dashboard-dark",
+      "route": "/",
+      "theme": "dark",
+      "title_zh": "控制台总览（深色主题）",
+      "title_en": "Console Dashboard (Dark Mode)",
+      "zh": {
+        "file": "zh/02-dashboard-dark.webp",
+        "bytes": 87198
+      },
+      "en": {
+        "file": "en/02-dashboard-dark.webp",
+        "bytes": 86858
+      }
+    },
+    {
+      "id": "05-site-dashboard-dark",
+      "route": "/sites/shop/dashboard",
+      "theme": "dark",
+      "title_zh": "站点仪表盘（深色主题）",
+      "title_en": "Site Dashboard (Dark Mode)",
+      "zh": {
+        "file": "zh/05-site-dashboard-dark.webp",
+        "bytes": 82300
+      },
+      "en": {
+        "file": "en/05-site-dashboard-dark.webp",
+        "bytes": 79462
+      }
+    },
+    {
+      "id": "19-litehttpd-audit-dark",
+      "route": "/litehttpd",
+      "theme": "dark",
+      "title_zh": "LiteHTTPD 原生控制台（深色主题）",
+      "title_en": "LiteHTTPD Console (Dark Mode)",
+      "zh": {
+        "file": "zh/19-litehttpd-audit-dark.webp",
+        "bytes": 84220
+      },
+      "en": {
+        "file": "en/19-litehttpd-audit-dark.webp",
+        "bytes": 83272
+      }
+    },
+    {
+      "id": "23-wordpress-overview-dark",
+      "route": "/wordpress",
+      "theme": "dark",
+      "title_zh": "WordPress 工具箱（深色主题）",
+      "title_en": "WordPress Toolkit (Dark Mode)",
+      "zh": {
+        "file": "zh/23-wordpress-overview-dark.webp",
+        "bytes": 65654
+      },
+      "en": {
+        "file": "en/23-wordpress-overview-dark.webp",
+        "bytes": 65646
+      }
+    },
+    {
+      "id": "32-advisor-dark",
+      "route": "/advisor",
+      "theme": "dark",
+      "title_zh": "LLStack 顾问（深色主题）",
+      "title_en": "LLStack Advisor (Dark Mode)",
+      "zh": {
+        "file": "zh/32-advisor-dark.webp",
+        "bytes": 92110
+      },
+      "en": {
+        "file": "en/32-advisor-dark.webp",
+        "bytes": 89036
+      }
+    },
+    {
+      "id": "35-mcp-hub-dark",
+      "route": "/mcp-hub",
+      "theme": "dark",
+      "title_zh": "MCP 调度中心（深色主题）",
+      "title_en": "MCP & Agent Skills Hub (Dark Mode)",
+      "zh": {
+        "file": "zh/35-mcp-hub-dark.webp",
+        "bytes": 71682
+      },
+      "en": {
+        "file": "en/35-mcp-hub-dark.webp",
+        "bytes": 70166
+      }
+    }
+  ]
+}

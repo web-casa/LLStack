@@ -46,12 +46,14 @@ type SiteAuditor interface {
 //	1. render+validate → 2. snapshot → 3. install → 4. lshttpd -t + litehttpd-audit
 //	→ 5. reload → 6. loopback health check → (on any failure) automatic detached rollback.
 type Pipeline struct {
-	sitesRoot   string
-	certsRoot   string
-	acmeWebroot string
-	installer   Installer
-	prober      Prober
-	auditor     SiteAuditor
+	sitesRoot       string
+	certsRoot       string
+	acmeWebroot     string
+	installer       Installer
+	prober          Prober
+	auditor         SiteAuditor
+	advisoryAuditor SiteAuditor
+	advisoryWarn    func(siteID string, err error)
 
 	mu sync.Mutex // serializes mutations in-process
 }
@@ -70,11 +72,21 @@ func (p *Pipeline) SetACMEWebroot(dir string) {
 	}
 }
 
-// SetAuditor attaches an optional unprivileged litehttpd-audit validator.
+// SetAuditor attaches an optional blocking litehttpd-audit validator.
 func (p *Pipeline) SetAuditor(a SiteAuditor) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.auditor = a
+}
+
+// SetAdvisoryAuditor attaches a non-blocking litehttpd-audit checker so third-party
+// application .htaccess rules (e.g., LiteSpeed Cache plugin CacheKeyModify) emit
+// structured warnings without blocking unrelated vhost mutations (domains, SSL, PHP, redirects).
+func (p *Pipeline) SetAdvisoryAuditor(a SiteAuditor, warn func(siteID string, err error)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.advisoryAuditor = a
+	p.advisoryWarn = warn
 }
 
 // Apply, bir vhost desired state'ini güvenle uygular.
@@ -107,6 +119,10 @@ func (p *Pipeline) Apply(ctx context.Context, v Vhost) error {
 	if p.auditor != nil {
 		if err := p.auditor.AuditSiteStrictCheck(ctx, v.SiteID); err != nil {
 			return composeErr("litehttpd-audit", err, p.rollback(ctx, v.SiteID, snapshot))
+		}
+	} else if p.advisoryAuditor != nil {
+		if err := p.advisoryAuditor.AuditSiteStrictCheck(ctx, v.SiteID); err != nil && p.advisoryWarn != nil {
+			p.advisoryWarn(v.SiteID, err)
 		}
 	}
 	if err := p.installer.Reload(ctx); err != nil {
@@ -142,9 +158,9 @@ func (p *Pipeline) probeFor(v Vhost) ProbeSpec {
 // hata mesajında açıkça belirtilir.
 func composeErr(stage string, err, rbErr error) error {
 	if rbErr != nil {
-		return fmt.Errorf("%s başarısız: %w (AYRICA ROLLBACK BAŞARISIZ: %v)", stage, err, rbErr)
+		return fmt.Errorf("%s failed: %w (ROLLBACK ALSO FAILED: %v)", stage, err, rbErr)
 	}
-	return fmt.Errorf("%s başarısız: %w (rollback uygulandı ve doğrulandı)", stage, err)
+	return fmt.Errorf("%s failed: %w (rollback applied and verified)", stage, err)
 }
 
 // Remove, bir sitenin vhost'unu güvenle kaldırır: snapshot → dosyaları

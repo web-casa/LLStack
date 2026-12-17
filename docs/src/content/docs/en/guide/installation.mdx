@@ -21,8 +21,9 @@ sudo systemctl enable --now llstack-priv llstack
 
 1. **Dedicated System Account & Layout** — Creates the `llstack` user/group, `/etc/llstack/llstack.yaml` (`0640 root:llstack`), `/var/lib/llstack`, and `/srv/llstack/sites`.
 2. **SELinux Policy** — `llstack-selinux` compiles and loads the native `llstack.te` policy module for zero-AVC SELinux Enforcing operation.
-3. **Privilege-Separated Services** — `llstack-priv.service` exposes `0660 root:llstack` `/run/llstack/priv.sock`; `llstack.service` serves the embedded Vue 3 SPA, `/api/v1`, scheduler, and standalone pure-Go SFTP daemon.
-4. **Bootstrap Credentials** — First boot writes the generated initial admin password to `0600` `/var/lib/llstack/.initial-admin-credentials` (never logged in plaintext to systemd journal).
+3. **Database Management Grant** — When `mariadb.service` is already active during installation, `%post` automatically creates the `unix_socket` management user for `llstack`. If MariaDB is installed afterward, run `sudo mariadb -e "CREATE USER IF NOT EXISTS 'llstack'@'localhost' IDENTIFIED VIA unix_socket; GRANT ALL PRIVILEGES ON *.* TO 'llstack'@'localhost' WITH GRANT OPTION; FLUSH PRIVILEGES;"` and verify with `sudo -u llstack llstack-ctl doctor`.
+4. **Privilege-Separated Services** — `llstack-priv.service` exposes `0660 root:llstack` `/run/llstack/priv.sock`; `llstack.service` serves the embedded Vue 3 SPA, `/api/v1`, scheduler, and standalone pure-Go SFTP daemon.
+5. **Bootstrap Credentials** — First boot writes the generated initial admin password to `0600` `/var/lib/llstack/.initial-admin-credentials` (never logged in plaintext to systemd journal).
 
 </Steps>
 

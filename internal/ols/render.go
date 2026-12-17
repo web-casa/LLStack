@@ -37,6 +37,7 @@ type vhostTemplateData struct {
 	SiteID          string
 	Docroot         string
 	LogDir          string
+	CacheDir        string
 	IniPath         string
 	Domain          string
 	AliasesLine     string
@@ -118,6 +119,7 @@ func RenderVhost(sitesRoot, certsRoot string, v Vhost) ([]Artifact, error) {
 		SiteID:          v.SiteID,
 		Docroot:         docroot,
 		LogDir:          path.Join(sitesRoot, v.SiteID, "logs"),
+		CacheDir:        path.Join(sitesRoot, v.SiteID, "lscache"),
 		IniPath:         path.Join(sitesRoot, v.SiteID, "conf", "php.ini"),
 		Domain:          v.Domain,
 		AliasesLine:     strings.Join(v.Aliases, ", "),

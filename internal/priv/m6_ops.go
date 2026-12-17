@@ -90,7 +90,7 @@ func purgeDirWithRoot(dir string) (int, int64, error) {
 		if walkErr != nil {
 			return walkErr
 		}
-		if p == "." {
+		if p == "." || p == ".cacheman.shm" || p == ".cacheman.lock" {
 			return nil
 		}
 		if d.Type()&os.ModeSymlink != 0 {

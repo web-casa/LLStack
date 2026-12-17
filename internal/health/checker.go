@@ -43,6 +43,12 @@ func NewChecker(st *store.Store, mariaDB *sql.DB, olsAddr string) *Checker {
 		olsAddr: olsAddr,
 		httpClient: &http.Client{
 			Timeout: 5 * time.Second,
+			// Do not follow 301/302 redirects (e.g. LiteHTTPD WebAdmin http://127.0.0.1:7080 ->
+			// https://127.0.0.1:7080 with a self-signed cert lacking IP SANs); a 3xx response
+			// already confirms WebAdmin is live without relaxing TLS verification.
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 			Transport: &http.Transport{
 				TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
 			},

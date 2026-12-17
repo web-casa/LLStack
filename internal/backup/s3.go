@@ -179,7 +179,7 @@ func (s *S3Storage) Save(ctx context.Context, name string, r io.Reader) error {
 
 	if resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("s3 put başarısız (%d): %s", resp.StatusCode, string(body))
+		return fmt.Errorf("s3 put failed (%d): %s", resp.StatusCode, string(body))
 	}
 	return nil
 }
@@ -202,7 +202,7 @@ func (s *S3Storage) Open(ctx context.Context, name string) (io.ReadCloser, error
 	if resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		resp.Body.Close()
-		return nil, fmt.Errorf("s3 get başarısız (%d): %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("s3 get failed (%d): %s", resp.StatusCode, string(body))
 	}
 	return resp.Body, nil
 }
@@ -227,7 +227,7 @@ func (s *S3Storage) Delete(ctx context.Context, name string) error {
 
 	if resp.StatusCode >= 300 && resp.StatusCode != http.StatusNotFound {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("s3 delete başarısız (%d): %s", resp.StatusCode, string(body))
+		return fmt.Errorf("s3 delete failed (%d): %s", resp.StatusCode, string(body))
 	}
 	return nil
 }
@@ -268,7 +268,7 @@ func (s *S3Storage) List(ctx context.Context) ([]string, error) {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 			resp.Body.Close()
 			cancel()
-			return nil, fmt.Errorf("s3 list başarısız (%d): %s", resp.StatusCode, string(body))
+			return nil, fmt.Errorf("s3 list failed (%d): %s", resp.StatusCode, string(body))
 		}
 		var res ListBucketResult
 		decErr := xml.NewDecoder(resp.Body).Decode(&res)
@@ -296,10 +296,10 @@ func (s *S3Storage) TestConnection(ctx context.Context) error {
 	testContent := []byte("llstack s3 connection test ok")
 
 	if err := s.Save(ctrlCtx, testFile, bytes.NewReader(testContent)); err != nil {
-		return fmt.Errorf("yazma testi başarısız: %w", err)
+		return fmt.Errorf("s3 write test failed: %w", err)
 	}
 	if err := s.Delete(ctrlCtx, testFile); err != nil {
-		return fmt.Errorf("silme testi başarısız: %w", err)
+		return fmt.Errorf("s3 delete test failed: %w", err)
 	}
 	return nil
 }

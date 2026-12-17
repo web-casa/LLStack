@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/web-casa/llstack-panel/internal/audit"
 	"github.com/web-casa/llstack-panel/internal/backup"
 	"github.com/web-casa/llstack-panel/internal/config"
@@ -465,6 +467,30 @@ func ctlDoctor(args []string, stdout, stderr io.Writer) int {
 		}
 	} else {
 		checks = append(checks, doctorCheck{Name: "sqlite", Status: "warn", Critical: false, Detail: cfg.Database.Path + " not initialized yet"})
+	}
+
+	// 9. MariaDB management grant check (when mariadb.service is active)
+	if isServiceActive(ctx, "mariadb.service") && cfg.MariaDB.Socket != "" {
+		mCfg := mysql.NewConfig()
+		mCfg.User = cfg.MariaDB.User
+		mCfg.Passwd = cfg.MariaDB.Password
+		mCfg.Net = "unix"
+		mCfg.Addr = cfg.MariaDB.Socket
+		if mdb, err := sql.Open("mysql", mCfg.FormatDSN()); err == nil {
+			pCtx, pCancel := context.WithTimeout(ctx, 3*time.Second)
+			if pErr := mdb.PingContext(pCtx); pErr == nil {
+				checks = append(checks, doctorCheck{Name: "mariadb_grant", Status: "ok", Critical: false, Detail: fmt.Sprintf("%s@%s reachable", cfg.MariaDB.User, cfg.MariaDB.Socket)})
+			} else {
+				checks = append(checks, doctorCheck{
+					Name:     "mariadb_grant",
+					Status:   "warn",
+					Critical: false,
+					Detail:   fmt.Sprintf("%v (run: mariadb -e \"CREATE USER IF NOT EXISTS '%s'@'localhost' IDENTIFIED VIA unix_socket; GRANT ALL PRIVILEGES ON *.* TO '%s'@'localhost' WITH GRANT OPTION; FLUSH PRIVILEGES;\")", pErr, cfg.MariaDB.User, cfg.MariaDB.User),
+				})
+			}
+			pCancel()
+			_ = mdb.Close()
+		}
 	}
 
 	ok := true

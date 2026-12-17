@@ -4,7 +4,7 @@
     <div class="page">
       <div style="margin-bottom: 20px">
         <h1 style="margin: 0; font-size: 22px; display: flex; align-items: center; gap: 8px">
-          ⏰ {{ $t('cron.title') }}
+          {{ $t('cron.title') }}
         </h1>
         <p class="muted text-sm" style="margin: 4px 0 0 0">{{ $t('cron.subtitle') }}</p>
       </div>

@@ -214,8 +214,10 @@ func main() {
 			}
 		}
 		if auditFound {
-			pipeline.SetAuditor(litehttpdSvc)
-			log.Info("fm backend: Tier-1 (priv file.op, site UID + cgroup); LiteHTTPD pipeline auditor enabled")
+			pipeline.SetAdvisoryAuditor(litehttpdSvc, func(siteID string, auditErr error) {
+				log.Warn("litehttpd-audit advisory findings during vhost reconcile (non-blocking for user .htaccess)", "site", siteID, "error", auditErr)
+			})
+			log.Info("fm backend: Tier-1 (priv file.op, site UID + cgroup); LiteHTTPD pipeline advisory auditor enabled")
 		} else {
 			log.Warn("fm backend: Tier-1; litehttpd-audit not found — pipeline .htaccess auditor disabled")
 		}

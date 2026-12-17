@@ -97,8 +97,8 @@ func diff(d *desiredState, act actuals) []finding {
 	if act.VhostContent != d.VhostContent {
 		out = append(out, finding{
 			Resource: "ols.vhost", Severity: sevCritical,
-			Expected: fmt.Sprintf("%d bayt istek hâli", len(d.VhostContent)),
-			Actual:   fmt.Sprintf("%d bayt gerçek içerik", len(act.VhostContent)),
+			Expected: fmt.Sprintf("%d bytes desired", len(d.VhostContent)),
+			Actual:   fmt.Sprintf("%d bytes actual", len(act.VhostContent)),
 		})
 	}
 
@@ -106,7 +106,7 @@ func diff(d *desiredState, act actuals) []finding {
 	if !act.UserExists {
 		out = append(out, finding{
 			Resource: "linux.user", Severity: sevCritical,
-			Expected: d.User, Actual: "kullanıcı yok",
+			Expected: d.User, Actual: "user missing",
 		})
 	}
 
@@ -147,7 +147,7 @@ func diff(d *desiredState, act actuals) []finding {
 		case !ok || !got.Exists:
 			out = append(out, finding{
 				Resource: "fs." + name, Severity: sevCritical,
-				Expected: "dizin var", Actual: "dizin yok",
+				Expected: "directory present", Actual: "directory missing",
 			})
 		case got.Mode != wantMode:
 			out = append(out, finding{

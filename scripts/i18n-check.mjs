@@ -69,12 +69,20 @@ for (const loc of LOCALES) {
     } else if (typeof maps[loc][k] !== 'string' || maps[loc][k].trim() === '') {
       console.error(`[EMPTY] ${loc}.json has empty value for key: ${k}`)
       errors++
-    } else if (loc !== 'en') {
-      const enPh = extractPlaceholders(maps.en[k]).join(',')
-      const locPh = extractPlaceholders(maps[loc][k]).join(',')
-      if (enPh !== locPh) {
-        console.error(`[PLACEHOLDER] ${loc}.json key ${k} has {${locPh}} vs en {${enPh}}`)
+    } else {
+      // vue-i18n v9+ interprets unescaped '@' as a linked-message token (throws SyntaxError 10 at runtime).
+      const strippedAt = maps[loc][k].replace(/\{'@'\}/g, '')
+      if (strippedAt.includes('@')) {
+        console.error(`[UNESCAPED_AT] ${loc}.json key ${k} contains unescaped '@' (use {'@'}): ${maps[loc][k]}`)
         errors++
+      }
+      if (loc !== 'en') {
+        const enPh = extractPlaceholders(maps.en[k]).join(',')
+        const locPh = extractPlaceholders(maps[loc][k]).join(',')
+        if (enPh !== locPh) {
+          console.error(`[PLACEHOLDER] ${loc}.json key ${k} has {${locPh}} vs en {${enPh}}`)
+          errors++
+        }
       }
     }
   }

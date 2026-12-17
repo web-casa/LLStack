@@ -139,7 +139,9 @@ if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
              %{_sharedstatedir}/llstack %{_sharedstatedir}/llstack-priv \
              %{_localstatedir}/log/llstack %{_localstatedir}/log/llstack-priv \
              /srv/llstack/acme /run/llstack; do
-        [ -e "$p" ] && restorecon -R "$p" || echo "WARNING: restorecon failed on $p" >&2
+        if [ -e "$p" ]; then
+            restorecon -R "$p" || echo "WARNING: restorecon failed on $p" >&2
+        fi
     done
     # Only relabel /srv/llstack recursively on fresh install to avoid blocking upgrades on large sites.
     if [ "$1" -eq 1 ] && [ -e /srv/llstack ]; then
@@ -152,6 +154,10 @@ if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
     fi
 fi
 %systemd_post llstack-priv.socket llstack-priv.service llstack.service
+# Bootstrap MariaDB unix_socket management grant for unprivileged llstack user when MariaDB is already active.
+if command -v mariadb >/dev/null 2>&1 && systemctl is-active --quiet mariadb.service 2>/dev/null; then
+    mariadb -e "CREATE USER IF NOT EXISTS 'llstack'@'localhost' IDENTIFIED VIA unix_socket; GRANT ALL PRIVILEGES ON *.* TO 'llstack'@'localhost' WITH GRANT OPTION; FLUSH PRIVILEGES;" >/dev/null 2>&1 || :
+fi
 
 %preun
 %systemd_preun llstack.service llstack-priv.service llstack-priv.socket
@@ -177,7 +183,9 @@ if selinuxenabled; then
              %{_sharedstatedir}/llstack %{_sharedstatedir}/llstack-priv \
              %{_localstatedir}/log/llstack %{_localstatedir}/log/llstack-priv \
              /srv/llstack/acme /run/llstack; do
-        [ -e "$p" ] && restorecon -R "$p" || echo "WARNING: restorecon failed on $p" >&2
+        if [ -e "$p" ]; then
+            restorecon -R "$p" || echo "WARNING: restorecon failed on $p" >&2
+        fi
     done
     if [ "$1" -eq 1 ] && [ -e /srv/llstack ]; then
         restorecon -R /srv/llstack || echo "WARNING: restorecon failed on /srv/llstack" >&2

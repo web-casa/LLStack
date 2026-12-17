@@ -306,6 +306,9 @@ func (f *fakeRepairOps) CgroupLimits(ctx context.Context, siteID string, l site.
 
 func (f *fakeRepairOps) QuotaSet(ctx context.Context, user string, diskMB, inodes uint64) error {
 	f.calls = append(f.calls, "quota.set")
+	if f.fail == "noquota" {
+		return fmt.Errorf("quota.set: XFS mounted with noquota")
+	}
 	return nil
 }
 
@@ -329,6 +332,20 @@ func TestRepairHappy(t *testing.T) {
 	want := "user.exists,user.create,site.prepare,cgroup.limits,quota.set,vhost.apply"
 	if got := strings.Join(fo.calls, ","); got != want {
 		t.Fatalf("repair sırası: %s (beklenen %s)", got, want)
+	}
+}
+
+func TestRepairBestEffortNoQuota(t *testing.T) {
+	st := testStore(t)
+	seedSite(t, st)
+	fo := &fakeRepairOps{fail: "noquota"}
+
+	r := NewRepairer(st, fo, tSitesRoot, tCertsRoot)
+	if err := r.Repair(context.Background(), "site001"); err != nil {
+		t.Fatalf("Repair should continue to vhost.apply when FS is mounted with noquota: %v", err)
+	}
+	if !strings.Contains(strings.Join(fo.calls, ","), "vhost.apply") {
+		t.Fatalf("expected vhost.apply after noquota skip, got calls: %v", fo.calls)
 	}
 }
 

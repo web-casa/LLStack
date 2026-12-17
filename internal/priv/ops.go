@@ -955,6 +955,17 @@ func opOlsInstallBundle(cfg *runtimeCfg, raw json.RawMessage) (*plan, any, error
 	}
 	p := &plan{}
 	p.mkdir(dir)
+	if st, err := os.Stat(path.Join(cfg.sitesRoot, a.Site)); err == nil && st.IsDir() {
+		cacheDir := path.Join(cfg.sitesRoot, a.Site, "lscache")
+		if _, cerr := os.Lstat(cacheDir); os.IsNotExist(cerr) {
+			workerUser, workerGroup := detectOLSWorker(cfg.getOLSConfPath())
+			chown, _ := bin("chown")
+			chmod, _ := bin("chmod")
+			p.mkdirMode(cacheDir, 0o750)
+			p.exec(chown, "-h", workerUser+":"+workerGroup, cacheDir)
+			p.exec(chmod, "0750", cacheDir)
+		}
+	}
 	installed := []string{}
 	for _, f := range files {
 		mode := os.FileMode(f.Mode)
@@ -1284,19 +1295,20 @@ func opSitePrepare(cfg *runtimeCfg, raw json.RawMessage) (*plan, any, error) {
 		return nil, nil, errors.New("site.prepare: user 'www-<site>' biçiminde olmalı")
 	}
 	root := path.Join(cfg.sitesRoot, a.Site)
-	_, workerGroup := detectOLSWorker(cfg.getOLSConfPath())
+	workerUser, workerGroup := detectOLSWorker(cfg.getOLSConfPath())
 	chown, _ := bin("chown")
 	chmod, _ := bin("chmod")
 	p := &plan{}
 	// Root owns <sitesRoot>/<site>, conf/, and logs/ so www-<site> can NEVER rename
-	// home/, conf/, logs/, or tmp/ into symlinks targeting host paths.
+	// home/, conf/, logs/, lscache/, or tmp/ into symlinks targeting host paths.
 	p.mkdirMode(path.Join(root, "logs"), 0o750)
 	p.mkdirMode(path.Join(root, "tmp"), 0o700)
 	p.mkdirMode(path.Join(root, "conf"), 0o750)
 	p.mkdirMode(path.Join(root, "home"), 0o750)
+	p.mkdirMode(path.Join(root, "lscache"), 0o750)
 	// Site root is 0711 root:root (traverse-only for tenants and worker; zero write/list)
 	// while every child dir enforces other=0 (0750/0700), preventing cross-tenant access
-	// AND preventing any tenant from renaming home/conf/logs/tmp into symlinks.
+	// AND preventing any tenant from renaming home/conf/logs/lscache/tmp into symlinks.
 	p.exec(chown, "-h", "root:root", root)
 	p.exec(chmod, "0711", root)
 	p.exec(chown, "-h", "root:"+workerGroup, path.Join(root, "logs"))
@@ -1307,6 +1319,10 @@ func opSitePrepare(cfg *runtimeCfg, raw json.RawMessage) (*plan, any, error) {
 	p.exec(chmod, "0700", path.Join(root, "tmp"))
 	p.exec(chown, "-h", a.User+":"+workerGroup, path.Join(root, "home"))
 	p.exec(chmod, "0750", path.Join(root, "home"))
+	// lscache is created with 0750 via mkdirMode above; avoid re-running chmod on subsequent
+	// site.prepare / drift.repair calls because LiteHTTPD sets SGID (2770) on its cache dir
+	// and llstack-priv enforces RestrictSUIDSGID=yes.
+	p.exec(chown, "-h", workerUser+":"+workerGroup, path.Join(root, "lscache"))
 	return p, map[string]any{"site": a.Site, "root": root, "worker_group": workerGroup}, nil
 }
 

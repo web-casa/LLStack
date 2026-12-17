@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/web-casa/llstack-panel/internal/ols"
 	"github.com/web-casa/llstack-panel/internal/site"
@@ -51,7 +52,7 @@ func (r *Repairer) Repair(ctx context.Context, siteID string) error {
 		return err
 	}
 	if st == nil {
-		return fmt.Errorf("site yok: %s", siteID)
+		return fmt.Errorf("site not found: %s", siteID)
 	}
 
 	var limits site.Limits
@@ -86,7 +87,17 @@ func (r *Repairer) Repair(ctx context.Context, siteID string) error {
 		}},
 		{"site.prepare", func() error { return r.ops.SitePrepare(ctx, siteID, user) }},
 		{"cgroup.limits", func() error { return r.ops.CgroupLimits(ctx, siteID, limits) }},
-		{"quota.set", func() error { return r.ops.QuotaSet(ctx, user, limits.DiskMB, limits.Inodes) }},
+		{"quota.set", func() error {
+			if err := r.ops.QuotaSet(ctx, user, limits.DiskMB, limits.Inodes); err != nil {
+				// Match site.create best-effort semantics on cloud images mounted with noquota / without kernel quotas.
+				msg := strings.ToLower(err.Error())
+				if strings.Contains(msg, "noquota") || strings.Contains(msg, "quota not enabled") || strings.Contains(msg, "usrquota") || strings.Contains(msg, "not supported") {
+					return nil
+				}
+				return err
+			}
+			return nil
+		}},
 		{"vhost.apply", func() error { return r.ops.VhostApply(ctx, vhost) }},
 	}
 	for _, step := range steps {

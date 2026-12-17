@@ -162,7 +162,7 @@ func TestApplyRollbackOnTestFailure(t *testing.T) {
 	if err == nil {
 		t.Fatal("hata bekleniyordu")
 	}
-	if !strings.Contains(err.Error(), "rollback uygulandı") {
+	if !strings.Contains(err.Error(), "rollback applied") {
 		t.Fatalf("rollback raporlanmadı: %v", err)
 	}
 	if got := fi.bundles["site001"]["vhconf.conf"]; got != "# eski vhost" {
@@ -217,7 +217,7 @@ func TestApplyRollbackVerificationFailure(t *testing.T) {
 	fi.failRollbackTest = true
 	p := NewPipeline(testSitesRoot, testCertsRoot, fi, &fakeProber{})
 	err := p.Apply(context.Background(), validVhost())
-	if err == nil || !strings.Contains(err.Error(), "ROLLBACK BAŞARISIZ") {
+	if err == nil || !strings.Contains(err.Error(), "ROLLBACK ALSO FAILED") {
 		t.Fatalf("kritik rollback hatası raporlanmadı: %v", err)
 	}
 }

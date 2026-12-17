@@ -186,7 +186,7 @@ func (s *Service) resolveDatabase(ctx context.Context, siteID, name string) (*st
 		}
 	}
 	if d == nil || d.SiteID != siteID {
-		return nil, fmt.Errorf("db yok veya yetkisiz: %s", name)
+		return nil, fmt.Errorf("database not found or unauthorized: %s", name)
 	}
 	return d, nil
 }
@@ -203,7 +203,7 @@ func (s *Service) resolveDatabaseUser(ctx context.Context, siteID, username stri
 		}
 	}
 	if u == nil || u.SiteID != siteID {
-		return nil, fmt.Errorf("kullanıcı yok veya yetkisiz: %s", username)
+		return nil, fmt.Errorf("database user not found or unauthorized: %s", username)
 	}
 	return u, nil
 }
@@ -562,7 +562,7 @@ func (s *Service) OpenAdminer(ctx context.Context, siteID string, databaseID int
 		return "", err
 	}
 	if d == nil || d.SiteID != siteID {
-		return "", fmt.Errorf("db yok veya yetkisiz: id=%d", databaseID)
+		return "", fmt.Errorf("database not found or unauthorized: id=%d", databaseID)
 	}
 	token := randToken()
 	sum := sha256.Sum256([]byte(token))

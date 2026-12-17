@@ -127,19 +127,19 @@ func DecryptReader(key []byte, r io.Reader) (io.Reader, error) {
 	}
 	head := make([]byte, len(magic))
 	if _, err := io.ReadFull(r, head); err != nil {
-		return nil, errors.New("yedek başlığı okunamadı")
+		return nil, errors.New("backup header could not be read")
 	}
 	switch {
 	case bytes.Equal(head, magic):
 		var streamID [streamIDSize]byte
 		if _, err := io.ReadFull(r, streamID[:]); err != nil {
-			return nil, errors.New("yedek akış kimliği okunamadı")
+			return nil, errors.New("backup stream id could not be read")
 		}
 		return &decryptReader{aead: aead, r: r, v2: true, streamID: streamID}, nil
 	case bytes.Equal(head, magicV1):
 		return &decryptReader{aead: aead, r: r, v2: false}, nil
 	default:
-		return nil, errors.New("geçersiz yedek dosyası (imza uyuşmuyor)")
+		return nil, errors.New("invalid backup file (magic header mismatch)")
 	}
 }
 
@@ -168,7 +168,7 @@ func (d *decryptReader) Read(p []byte) (int, error) {
 			var extra [1]byte
 			n, err := d.r.Read(extra[:])
 			if n > 0 {
-				d.err = errors.New("yedek sonundan sonra beklenmeyen veri tespit edildi")
+				d.err = errors.New("unexpected trailing data after backup end-of-stream")
 				return 0, d.err
 			}
 			if err != nil && !errors.Is(err, io.EOF) {
@@ -183,7 +183,7 @@ func (d *decryptReader) Read(p []byte) (int, error) {
 		if _, err := io.ReadFull(d.r, lenBuf[:]); err != nil {
 			if errors.Is(err, io.EOF) && d.v2 {
 				// Truncation at a chunk boundary before authenticated final chunk!
-				d.err = errors.New("yedek kesilmiş (son blok doğrulama etiketi eksik)")
+				d.err = errors.New("truncated backup archive (missing final authentication tag)")
 				return 0, d.err
 			}
 			d.err = err
@@ -192,19 +192,19 @@ func (d *decryptReader) Read(p []byte) (int, error) {
 		ctLen := int(binary.BigEndian.Uint32(lenBuf[:]))
 		minLen := d.aead.NonceSize() + d.aead.Overhead()
 		if ctLen < minLen || ctLen > chunkSize+minLen {
-			d.err = errors.New("yedek blok boyutu bozuk")
+			d.err = errors.New("corrupted backup chunk size")
 			return 0, d.err
 		}
 		ct := make([]byte, ctLen)
 		if _, err := io.ReadFull(d.r, ct); err != nil {
-			d.err = fmt.Errorf("yedek okuma: %w", err)
+			d.err = fmt.Errorf("backup read: %w", err)
 			return 0, d.err
 		}
 		nonce, body := ct[:d.aead.NonceSize()], ct[d.aead.NonceSize():]
 		if !d.v2 {
 			plain, err := d.aead.Open(nil, nonce, body, nil)
 			if err != nil {
-				d.err = errors.New("yedek doğrulanamadı (bozuk/değiştirilmiş veri)")
+				d.err = errors.New("backup authentication failed (corrupted or tampered data)")
 				return 0, d.err
 			}
 			d.pending = plain
@@ -223,7 +223,7 @@ func (d *decryptReader) Read(p []byte) (int, error) {
 		aad := buildChunkAAD(d.streamID[:], d.chunkIdx, false)
 		plain, err := d.aead.Open(nil, nonce, body, aad[:])
 		if err != nil {
-			d.err = errors.New("yedek doğrulanamadı (bozuk/sırası değişmiş veri)")
+			d.err = errors.New("backup authentication failed (corrupted or reordered chunk)")
 			return 0, d.err
 		}
 		d.chunkIdx++

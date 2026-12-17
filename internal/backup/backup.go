@@ -249,7 +249,7 @@ func (s *Service) ListRehearsals(ctx context.Context, siteID string, limit int) 
 }
 
 // ErrBackupRunning, aynı site için zaten devam eden bir yedek olduğunda döner.
-var ErrBackupRunning = errors.New("bu site için zaten devam eden bir yedek var")
+var ErrBackupRunning = errors.New("a backup is already running for this site")
 
 // Run, site yedeği alır (kind: full | files | db, storageType: local | s3). Akış:
 // yedek → şifrele → depola → DB kaydı → retention budaması.
@@ -328,7 +328,7 @@ func (s *Service) prepare(ctx context.Context, siteID, kind, storageType string)
 		return nil, nil, "", fmt.Errorf("site yok: %s", siteID)
 	}
 	if kind != "full" && kind != "files" && kind != "db" {
-		return nil, nil, "", fmt.Errorf("geçersiz yedek türü: %q", kind)
+		return nil, nil, "", fmt.Errorf("invalid backup kind: %q", kind)
 	}
 	if (kind == "full" || kind == "db") && s.dumps == nil {
 		return nil, nil, "", fmt.Errorf("db döküm motoru bağlı değil")
@@ -666,7 +666,7 @@ func (s *Service) Restore(ctx context.Context, siteID, name string) (*RestoreRes
 
 	plainWritten, err := io.Copy(staging, io.LimitReader(dr, maxRestorePlainBytes+1))
 	if err != nil {
-		return failAudit(fmt.Errorf("yedek çözülemedi: %w", err))
+		return failAudit(fmt.Errorf("backup decrypt failed: %w", err))
 	}
 	if plainWritten > maxRestorePlainBytes {
 		return failAudit(fmt.Errorf("restore blocked: decrypted stream exceeds %d GiB limit", maxRestorePlainBytes>>30))

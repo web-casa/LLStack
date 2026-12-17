@@ -307,7 +307,7 @@ func runPHPOpcacheReset(ctx context.Context, cfg *runtimeCfg, raw json.RawMessag
 	if err := cfg.registry.VerifySiteBinding(a.Site, "www-"+a.Site, filepath.Join(cfg.sitesRoot, a.Site, "home")); err != nil {
 		return nil, err
 	}
-	unit := fmt.Sprintf("llstack-lsphp-%s.service", a.Site)
+	unit := fmt.Sprintf("llstack-lsphp@%s.service", a.Site)
 	cmd := exec.CommandContext(ctx, "/usr/bin/systemctl", "try-reload-or-restart", unit)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
