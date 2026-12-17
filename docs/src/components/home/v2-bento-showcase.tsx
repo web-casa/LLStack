@@ -97,7 +97,7 @@ export function V2BentoShowcase({ locale }: { locale: Locale }) {
             {STACK_UPGRADES.map((row) => (
               <div
                 key={row.name}
-                className="grid grid-cols-[62px_1fr_auto] items-center gap-3 font-mono text-[13px]"
+                className="grid grid-cols-[62px_1fr_94px] items-center gap-3 font-mono text-[13px]"
               >
                 <span className="text-fd-muted-foreground">{row.name}</span>
                 <div className="h-2 overflow-hidden rounded-full bg-fd-border/75">
@@ -121,8 +121,8 @@ export function V2BentoShowcase({ locale }: { locale: Locale }) {
             </div>
             <p className="mt-1.5 text-sm leading-relaxed text-fd-muted-foreground">
               {isEn
-                ? 'REMI PHP 8.6, PostgreSQL 19 & MariaDB 12.3 LTS'
-                : '原生托管 PHP 8.6、PostgreSQL 19 与 MariaDB 12.3 LTS'}
+                ? 'PHP 8.6, PostgreSQL 19 & MariaDB 12.3 LTS'
+                : '原生托管 PHP 8.6、PostgreSQL 19 与 MariaDB 12.3'}
             </p>
           </div>
         </Link>
