@@ -100,7 +100,15 @@
           <label for="ll-login-totp">{{ $t('login.totp') }}</label>
           <input id="ll-login-totp" v-model="totp" inputmode="numeric" :placeholder="$t('login.totp_placeholder')" />
 
-          <div v-if="captchaSiteKey" class="captcha-slot">
+          <div v-if="captchaProvider === 'altcha' && captchaRequired" class="captcha-slot">
+            <AltchaWidget
+              ref="altchaRef"
+              v-model="altchaToken"
+              :challenge-url="captchaChallengeUrl"
+              :username="username"
+            />
+          </div>
+          <div v-else-if="captchaSiteKey && captchaRequired" class="captcha-slot">
             <div v-if="captchaProvider === 'turnstile'" class="cf-turnstile" :data-sitekey="captchaSiteKey"></div>
             <div v-else-if="captchaProvider === 'recaptcha'" class="g-recaptcha" :data-sitekey="captchaSiteKey"></div>
           </div>
@@ -121,7 +129,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, nextTick, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuth } from '../stores/auth'
@@ -129,11 +137,12 @@ import { useTheme } from '../stores/theme'
 import { api } from '../api'
 import { syncDocumentLang } from '../i18n'
 import BrandMark from '../components/BrandMark.vue'
+import AltchaWidget from '../components/AltchaWidget.vue'
 
 const auth = useAuth()
 const theme = useTheme()
 const router = useRouter()
-const { locale } = useI18n()
+const { locale, t } = useI18n()
 
 const username = ref('')
 const password = ref('')
@@ -143,9 +152,28 @@ const busy = ref(false)
 
 const captchaProvider = ref('')
 const captchaSiteKey = ref('')
+const captchaRequired = ref(false)
+const captchaChallengeUrl = ref('/api/v1/auth/captcha/challenge')
+const altchaToken = ref('')
+const altchaRef = ref(null)
 const sourceUrl = ref('https://github.com/web-casa/LLStack/tree/v2')
 const appVersion = ref('v2')
 const appCommit = ref('')
+
+let externalCaptchaLoaded = false
+
+function loadExternalCaptchaScript(provider) {
+  if (externalCaptchaLoaded || !captchaSiteKey.value) return
+  if (provider !== 'turnstile' && provider !== 'recaptcha') return
+  externalCaptchaLoaded = true
+  const script = document.createElement('script')
+  script.async = true
+  script.defer = true
+  script.src = provider === 'turnstile'
+    ? 'https://challenges.cloudflare.com/turnstile/v0/api.js'
+    : 'https://www.google.com/recaptcha/api.js'
+  document.head.appendChild(script)
+}
 
 function changeLang(e) {
   localStorage.setItem('llstack_lang', e.target.value)
@@ -157,20 +185,16 @@ onMounted(async () => {
     const s = await api('/settings/public')
     captchaProvider.value = s.captcha_provider || ''
     captchaSiteKey.value = s.captcha_sitekey || ''
+    if (s.captcha_challenge_url) captchaChallengeUrl.value = s.captcha_challenge_url
+    captchaRequired.value = s.captcha_required !== undefined
+      ? Boolean(s.captcha_required)
+      : Boolean(captchaProvider.value === 'altcha' || captchaSiteKey.value)
     if (s.source_url) sourceUrl.value = s.source_url
     if (s.version) appVersion.value = s.version
     if (s.commit) appCommit.value = s.commit
 
-    if (captchaSiteKey.value) {
-      const script = document.createElement('script')
-      script.async = true
-      script.defer = true
-      if (captchaProvider.value === 'turnstile') {
-        script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js'
-      } else if (captchaProvider.value === 'recaptcha') {
-        script.src = 'https://www.google.com/recaptcha/api.js'
-      }
-      document.head.appendChild(script)
+    if (captchaRequired.value && captchaSiteKey.value) {
+      loadExternalCaptchaScript(captchaProvider.value)
     }
   } catch {
     // keep defaults
@@ -182,16 +206,34 @@ async function submit() {
   error.value = ''
 
   let captcha = ''
-  if (captchaSiteKey.value) {
-    const el = document.querySelector('[name=cf-turnstile-response]') || document.querySelector('[name=g-recaptcha-response]')
-    if (el) captcha = el.value
-  }
-
   try {
+    if (captchaProvider.value === 'altcha' && captchaRequired.value) {
+      captcha = altchaRef.value ? await altchaRef.value.ensureSolved() : altchaToken.value
+      if (!captcha) {
+        error.value = t('altcha.failed')
+        return
+      }
+    } else if (captchaSiteKey.value && captchaRequired.value) {
+      const el = document.querySelector('[name=cf-turnstile-response]') || document.querySelector('[name=g-recaptcha-response]')
+      if (el) captcha = el.value
+    }
+
     await auth.login(username.value, password.value, totp.value, captcha)
     router.push('/')
   } catch (e) {
     error.value = e.message
+    if (e?.data?.captcha_required) {
+      const wasVisible = captchaRequired.value
+      captchaRequired.value = true
+      if (captchaProvider.value === 'altcha') {
+        await nextTick()
+        if (wasVisible) altchaRef.value?.refresh().catch(() => {})
+      } else if (captchaSiteKey.value) {
+        loadExternalCaptchaScript(captchaProvider.value)
+      }
+    } else if (captchaProvider.value === 'altcha' && captchaRequired.value) {
+      altchaRef.value?.refresh().catch(() => {})
+    }
     if (window.turnstile) window.turnstile.reset()
     if (window.grecaptcha) window.grecaptcha.reset()
   } finally {

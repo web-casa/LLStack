@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"database/sql"
 	"encoding/base64"
 	"errors"
@@ -55,6 +56,47 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 
 // --- Auth ---
 
+func (s *Server) effectiveCaptchaConfig(ctx context.Context) (provider, mode, difficulty string) {
+	val, found, _ := s.deps.Store.GetSetting(ctx, "captcha_provider")
+	if !found {
+		provider = "altcha"
+	} else {
+		provider = strings.ToLower(strings.TrimSpace(val))
+	}
+	rawMode, _, _ := s.deps.Store.GetSetting(ctx, "captcha_mode")
+	mode = normalizeCaptchaMode(rawMode)
+	rawDiff, _, _ := s.deps.Store.GetSetting(ctx, "captcha_difficulty")
+	difficulty = normalizeCaptchaDifficulty(rawDiff)
+	return provider, mode, difficulty
+}
+
+func (s *Server) loginFailureScore(ip, username string) int {
+	n := s.throttle.Count("ip|" + ip)
+	if u := strings.ToLower(strings.TrimSpace(username)); u != "" {
+		if un := s.throttle.Count("user|" + u); un > n {
+			n = un
+		}
+	}
+	return n
+}
+
+func (s *Server) handleCaptchaChallenge(w http.ResponseWriter, r *http.Request) {
+	provider, _, difficulty := s.effectiveCaptchaConfig(r.Context())
+	if provider != "altcha" {
+		writeErr(w, http.StatusNotFound, "built-in ALTCHA challenge is not enabled")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	failures := s.loginFailureScore(clientIP(r), r.URL.Query().Get("username"))
+	maxNum := altchaDifficultyMaxNumber(difficulty, failures)
+	ch, err := s.altcha.CreateChallenge(r.Context(), maxNum)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to create captcha challenge")
+		return
+	}
+	writeJSON(w, http.StatusOK, ch)
+}
+
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Username string `json:"username"`
@@ -73,6 +115,61 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Verify CAPTCHA / ALTCHA PoW BEFORE Argon2id password hashing to prevent unauthenticated CPU exhaustion.
+	provider, mode, difficulty := s.effectiveCaptchaConfig(r.Context())
+	failures := s.loginFailureScore(ip, req.Username)
+	captchaRequired := provider != "" && (mode == "always" || failures >= altchaAdaptiveTrigger)
+	if captchaRequired {
+		switch provider {
+		case "altcha":
+			minMax := altchaDifficultyMaxNumber(difficulty, failures)
+			ok, err := s.altcha.Verify(r.Context(), req.Captcha, minMax)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "captcha verification failed")
+				return
+			}
+			if !ok {
+				s.throttle.Record(ipKey)
+				s.deps.Audit.Write(r.Context(), audit.Event{
+					Action: "auth.login", Target: req.Username, IP: ip, Result: "failed",
+					Extra: map[string]any{"reason": "captcha", "provider": "altcha"},
+				})
+				writeJSON(w, http.StatusUnauthorized, map[string]any{
+					"error":            "captcha verification failed",
+					"captcha_required": true,
+				})
+				return
+			}
+		case "turnstile", "recaptcha":
+			rawSecret, _, _ := s.deps.Store.GetSetting(r.Context(), "captcha_secret")
+			secret := rawSecret
+			if s.deps.Cipher != nil && rawSecret != "" {
+				if dec, decErr := s.deps.Cipher.DecryptSetting(rawSecret); decErr == nil {
+					secret = dec
+				}
+			}
+			if secret != "" {
+				ok, err := verifyCaptcha(r.Context(), provider, secret, req.Captcha, ip)
+				if err != nil {
+					writeErr(w, http.StatusBadGateway, "captcha verification service unavailable")
+					return
+				}
+				if !ok {
+					s.throttle.Record(ipKey)
+					s.deps.Audit.Write(r.Context(), audit.Event{
+						Action: "auth.login", Target: req.Username, IP: ip, Result: "failed",
+						Extra: map[string]any{"reason": "captcha", "provider": provider},
+					})
+					writeJSON(w, http.StatusUnauthorized, map[string]any{
+						"error":            "captcha verification failed",
+						"captcha_required": true,
+					})
+					return
+				}
+			}
+		}
+	}
+
 	u, err := s.deps.Store.GetUserByUsername(r.Context(), req.Username)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -88,31 +185,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.throttle.Record(ipKey)
 		s.throttle.Record(userKey)
 		s.deps.Audit.Write(r.Context(), audit.Event{Action: "auth.login", Target: req.Username, IP: ip, Result: "failed"})
-		writeErr(w, http.StatusUnauthorized, "invalid username or password")
+		nowReq := provider != "" && (mode == "always" || s.loginFailureScore(ip, req.Username) >= altchaAdaptiveTrigger)
+		writeJSON(w, http.StatusUnauthorized, map[string]any{
+			"error":            "invalid username or password",
+			"captcha_required": nowReq,
+		})
 		return
-	}
-
-	// Captcha doğrulaması
-	provider, _, _ := s.deps.Store.GetSetting(r.Context(), "captcha_provider")
-	rawSecret, _, _ := s.deps.Store.GetSetting(r.Context(), "captcha_secret")
-	secret := rawSecret
-	if s.deps.Cipher != nil && rawSecret != "" {
-		if dec, decErr := s.deps.Cipher.DecryptSetting(rawSecret); decErr == nil {
-			secret = dec
-		}
-	}
-	if strings.TrimSpace(provider) != "" && secret != "" {
-		ok, err := verifyCaptcha(r.Context(), provider, secret, req.Captcha, ip)
-		if err != nil {
-			writeErr(w, http.StatusBadGateway, "captcha verification service unavailable")
-			return
-		}
-		if !ok {
-			s.throttle.Record(ipKey)
-			s.throttle.Record(userKey)
-			writeErr(w, http.StatusUnauthorized, "captcha verification failed")
-			return
-		}
 	}
 
 	// TOTP zorunluysa doğrula.
@@ -1368,9 +1446,12 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	get := func(k string) string { v, _, _ := s.deps.Store.GetSetting(ctx, k); return v }
+	provider, mode, difficulty := s.effectiveCaptchaConfig(ctx)
 	hasSecret := get("captcha_secret") != ""
 	writeJSON(w, http.StatusOK, map[string]any{
-		"captcha_provider":        get("captcha_provider"),
+		"captcha_provider":        provider,
+		"captcha_mode":            mode,
+		"captcha_difficulty":      difficulty,
 		"captcha_sitekey":         get("captcha_sitekey"),
 		"has_captcha_secret":      hasSecret,
 		"backup_global_enabled":   get("backup_global_enabled"),
@@ -1389,6 +1470,32 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
+	if rawProv, ok := req["captcha_provider"]; ok {
+		p := strings.ToLower(strings.TrimSpace(rawProv))
+		switch p {
+		case "", "altcha", "turnstile", "recaptcha":
+			req["captcha_provider"] = p
+		default:
+			writeErr(w, http.StatusBadRequest, "captcha_provider must be one of '', 'altcha', 'turnstile', 'recaptcha'")
+			return
+		}
+	}
+	if rawMode, ok := req["captcha_mode"]; ok {
+		m := strings.ToLower(strings.TrimSpace(rawMode))
+		if m != "" && m != "always" && m != "adaptive" {
+			writeErr(w, http.StatusBadRequest, "captcha_mode must be 'always' or 'adaptive'")
+			return
+		}
+		req["captcha_mode"] = normalizeCaptchaMode(m)
+	}
+	if rawDiff, ok := req["captcha_difficulty"]; ok {
+		d := strings.ToLower(strings.TrimSpace(rawDiff))
+		if d != "" && d != "low" && d != "medium" && d != "high" {
+			writeErr(w, http.StatusBadRequest, "captcha_difficulty must be 'low', 'medium', or 'high'")
+			return
+		}
+		req["captcha_difficulty"] = normalizeCaptchaDifficulty(d)
+	}
 	if rawURL, ok := req["ols_url"]; ok {
 		trimmed := strings.TrimSpace(rawURL)
 		if trimmed != "" {
@@ -1401,7 +1508,7 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 		req["ols_url"] = trimmed
 	}
 	allowed := []string{
-		"captcha_provider", "captcha_sitekey",
+		"captcha_provider", "captcha_mode", "captcha_difficulty", "captcha_sitekey",
 		"backup_global_enabled", "backup_global_time",
 		"backup_global_frequency", "backup_global_kind",
 		"ols_url",
@@ -1429,8 +1536,15 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePublicSettings(w http.ResponseWriter, r *http.Request) {
-	provider, _, _ := s.deps.Store.GetSetting(r.Context(), "captcha_provider")
+	w.Header().Set("Cache-Control", "no-store")
+	provider, mode, difficulty := s.effectiveCaptchaConfig(r.Context())
 	siteKey, _, _ := s.deps.Store.GetSetting(r.Context(), "captcha_sitekey")
+	failures := s.loginFailureScore(clientIP(r), "")
+	captchaRequired := provider != "" && (mode == "always" || failures >= altchaAdaptiveTrigger)
+	challengeURL := ""
+	if provider == "altcha" {
+		challengeURL = "/api/v1/auth/captcha/challenge"
+	}
 	sourceURL := s.deps.SourceURL
 	if sourceURL == "" {
 		sourceURL = "https://github.com/web-casa/LLStack/tree/v2"
@@ -1443,13 +1557,17 @@ func (s *Server) handlePublicSettings(w http.ResponseWriter, r *http.Request) {
 	if commit == "" {
 		commit = "none"
 	}
-	writeJSON(w, http.StatusOK, map[string]string{
-		"captcha_provider": provider,
-		"captcha_sitekey":  siteKey,
-		"version":          ver,
-		"commit":           commit,
-		"license":          "AGPL-3.0-or-later",
-		"source_url":       sourceURL,
+	writeJSON(w, http.StatusOK, map[string]any{
+		"captcha_provider":      provider,
+		"captcha_mode":          mode,
+		"captcha_difficulty":    difficulty,
+		"captcha_required":      captchaRequired,
+		"captcha_sitekey":       siteKey,
+		"captcha_challenge_url": challengeURL,
+		"version":               ver,
+		"commit":                commit,
+		"license":               "AGPL-3.0-or-later",
+		"source_url":            sourceURL,
 	})
 }
 

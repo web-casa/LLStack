@@ -106,6 +106,7 @@ type Server struct {
 	mux            *http.ServeMux
 	mcp            *mcp.Server
 	throttle       *loginThrottle
+	altcha         *altchaEngine
 	trustedProxies []netip.Prefix
 
 	webhookMu        sync.Mutex
@@ -123,6 +124,7 @@ func New(deps Deps) *Server {
 		deps:             deps,
 		mux:              http.NewServeMux(),
 		throttle:         newLoginThrottle(5, 15*time.Minute),
+		altcha:           newAltchaEngine(deps.Store, deps.Cipher),
 		trustedProxies:   parseTrustedProxies(deps.Cfg, deps.Log),
 		webhookLastRun:   make(map[string]time.Time),
 		webhookSeenDeliv: make(map[string]time.Time),
@@ -208,7 +210,8 @@ func (s *Server) routes() {
 		m.Handle("GET /", s.deps.Web)
 	}
 
-	// Auth (login public; diğerleri oturumlu).
+	// Auth (login + captcha challenge public; diğerleri oturumlu).
+	m.HandleFunc("GET /api/v1/auth/captcha/challenge", s.handleCaptchaChallenge)
 	m.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 	m.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
 	m.HandleFunc("GET /api/v1/auth/me", s.handleMe)

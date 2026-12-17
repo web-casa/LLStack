@@ -862,7 +862,23 @@
     "confirm_panel_port": "Change panel port to {port}? New URL: {proto}//{host}:{port}",
     "panel_updated": "Panel port updated. Open: {proto}//{host}:{port}"
   },
+  "altcha": {
+    "solving": "Verifying device security…",
+    "verified": "Local proof-of-work verified",
+    "expired": "Verification expired — click to retry",
+    "failed": "Local verification failed — retry",
+    "refresh": "Refresh verification challenge"
+  },
   "settings": {
+    "captcha_altcha": "Built-in ALTCHA PoW (Recommended · Offline)",
+    "captcha_altcha_hint": "Zero third-party requests, works on LAN HTTP/HTTPS, and automatically escalates PoW difficulty after failed logins.",
+    "captcha_mode": "Trigger Policy",
+    "captcha_mode_always": "Always verify on every login (Default)",
+    "captcha_mode_adaptive": "Adaptive (trigger after 2 failed attempts)",
+    "captcha_difficulty": "Base Difficulty",
+    "captcha_diff_low": "Low (~50–100ms, escalates on failures)",
+    "captcha_diff_medium": "Medium (Recommended · ~100–200ms)",
+    "captcha_diff_high": "High (~300–500ms, stricter baseline)",
     "captcha_recaptcha": "Google reCAPTCHA (v2/v3)",
     "captcha_turnstile": "Cloudflare Turnstile",
     "change": "Change",

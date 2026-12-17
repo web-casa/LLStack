@@ -69,10 +69,41 @@ class PanelAPI:
         assert last_err is not None
         raise last_err
 
+    def _solve_altcha(self, username: str = "") -> str:
+        import base64
+        import hashlib
+        from urllib.parse import urlencode
+
+        qs = f"?{urlencode({'username': username})}" if username else ""
+        r = self.sess.get(f"{self.base_url}/api/v1/auth/captcha/challenge{qs}", timeout=10)
+        if r.status_code != 200:
+            return ""
+        ch = r.json()
+        salt = ch.get("salt", "")
+        target = str(ch.get("challenge", "")).lower()
+        max_num = int(ch.get("maxnumber", 0))
+        for n in range(max_num + 1):
+            if hashlib.sha256(f"{salt}{n}".encode("utf-8")).hexdigest() == target:
+                payload = json.dumps(
+                    {
+                        "algorithm": ch.get("algorithm", "SHA-256"),
+                        "challenge": ch.get("challenge", ""),
+                        "number": n,
+                        "salt": salt,
+                        "signature": ch.get("signature", ""),
+                    }
+                ).encode("utf-8")
+                return base64.b64encode(payload).decode("ascii")
+        raise RuntimeError(f"ALTCHA challenge unsolvable within maxnumber={max_num}")
+
     def login(self, username: str, password: str) -> requests.Response:
+        body: dict[str, Any] = {"username": username, "password": password}
+        captcha_tok = self._solve_altcha(username)
+        if captcha_tok:
+            body["captcha"] = captcha_tok
         r = self.sess.post(
             f"{self.base_url}/api/v1/auth/login",
-            json={"username": username, "password": password},
+            json=body,
             timeout=15,
         )
         if r.status_code == 200:

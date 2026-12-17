@@ -12,10 +12,15 @@ export async function api(path, opts = {}) {
   })
   if (res.status === 401 && !path.startsWith('/auth/login')) {
     window.location = '/login'
-    throw new Error('oturum yok')
+    throw new Error('session required')
   }
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.error || `istek hatası (${res.status})`)
+  if (!res.ok) {
+    const err = new Error(data.error || `request failed (${res.status})`)
+    err.status = res.status
+    err.data = data
+    throw err
+  }
   return data
 }
 

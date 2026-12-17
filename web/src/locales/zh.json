@@ -862,7 +862,23 @@
     "confirm_panel_port": "确认将面板端口修改为 {port}？新地址：{proto}//{host}:{port}",
     "panel_updated": "面板端口已更新，请访问：{proto}//{host}:{port}"
   },
+  "altcha": {
+    "solving": "正在完成本地安全验证…",
+    "verified": "本地安全验证已通过",
+    "expired": "安全验证已过期，请重试",
+    "failed": "本地验证失败，请点击重试",
+    "refresh": "刷新安全验证挑战"
+  },
   "settings": {
+    "captcha_altcha": "内置 ALTCHA PoW（推荐 · 零外网依赖）",
+    "captcha_altcha_hint": "零第三方脚本与外网请求，支持内网 HTTP/HTTPS，并在登录连续失败后自动梯度提升计算难度。",
+    "captcha_mode": "触发策略",
+    "captcha_mode_always": "每次登录均自动验证（默认）",
+    "captcha_mode_adaptive": "智能按需（连续失败 ≥ 2 次时触发）",
+    "captcha_difficulty": "基础难度",
+    "captcha_diff_low": "低（约 50–100ms，失败自动升档）",
+    "captcha_diff_medium": "中（推荐 · 约 100–200ms）",
+    "captcha_diff_high": "高（约 300–500ms，更高基线防护）",
     "captcha_recaptcha": "Google reCAPTCHA (v2/v3)",
     "captcha_turnstile": "Cloudflare Turnstile",
     "change": "修改",

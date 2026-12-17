@@ -84,8 +84,9 @@ func (s *Server) recoverMiddleware(next http.Handler) http.Handler {
 
 // publicPaths, oturum gerektirmeyen API uç noktaları.
 var publicPaths = map[string]bool{
-	"POST /api/v1/auth/login":      true,
-	"GET /api/v1/settings/public":  true,
+	"POST /api/v1/auth/login":             true,
+	"GET /api/v1/auth/captcha/challenge":  true,
+	"GET /api/v1/settings/public":         true,
 }
 
 // mustChangeExempt lists endpoints reachable while MustChangePassword is true.
@@ -333,6 +334,26 @@ func (t *loginThrottle) Record(key string) {
 		}
 	}
 	t.attempts[key] = append(t.attempts[key], now)
+}
+
+// Count returns the number of recent failures recorded within the active sliding window.
+func (t *loginThrottle) Count(key string) int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := time.Now()
+	cutoff := now.Add(-t.window)
+	recent := t.attempts[key][:0]
+	for _, ts := range t.attempts[key] {
+		if ts.After(cutoff) {
+			recent = append(recent, ts)
+		}
+	}
+	if len(recent) == 0 {
+		delete(t.attempts, key)
+	} else {
+		t.attempts[key] = recent
+	}
+	return len(recent)
 }
 
 // Reset clears failure history for a key after successful authentication.

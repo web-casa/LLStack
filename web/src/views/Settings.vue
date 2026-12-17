@@ -83,12 +83,38 @@
             <div>
               <label>{{ $t('settings.provider') }}</label>
               <select v-model="captchaProvider">
-                <option value="">{{ $t('settings.provider_disabled') }}</option>
+                <option value="altcha">{{ $t('settings.captcha_altcha') }}</option>
                 <option value="turnstile">{{ $t('settings.captcha_turnstile') }}</option>
                 <option value="recaptcha">{{ $t('settings.captcha_recaptcha') }}</option>
+                <option value="">{{ $t('settings.provider_disabled') }}</option>
               </select>
             </div>
-            <template v-if="captchaProvider">
+            <template v-if="captchaProvider === 'altcha'">
+              <p class="muted text-sm" style="margin: 10px 0 0">{{ $t('settings.captcha_altcha_hint') }}</p>
+              <div style="margin-top: 10px">
+                <label>{{ $t('settings.captcha_mode') }}</label>
+                <select v-model="captchaMode">
+                  <option value="always">{{ $t('settings.captcha_mode_always') }}</option>
+                  <option value="adaptive">{{ $t('settings.captcha_mode_adaptive') }}</option>
+                </select>
+              </div>
+              <div style="margin-top: 10px">
+                <label>{{ $t('settings.captcha_difficulty') }}</label>
+                <select v-model="captchaDifficulty">
+                  <option value="low">{{ $t('settings.captcha_diff_low') }}</option>
+                  <option value="medium">{{ $t('settings.captcha_diff_medium') }}</option>
+                  <option value="high">{{ $t('settings.captcha_diff_high') }}</option>
+                </select>
+              </div>
+            </template>
+            <template v-else-if="captchaProvider">
+              <div style="margin-top: 10px">
+                <label>{{ $t('settings.captcha_mode') }}</label>
+                <select v-model="captchaMode">
+                  <option value="always">{{ $t('settings.captcha_mode_always') }}</option>
+                  <option value="adaptive">{{ $t('settings.captcha_mode_adaptive') }}</option>
+                </select>
+              </div>
               <div style="margin-top: 10px">
                 <label>{{ $t('settings.site_key') }}</label>
                 <input v-model="captchaSiteKey" :placeholder="$t('settings.site_key_placeholder')" />
@@ -352,7 +378,9 @@ const newToken = ref('')
 const error = ref('')
 const notice = ref('')
 
-const captchaProvider = ref('')
+const captchaProvider = ref('altcha')
+const captchaMode = ref('always')
+const captchaDifficulty = ref('medium')
 const captchaSiteKey = ref('')
 const hasCaptchaSecret = ref(false)
 const olsUrl = ref('')
@@ -460,6 +488,8 @@ async function saveCaptchaSettings() {
   try {
     const payload = {
       captcha_provider: captchaProvider.value,
+      captcha_mode: captchaMode.value,
+      captcha_difficulty: captchaDifficulty.value,
       captcha_sitekey: captchaSiteKey.value,
     }
     if (captchaSecret.value.trim()) {
@@ -703,7 +733,9 @@ onMounted(async () => {
   if (isAdmin.value) {
     try {
       const s = await api('/settings')
-      captchaProvider.value = s.captcha_provider || ''
+      captchaProvider.value = s.captcha_provider ?? 'altcha'
+      captchaMode.value = s.captcha_mode || 'always'
+      captchaDifficulty.value = s.captcha_difficulty || 'medium'
       captchaSiteKey.value = s.captcha_sitekey || ''
       hasCaptchaSecret.value = !!s.has_captcha_secret
       olsUrl.value = s.ols_url || ''

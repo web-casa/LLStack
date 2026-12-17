@@ -136,7 +136,31 @@ func newClient(t *testing.T, base string) *apiClient {
 	return &apiClient{t: t, base: base, client: &http.Client{Jar: jar}}
 }
 
-func (c *apiClient) post(path string, body any, withCSRF bool) (int, map[string]any) {
+func (c *apiClient) solveAltcha(username string) string {
+	q := ""
+	if username != "" {
+		q = "?username=" + username
+	}
+	resp, err := c.client.Get(c.base + "/api/v1/auth/captcha/challenge" + q)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	var ch AltchaChallenge
+	if err := json.NewDecoder(resp.Body).Decode(&ch); err != nil {
+		return ""
+	}
+	tok, err := SolveAltchaChallenge(ch)
+	if err != nil {
+		c.t.Fatalf("solve altcha challenge failed: %v", err)
+	}
+	return tok
+}
+
+func (c *apiClient) postRaw(path string, body any, withCSRF bool) (int, map[string]any) {
 	var buf bytes.Buffer
 	if body != nil {
 		json.NewEncoder(&buf).Encode(body)
@@ -154,6 +178,37 @@ func (c *apiClient) post(path string, body any, withCSRF bool) (int, map[string]
 	var out map[string]any
 	json.NewDecoder(resp.Body).Decode(&out)
 	return resp.StatusCode, out
+}
+
+func (c *apiClient) post(path string, body any, withCSRF bool) (int, map[string]any) {
+	if path == "/api/v1/auth/login" {
+		switch m := body.(type) {
+		case map[string]string:
+			if _, has := m["captcha"]; !has {
+				cp := make(map[string]string, len(m)+1)
+				for k, v := range m {
+					cp[k] = v
+				}
+				if tok := c.solveAltcha(cp["username"]); tok != "" {
+					cp["captcha"] = tok
+				}
+				body = cp
+			}
+		case map[string]any:
+			if _, has := m["captcha"]; !has {
+				cp := make(map[string]any, len(m)+1)
+				for k, v := range m {
+					cp[k] = v
+				}
+				u, _ := cp["username"].(string)
+				if tok := c.solveAltcha(u); tok != "" {
+					cp["captcha"] = tok
+				}
+				body = cp
+			}
+		}
+	}
+	return c.postRaw(path, body, withCSRF)
 }
 
 func (c *apiClient) get(path string) (int, map[string]any) {

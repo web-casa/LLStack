@@ -862,7 +862,23 @@
     "confirm_panel_port": "確認將面板連接埠變更為 {port}？新位址：{proto}//{host}:{port}",
     "panel_updated": "面板連接埠已更新，請開啟：{proto}//{host}:{port}"
   },
+  "altcha": {
+    "solving": "正在完成本機安全驗證…",
+    "verified": "本機安全驗證已通過",
+    "expired": "安全驗證已過期，請重試",
+    "failed": "本機驗證失敗，請點擊重試",
+    "refresh": "重新整理安全驗證挑戰"
+  },
   "settings": {
+    "captcha_altcha": "內建 ALTCHA PoW（推薦 · 零外網依賴）",
+    "captcha_altcha_hint": "零第三方指令碼與外網請求，支援內網 HTTP/HTTPS，並在登入連續失敗後自動梯度提升計算難度。",
+    "captcha_mode": "觸發策略",
+    "captcha_mode_always": "每次登入皆自動驗證（預設）",
+    "captcha_mode_adaptive": "智慧按需（連續失敗 ≥ 2 次時觸發）",
+    "captcha_difficulty": "基礎難度",
+    "captcha_diff_low": "低（約 50–100ms，失敗自動升檔）",
+    "captcha_diff_medium": "中（推薦 · 約 100–200ms）",
+    "captcha_diff_high": "高（約 300–500ms，更高基線防護）",
     "captcha_recaptcha": "Google reCAPTCHA (v2/v3)",
     "captcha_turnstile": "Cloudflare Turnstile",
     "change": "修改",

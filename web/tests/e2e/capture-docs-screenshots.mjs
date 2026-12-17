@@ -214,6 +214,10 @@ async function main() {
         await applyPrefs(page, lang, s.theme);
         await page.reload({ waitUntil: 'domcontentloaded', timeout: 35000 });
         await settle(page, 600);
+        if (s.route === '/login') {
+          await page.locator('[data-testid="altcha-verified"]').waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
+          await page.waitForTimeout(150);
+        }
         results[lang].push(await saveShot(page, s, lang));
       }
     }

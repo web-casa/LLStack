@@ -8,6 +8,9 @@ test('01: initial login, mandatory password change, trilingual switching, and lo
   await page.goto('/settings')
   await page.waitForURL(/\/login$/)
 
+  // Built-in ALTCHA v1 PoW auto-verifies locally on /login without external network calls.
+  await expect(page.locator('[data-testid="altcha-verified"]')).toBeVisible({ timeout: 10_000 })
+
   // Login and complete first-login password rotation when required.
   const creds = await ensureAdminLoggedIn(page)
   await expect(page.locator('.user-pill')).toContainText(creds.username)
