@@ -47,6 +47,9 @@ type runtimeCfg struct {
 	llstackBin      string
 	optimizerRoot   string // optional test root prefix; empty = "/"
 	litehttpdEtcDir string // optional test override; empty = "/etc/litehttpd"
+	metricsShmPath  string // optional test override; empty = "/run/litehttpd/metrics.shm"
+	rtreportDir     string // optional test override; empty = "/tmp/lshttpd"
+	globalLockPath  string // optional test override; empty = "/run/llstack/ols-global-conf.lock"
 	registry        *siteRegistry
 }
 
@@ -55,6 +58,27 @@ func (c *runtimeCfg) getLitehttpdEtcDir() string {
 		return c.litehttpdEtcDir
 	}
 	return "/etc/litehttpd"
+}
+
+func (c *runtimeCfg) getLitehttpdMetricsShmPath() string {
+	if c != nil && c.metricsShmPath != "" {
+		return c.metricsShmPath
+	}
+	return litehttpdMetricsShmPath
+}
+
+func (c *runtimeCfg) getRTReportDir() string {
+	if c != nil && c.rtreportDir != "" {
+		return c.rtreportDir
+	}
+	return DefaultRTReportDir
+}
+
+func (c *runtimeCfg) getGlobalConfLockPath() string {
+	if c != nil && c.globalLockPath != "" {
+		return c.globalLockPath
+	}
+	return defaultGlobalConfLockPath
 }
 
 func (c *runtimeCfg) getSystemdDir() string {
@@ -957,13 +981,17 @@ func opOlsInstallBundle(cfg *runtimeCfg, raw json.RawMessage) (*plan, any, error
 	p.mkdir(dir)
 	if st, err := os.Stat(path.Join(cfg.sitesRoot, a.Site)); err == nil && st.IsDir() {
 		cacheDir := path.Join(cfg.sitesRoot, a.Site, "lscache")
-		if _, cerr := os.Lstat(cacheDir); os.IsNotExist(cerr) {
-			workerUser, workerGroup := detectOLSWorker(cfg.getOLSConfPath())
-			chown, _ := bin("chown")
+		workerUser, workerGroup := detectOLSWorker(cfg.getOLSConfPath())
+		chown, _ := bin("chown")
+		if fi, cerr := os.Lstat(cacheDir); os.IsNotExist(cerr) {
 			chmod, _ := bin("chmod")
 			p.mkdirMode(cacheDir, 0o750)
 			p.exec(chown, "-h", workerUser+":"+workerGroup, cacheDir)
 			p.exec(chmod, "0750", cacheDir)
+		} else if cerr == nil && fi.Mode()&os.ModeSymlink == 0 && fi.IsDir() {
+			// Idempotently align existing lscache ownership after OLS 1.9.6 lswrkr upgrade;
+			// intentionally skip chmod so SGID bits are not altered under RestrictSUIDSGID.
+			p.exec(chown, "-h", workerUser+":"+workerGroup, cacheDir)
 		}
 	}
 	installed := []string{}
@@ -1050,7 +1078,7 @@ func opOlsBootstrapInclude(cfg *runtimeCfg, raw json.RawMessage) (*plan, any, er
 		content += "\n# Managed by LLStack Panel — load site virtual hosts\n" + includeLine + "\n"
 		changed = true
 	}
-	if !regexp.MustCompile(`(?m)^\s*module\s+litehttpd_htaccess\b`).MatchString(content) {
+	if !regexp.MustCompile(`(?m)^\s*module\s+litehttpd_htaccess(?:\s*\{|\b)`).MatchString(content) {
 		content += "\nmodule litehttpd_htaccess {\n  ls_enabled              1\n}\n"
 		changed = true
 	}

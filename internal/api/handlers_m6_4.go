@@ -28,6 +28,9 @@ func (s *Server) handleAdvisorReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	svc := advisor.New(s.deps.Store, s.deps.Audit)
+	if s.deps.LiteHTTPD != nil {
+		svc.SetLiteHTTPD(s.deps.LiteHTTPD)
+	}
 	rep, err := svc.Evaluate(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())

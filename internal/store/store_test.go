@@ -291,3 +291,50 @@ func TestMetricsSchemaAndCDNCascadeAndTenantScoping(t *testing.T) {
 		t.Fatalf("IntegrityCheck after cascade: %v", err)
 	}
 }
+
+func TestSetSettingCAS(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "cas.db")
+	st1, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open st1: %v", err)
+	}
+	defer st1.Close()
+	if err := st1.Migrate(); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	st2, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open st2: %v", err)
+	}
+	defer st2.Close()
+
+	// Insert when absent succeeds once, second absent-CAS conflicts.
+	ok, err := st1.SetSettingCAS(ctx, "k1", "", false, "v1")
+	if err != nil || !ok {
+		t.Fatalf("initial absent CAS want (true,nil), got (%v,%v)", ok, err)
+	}
+	ok, err = st2.SetSettingCAS(ctx, "k1", "", false, "v2")
+	if err != nil || ok {
+		t.Fatalf("conflicting absent CAS want (false,nil), got (%v,%v)", ok, err)
+	}
+
+	// Update with stale expectedPrev conflicts; matching expectedPrev succeeds.
+	ok, err = st1.SetSettingCAS(ctx, "k1", "stale", true, "v3")
+	if err != nil || ok {
+		t.Fatalf("stale update CAS want (false,nil), got (%v,%v)", ok, err)
+	}
+	ok, err = st2.SetSettingCAS(ctx, "k1", "v1", true, "v2")
+	if err != nil || !ok {
+		t.Fatalf("matching update CAS on st2 want (true,nil), got (%v,%v)", ok, err)
+	}
+	// st1 holding old snapshot "v1" must lose to st2's committed "v2".
+	ok, err = st1.SetSettingCAS(ctx, "k1", "v1", true, "resurrected")
+	if err != nil || ok {
+		t.Fatalf("cross-handle stale CAS want (false,nil), got (%v,%v)", ok, err)
+	}
+	got, exists, err := st1.GetSetting(ctx, "k1")
+	if err != nil || !exists || got != "v2" {
+		t.Fatalf("expected v2 preserved, got (%q,%v,%v)", got, exists, err)
+	}
+}

@@ -191,6 +191,7 @@ const maxConcurrentConns = 64
 // Socket is 0660 root:panel-user; only panel user (or root for priv.ping) may connect.
 func serve(cfg *runtimeCfg, pl *privLog, socketPath string) error {
 	cleanupOrphanTerminalUnits()
+	cleanupStaleAuditStageDirs(auditStageRoot)
 
 	ln, err := openListener(socketPath, cfg.panelGID)
 	if err != nil {
@@ -296,8 +297,10 @@ func handleConn(cfg *runtimeCfg, reg map[string]opFunc, pl *privLog, conn net.Co
 		} else if n, ok := data["bytes"].(float64); ok {
 			entry["bytes"] = int64(n)
 		}
-		if sha, ok := data["sha256"].(string); ok && sha != "" {
-			entry["sha256"] = sha
+		if req.Op != "litehttpd.edge_jwt_secret_sync" {
+			if sha, ok := data["sha256"].(string); ok && sha != "" {
+				entry["sha256"] = sha
+			}
 		}
 		pl.write(entry)
 		return
@@ -325,8 +328,10 @@ func handleConn(cfg *runtimeCfg, reg map[string]opFunc, pl *privLog, conn net.Co
 		} else if n, ok := data["bytes"].(float64); ok {
 			entry["bytes"] = int64(n)
 		}
-		if sha, ok := data["sha256"].(string); ok && sha != "" {
-			entry["sha256"] = sha
+		if req.Op != "litehttpd.edge_jwt_secret_sync" {
+			if sha, ok := data["sha256"].(string); ok && sha != "" {
+				entry["sha256"] = sha
+			}
 		}
 		pl.write(entry)
 		return
@@ -371,6 +376,10 @@ func handleConn(cfg *runtimeCfg, reg map[string]opFunc, pl *privLog, conn net.Co
 		req.Op == "litehttpd.policy_sign" || req.Op == "litehttpd.policy_verify" || req.Op == "litehttpd.policy_unlock" ||
 		req.Op == "litehttpd.firewalld_status" || req.Op == "litehttpd.firewalld_metrics" || req.Op == "litehttpd.firewalld_ban" ||
 		req.Op == "litehttpd.firewalld_unban" || req.Op == "litehttpd.firewalld_flush" ||
+		req.Op == "litehttpd.firewalld_whitelist" || req.Op == "litehttpd.firewalld_allow" || req.Op == "litehttpd.firewalld_unallow" ||
+		req.Op == "litehttpd.capabilities" || req.Op == "litehttpd.telemetry" || req.Op == "litehttpd.ols_audit" ||
+		req.Op == "litehttpd.edge_jwt_secret_sync" || req.Op == "litehttpd.edge_jwt_secret_delete" ||
+		req.Op == "litehttpd.global_config_get" || req.Op == "litehttpd.global_config_put" ||
 		req.Op == "lscache.purge" || req.Op == "upgrade.check" ||
 		req.Op == "site.htpasswd_sync" || req.Op == "file.chmod" ||
 		req.Op == "php.extensions" || req.Op == "php.opcache_reset" ||
@@ -424,6 +433,26 @@ func handleConn(cfg *runtimeCfg, reg map[string]opFunc, pl *privLog, conn net.Co
 			data, err = runLitehttpdFirewalldUnban(opCtx, cfg, req.Args)
 		case "litehttpd.firewalld_flush":
 			data, err = runLitehttpdFirewalldFlush(opCtx, cfg, req.Args)
+		case "litehttpd.firewalld_whitelist":
+			data, err = runLitehttpdFirewalldWhitelist(opCtx, cfg, req.Args)
+		case "litehttpd.firewalld_allow":
+			data, err = runLitehttpdFirewalldAllow(opCtx, cfg, req.Args)
+		case "litehttpd.firewalld_unallow":
+			data, err = runLitehttpdFirewalldUnallow(opCtx, cfg, req.Args)
+		case "litehttpd.capabilities":
+			data, err = runLitehttpdCapabilities(opCtx, cfg, req.Args)
+		case "litehttpd.telemetry":
+			data, err = runLitehttpdTelemetry(opCtx, cfg, req.Args)
+		case "litehttpd.ols_audit":
+			data, err = runLitehttpdOLSAudit(opCtx, cfg, req.Args)
+		case "litehttpd.edge_jwt_secret_sync":
+			data, err = runLitehttpdEdgeJWTSecretSync(opCtx, cfg, req.Args)
+		case "litehttpd.edge_jwt_secret_delete":
+			data, err = runLitehttpdEdgeJWTSecretDelete(opCtx, cfg, req.Args)
+		case "litehttpd.global_config_get":
+			data, err = runLitehttpdGlobalConfigGet(opCtx, cfg, req.Args)
+		case "litehttpd.global_config_put":
+			data, err = runLitehttpdGlobalConfigPut(opCtx, cfg, req.Args)
 		case "lscache.purge":
 			data, err = runLSCachePurge(opCtx, cfg, req.Args)
 		case "upgrade.check":
@@ -457,8 +486,10 @@ func handleConn(cfg *runtimeCfg, reg map[string]opFunc, pl *privLog, conn net.Co
 		if n, ok := data["bytes"].(int); ok {
 			entry["bytes"] = n
 		}
-		if sha, ok := data["sha256"].(string); ok && sha != "" {
-			entry["sha256"] = sha
+		if req.Op != "litehttpd.edge_jwt_secret_sync" {
+			if sha, ok := data["sha256"].(string); ok && sha != "" {
+				entry["sha256"] = sha
+			}
 		}
 		if strict, ok := data["strict"].(bool); ok {
 			entry["strict"] = strict
@@ -476,6 +507,22 @@ func handleConn(cfg *runtimeCfg, reg map[string]opFunc, pl *privLog, conn net.Co
 		return
 	}
 
+	ctx, cancel := context.WithTimeout(context.Background(), cfg.opTimeout)
+	defer cancel()
+
+	// Serialize ols.bootstrap_include with litehttpd.global_config_put across processes.
+	if req.Op == "ols.bootstrap_include" {
+		lf, lerr := acquireGlobalConfLock(ctx, cfg.getGlobalConfLockPath())
+		if lerr != nil {
+			writeResponse(conn, Response{OK: false, Error: "ols.bootstrap_include: " + lerr.Error(), RequestID: req.RequestID})
+			entry["result"] = "failed"
+			entry["error"] = lerr.Error()
+			pl.write(entry)
+			return
+		}
+		defer releaseFileLock(lf)
+	}
+
 	plan, data, err := fn(cfg, req.Args)
 	if err != nil {
 		writeResponse(conn, Response{OK: false, Error: err.Error(), RequestID: req.RequestID})
@@ -485,8 +532,6 @@ func handleConn(cfg *runtimeCfg, reg map[string]opFunc, pl *privLog, conn net.Co
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), cfg.opTimeout)
-	defer cancel()
 	if err := executePlan(ctx, plan); err != nil {
 		writeResponse(conn, Response{OK: false, Error: err.Error(), RequestID: req.RequestID})
 		entry["result"] = "failed"

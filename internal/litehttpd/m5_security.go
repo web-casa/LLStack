@@ -29,12 +29,25 @@ var (
 	// ErrFeatureDisabled indicates an M5 high-sensitivity opt-in feature is disabled.
 	ErrFeatureDisabled = errors.New("feature is disabled (enable via administrator feature flags)")
 	// ErrModSecDetectionOnlyBlocked indicates SecRuleEngine DetectionOnly was rejected in .htaccess.
-	ErrModSecDetectionOnlyBlocked = errors.New("SecRuleEngine DetectionOnly is forbidden in .htaccess: LiteHTTPD's modsec-bridge treats DetectionOnly as On with a warning; configure DetectionOnly natively in OLS vhost/global mod_security instead")
+	ErrModSecDetectionOnlyBlocked = errors.New("SecRuleEngine DetectionOnly is forbidden in .htaccess: LiteHTTPD's modsec-bridge treats DetectionOnly as On with a warning (ModSecurity 3.0.18+ runs Phase 2/4 rules even with body access Off and enforces a 512 KiB default response body limit); configure DetectionOnly natively in OLS vhost/global mod_security instead")
 	// ErrVerifiedBotsPreflight indicates /etc/litehttpd/verified-bots.conf failed fail-closed preflight checks.
 	ErrVerifiedBotsPreflight = errors.New("verified-bots.conf preflight failed (blocked to prevent fail-closed HTTP 500)")
 
 	reBotToken = regexp.MustCompile(`^[a-zA-Z0-9._/+ -]{1,128}$`)
+
+	validFirewalldSources = map[string]bool{
+		"manual":        true,
+		"bot-challenge": true,
+		"brute-force":   true,
+		"rate-limit":    true,
+		"ai-policy":     true,
+		"waf":           true,
+		"worker":        true,
+	}
 )
+
+// ModSec3018ResponseBodyLimitNote summarizes the ModSecurity 3.0.18 response body cap caveat.
+const ModSec3018ResponseBodyLimitNote = "ModSecurity 3.0.18 enforces a default 512 KiB response body limit (SecResponseBodyLimit 524288) and runs Phase 2/4 rules even with body access Off."
 
 // IsAdvancedSecurityEnabled reports whether the M5-1 opt-in feature flag is enabled.
 func (s *Service) IsAdvancedSecurityEnabled(ctx context.Context) (bool, error) {
@@ -168,7 +181,7 @@ func HasHtaccessDetectionOnly(htaccess string) bool {
 	return false
 }
 
-// ---------------- ModSecurity 3.0.17 Separated Bridge vs Native CRS ----------------
+// ---------------- ModSecurity 3.0.18 Separated Bridge vs Native CRS ----------------
 
 // ModSecBridgeConfig controls directory-level .htaccess ModSecurity bridge ONLY (On | Off | inherit).
 // DetectionOnly is strictly forbidden here per modsec-bridge.md.
@@ -216,6 +229,9 @@ func RenderModSecBridgeBlock(c ModSecBridgeConfig) (string, error) {
 
 // GetModSecBridge returns the persisted directory-level .htaccess bridge state and native OLS CRS status.
 func (s *Service) GetModSecBridge(ctx context.Context, siteID string) (ModSecBridgeConfig, map[string]any, error) {
+	if err := validateSiteID(siteID); err != nil {
+		return ModSecBridgeConfig{Mode: "inherit"}, nil, err
+	}
 	cfg := ModSecBridgeConfig{Mode: "inherit"}
 	if s.store != nil {
 		if raw, ok, err := s.store.GetSetting(ctx, modsecBridgeSettingKey(siteID)); err == nil && ok && raw != "" {
@@ -231,6 +247,11 @@ func (s *Service) GetModSecBridge(ctx context.Context, siteID string) (ModSecBri
 	if s.priv != nil {
 		if res, err := s.priv.Call(ctx, "litehttpd.modsec_native_status", map[string]any{}); err == nil {
 			native = res
+			if native != nil {
+				if _, ok := native["response_body_limit_note"]; !ok {
+					native["response_body_limit_note"] = ModSec3018ResponseBodyLimitNote
+				}
+			}
 		}
 	}
 	return cfg, native, nil
@@ -244,6 +265,9 @@ func (s *Service) SaveModSecBridge(ctx context.Context, siteID string, cfg ModSe
 	if s.priv == nil {
 		return cfg, nil, errors.New("priv helper not connected")
 	}
+	if err := validateSiteID(siteID); err != nil {
+		return cfg, nil, err
+	}
 	norm, err := cfg.NormalizeAndValidate()
 	if err != nil {
 		return cfg, nil, err
@@ -253,12 +277,24 @@ func (s *Service) SaveModSecBridge(ctx context.Context, siteID string, cfg ModSe
 		return norm, nil, err
 	}
 
-	existing, _, err := s.readSiteHtaccess(ctx, siteID)
+	unlock := s.lockSite(siteID)
+	defer unlock()
+
+	existing, exists, err := s.readSiteHtaccess(ctx, siteID)
 	if err != nil {
 		return norm, nil, fmt.Errorf("read existing .htaccess: %w", err)
 	}
 	if HasHtaccessDetectionOnly(existing) {
 		return norm, nil, ErrModSecDetectionOnlyBlocked
+	}
+	key := modsecBridgeSettingKey(siteID)
+	var prevRaw string
+	var prevExisted bool
+	if s.store != nil {
+		prevRaw, prevExisted, err = s.store.GetSetting(ctx, key)
+		if err != nil {
+			return norm, nil, fmt.Errorf("load modsec bridge setting: %w", err)
+		}
 	}
 	merged, err := mergeDelimitedBlock(existing, modsecBlockStart, modsecBlockEnd, block)
 	if err != nil {
@@ -269,20 +305,22 @@ func (s *Service) SaveModSecBridge(ctx context.Context, siteID string, cfg ModSe
 	}
 
 	res, err := s.priv.Call(ctx, "litehttpd.htaccess_update", map[string]any{
-		"site":    siteID,
-		"content": merged,
-		"strict":  true,
+		"site":            siteID,
+		"content":         merged,
+		"strict":          true,
+		"expected_sha256": htaccessExpectedSHA(existing, exists),
 	})
 	if err != nil {
-		if strings.Contains(err.Error(), "rejected") {
-			return norm, nil, fmt.Errorf("%w: %v", ErrAuditRejected, err)
-		}
-		return norm, nil, fmt.Errorf("apply modsec bridge .htaccess: %w", err)
+		return norm, nil, wrapPrivMutationErr("apply modsec bridge .htaccess", err)
 	}
 	if s.store != nil {
-		b, _ := json.Marshal(norm)
-		if err := s.store.SetSetting(ctx, modsecBridgeSettingKey(siteID), string(b)); err != nil {
-			return norm, res, fmt.Errorf("persist modsec bridge setting: %w", err)
+		b, err := json.Marshal(norm)
+		if err != nil {
+			_ = s.rollbackHtaccess(ctx, siteID, existing, exists, merged, res)
+			return norm, nil, fmt.Errorf("marshal modsec bridge setting: %w", err)
+		}
+		if err := s.persistSettingCASOrRollback(ctx, siteID, key, "modsec bridge", prevRaw, prevExisted, string(b), existing, exists, merged, res); err != nil {
+			return norm, nil, err
 		}
 	}
 	if resignErr := s.autoResignIfActive(ctx, siteID, actor, ip); resignErr != nil {
@@ -306,7 +344,16 @@ func (s *Service) GetModSecNativeStatus(ctx context.Context) (map[string]any, er
 	if s.priv == nil {
 		return nil, errors.New("priv helper not connected")
 	}
-	return s.priv.Call(ctx, "litehttpd.modsec_native_status", map[string]any{})
+	res, err := s.priv.Call(ctx, "litehttpd.modsec_native_status", map[string]any{})
+	if err != nil {
+		return nil, err
+	}
+	if res != nil {
+		if _, ok := res["response_body_limit_note"]; !ok {
+			res["response_body_limit_note"] = ModSec3018ResponseBodyLimitNote
+		}
+	}
+	return res, nil
 }
 
 // ---------------- AIPolicy + VerifiedBot + AIPolicyVerify ----------------
@@ -577,6 +624,9 @@ func (s *Service) UpdateVerifiedBotsBundle(ctx context.Context, actor, ip string
 
 // GetAIPolicy returns the site's persisted AIPolicy + VerifiedBot configuration and rendered block.
 func (s *Service) GetAIPolicy(ctx context.Context, siteID string) (AIPolicyConfig, string, error) {
+	if err := validateSiteID(siteID); err != nil {
+		return DefaultAIPolicy(), "", err
+	}
 	cfg := DefaultAIPolicy()
 	if s.store != nil {
 		if raw, ok, err := s.store.GetSetting(ctx, aiPolicySettingKey(siteID)); err == nil && ok && raw != "" {
@@ -597,13 +647,16 @@ func (s *Service) GetAIPolicy(ctx context.Context, siteID string) (AIPolicyConfi
 
 // SaveAIPolicy validates, enforces verified-bots.conf preflight when VerifiedBot/AIPolicyVerify
 // is active (preventing fail-closed HTTP 500), merges top-level .htaccess block, validates via
-// litehttpd-audit --strict, persists state, and audits.
+// litehttpd-audit --strict, persists state via CAS, and audits.
 func (s *Service) SaveAIPolicy(ctx context.Context, siteID string, cfg AIPolicyConfig, actor, ip string) (AIPolicyConfig, map[string]any, error) {
 	if err := s.requireAdvancedEnabled(ctx); err != nil {
 		return cfg, nil, err
 	}
 	if s.priv == nil {
 		return cfg, nil, errors.New("priv helper not connected")
+	}
+	if err := validateSiteID(siteID); err != nil {
+		return cfg, nil, err
 	}
 	norm, err := cfg.NormalizeAndValidate()
 	if err != nil {
@@ -627,12 +680,24 @@ func (s *Service) SaveAIPolicy(ctx context.Context, siteID string, cfg AIPolicyC
 		return norm, nil, err
 	}
 
-	existing, _, err := s.readSiteHtaccess(ctx, siteID)
+	unlock := s.lockSite(siteID)
+	defer unlock()
+
+	existing, exists, err := s.readSiteHtaccess(ctx, siteID)
 	if err != nil {
 		return norm, nil, fmt.Errorf("read existing .htaccess before AIPolicy merge: %w", err)
 	}
 	if HasHtaccessDetectionOnly(existing) {
 		return norm, nil, ErrModSecDetectionOnlyBlocked
+	}
+	key := aiPolicySettingKey(siteID)
+	var prevRaw string
+	var prevExisted bool
+	if s.store != nil {
+		prevRaw, prevExisted, err = s.store.GetSetting(ctx, key)
+		if err != nil {
+			return norm, nil, fmt.Errorf("load ai_policy setting: %w", err)
+		}
 	}
 	merged, err := mergeDelimitedBlock(existing, aiPolicyBlockStart, aiPolicyBlockEnd, block)
 	if err != nil {
@@ -643,20 +708,22 @@ func (s *Service) SaveAIPolicy(ctx context.Context, siteID string, cfg AIPolicyC
 	}
 
 	res, err := s.priv.Call(ctx, "litehttpd.htaccess_update", map[string]any{
-		"site":    siteID,
-		"content": merged,
-		"strict":  true,
+		"site":            siteID,
+		"content":         merged,
+		"strict":          true,
+		"expected_sha256": htaccessExpectedSHA(existing, exists),
 	})
 	if err != nil {
-		if strings.Contains(err.Error(), "rejected") {
-			return norm, nil, fmt.Errorf("%w: %v", ErrAuditRejected, err)
-		}
-		return norm, nil, fmt.Errorf("apply AIPolicy .htaccess: %w", err)
+		return norm, nil, wrapPrivMutationErr("apply AIPolicy .htaccess", err)
 	}
 	if s.store != nil {
-		b, _ := json.Marshal(norm)
-		if err := s.store.SetSetting(ctx, aiPolicySettingKey(siteID), string(b)); err != nil {
-			return norm, res, fmt.Errorf("persist ai_policy setting: %w", err)
+		b, err := json.Marshal(norm)
+		if err != nil {
+			_ = s.rollbackHtaccess(ctx, siteID, existing, exists, merged, res)
+			return norm, nil, fmt.Errorf("marshal ai_policy setting: %w", err)
+		}
+		if err := s.persistSettingCASOrRollback(ctx, siteID, key, "ai_policy", prevRaw, prevExisted, string(b), existing, exists, merged, res); err != nil {
+			return norm, nil, err
 		}
 	}
 	if resignErr := s.autoResignIfActive(ctx, siteID, actor, ip); resignErr != nil {
@@ -691,6 +758,9 @@ func (s *Service) GetPolicyStatus(ctx context.Context, siteID string) (map[strin
 	}
 	args := map[string]any{}
 	if siteID != "" {
+		if err := validateSiteID(siteID); err != nil {
+			return nil, err
+		}
 		args["site"] = siteID
 	}
 	res, err := s.priv.Call(ctx, "litehttpd.policy_status", args)
@@ -768,8 +838,35 @@ type SignSitePolicyRequest struct {
 	GenerateManifest *bool  `json:"generate_manifest,omitempty"` // default true (anti-deletion / anti-rollback)
 }
 
-// SignSitePolicy atomically allocates the next monotonic policy version, signs .htaccess via
-// litehttpd-policy, generates the anti-rollback manifest by default, and persists full metadata.
+func normalizeSignPolicyRequest(req SignSitePolicyRequest) (mode, onErr, exp string, genManifest bool, err error) {
+	mode = strings.ToLower(strings.TrimSpace(req.Mode))
+	if mode == "" {
+		mode = "verify"
+	}
+	if mode != "verify" && mode != "enforce-root" {
+		return "", "", "", false, fmt.Errorf("%w: mode must be verify or enforce-root", ErrInvalidInput)
+	}
+	onErr = strings.ToLower(strings.TrimSpace(req.OnError))
+	if onErr == "" {
+		onErr = "last-known-good"
+	}
+	if onErr != "last-known-good" && onErr != "fail-closed" {
+		return "", "", "", false, fmt.Errorf("%w: on_error must be last-known-good or fail-closed", ErrInvalidInput)
+	}
+	exp = strings.TrimSpace(req.Expires)
+	if exp == "" {
+		exp = "+30d"
+	}
+	genManifest = true
+	if req.GenerateManifest != nil {
+		genManifest = *req.GenerateManifest
+	}
+	return mode, onErr, exp, genManifest, nil
+}
+
+// SignSitePolicy validates inputs, acquires the per-site lock, atomically allocates
+// the next monotonic policy version, signs .htaccess with expected_sha256 CAS via
+// litehttpd-policy, generates the anti-rollback manifest by default, and persists metadata.
 func (s *Service) SignSitePolicy(ctx context.Context, siteID string, req SignSitePolicyRequest, actor, ip string) (store.SitePolicyIntegrity, map[string]any, error) {
 	var rec store.SitePolicyIntegrity
 	if err := s.requireAdvancedEnabled(ctx); err != nil {
@@ -778,28 +875,32 @@ func (s *Service) SignSitePolicy(ctx context.Context, siteID string, req SignSit
 	if s.priv == nil {
 		return rec, nil, errors.New("priv helper not connected")
 	}
-	mode := strings.ToLower(strings.TrimSpace(req.Mode))
-	if mode == "" {
-		mode = "verify"
+	if err := validateSiteID(siteID); err != nil {
+		return rec, nil, err
 	}
-	if mode != "verify" && mode != "enforce-root" {
-		return rec, nil, fmt.Errorf("%w: mode must be verify or enforce-root", ErrInvalidInput)
+	if _, _, _, _, err := normalizeSignPolicyRequest(req); err != nil {
+		return rec, nil, err
 	}
-	onErr := strings.ToLower(strings.TrimSpace(req.OnError))
-	if onErr == "" {
-		onErr = "last-known-good"
+	unlock := s.lockSite(siteID)
+	defer unlock()
+	return s.signSitePolicyLocked(ctx, siteID, req, actor, ip)
+}
+
+func (s *Service) signSitePolicyLocked(ctx context.Context, siteID string, req SignSitePolicyRequest, actor, ip string) (store.SitePolicyIntegrity, map[string]any, error) {
+	var rec store.SitePolicyIntegrity
+	mode, onErr, exp, genManifest, err := normalizeSignPolicyRequest(req)
+	if err != nil {
+		return rec, nil, err
 	}
-	if onErr != "last-known-good" && onErr != "fail-closed" {
-		return rec, nil, fmt.Errorf("%w: on_error must be last-known-good or fail-closed", ErrInvalidInput)
+
+	existing, exists, err := s.readSiteHtaccess(ctx, siteID)
+	if err != nil {
+		return rec, nil, fmt.Errorf("read existing .htaccess before policy sign: %w", err)
 	}
-	exp := strings.TrimSpace(req.Expires)
-	if exp == "" {
-		exp = "+30d"
+	if !exists {
+		return rec, nil, fmt.Errorf("%w: .htaccess does not exist for site %s", ErrNotFound, siteID)
 	}
-	genManifest := true
-	if req.GenerateManifest != nil {
-		genManifest = *req.GenerateManifest
-	}
+	expectedSHA := htaccessExpectedSHA(existing, exists)
 
 	nextVer := int64(1)
 	if s.store != nil {
@@ -815,9 +916,10 @@ func (s *Service) SignSitePolicy(ctx context.Context, siteID string, req SignSit
 		"version":           nextVer,
 		"expires":           exp,
 		"generate_manifest": genManifest,
+		"expected_sha256":   expectedSHA,
 	})
 	if err != nil {
-		return rec, nil, err
+		return rec, nil, wrapPrivMutationErr("litehttpd.policy_sign", err)
 	}
 
 	manifestPath, _ := res["manifest_path"].(string)
@@ -863,6 +965,7 @@ func (s *Service) SignSitePolicy(ctx context.Context, siteID string, req SignSit
 
 // autoResignIfActive automatically re-signs a site's .htaccess and refreshes its manifest
 // whenever panel-managed rules change while Ed25519 signing is active for the site.
+// Callers MUST already hold s.lockSite(siteID).
 func (s *Service) autoResignIfActive(ctx context.Context, siteID, actor, ip string) error {
 	if s.store == nil || s.priv == nil {
 		return nil
@@ -880,7 +983,7 @@ func (s *Service) autoResignIfActive(ctx context.Context, siteID, actor, ip stri
 		exp = "+30d"
 	}
 	gen := true
-	_, _, err = s.SignSitePolicy(ctx, siteID, SignSitePolicyRequest{
+	_, _, err = s.signSitePolicyLocked(ctx, siteID, SignSitePolicyRequest{
 		Mode:             prev.Mode,
 		OnError:          prev.OnError,
 		Expires:          exp,
@@ -891,6 +994,9 @@ func (s *Service) autoResignIfActive(ctx context.Context, siteID, actor, ip stri
 
 // VerifySitePolicy runs offline Ed25519 verification against the site's .htaccess and manifest.
 func (s *Service) VerifySitePolicy(ctx context.Context, siteID string) (map[string]any, error) {
+	if err := validateSiteID(siteID); err != nil {
+		return nil, err
+	}
 	if s.priv == nil {
 		return nil, errors.New("priv helper not connected")
 	}
@@ -903,6 +1009,11 @@ func (s *Service) UnlockSitePolicy(ctx context.Context, siteID, confirm, actor, 
 	if s.priv == nil {
 		return nil, errors.New("priv helper not connected")
 	}
+	if err := validateSiteID(siteID); err != nil {
+		return nil, err
+	}
+	unlock := s.lockSite(siteID)
+	defer unlock()
 	res, err := s.priv.Call(ctx, "litehttpd.policy_unlock", map[string]any{
 		"site":    siteID,
 		"confirm": confirm,
@@ -960,8 +1071,12 @@ func (s *Service) BanFirewalldTarget(ctx context.Context, target string, ttl int
 	if s.priv == nil {
 		return nil, errors.New("priv helper not connected")
 	}
+	source = strings.TrimSpace(source)
 	if source == "" {
 		source = "manual"
+	}
+	if !validFirewalldSources[source] {
+		return nil, fmt.Errorf("%w: invalid firewalld source %q (valid: manual, bot-challenge, brute-force, rate-limit, ai-policy, waf, worker)", ErrInvalidInput, source)
 	}
 	res, err := s.priv.Call(ctx, "litehttpd.firewalld_ban", map[string]any{
 		"target": target,
@@ -980,6 +1095,95 @@ func (s *Service) BanFirewalldTarget(ctx context.Context, target string, ttl int
 			Target: target,
 			Result: result,
 			Extra:  map[string]any{"ttl": ttl, "source": source},
+		})
+	}
+	return res, err
+}
+
+// GetFirewalldWhitelist returns dynamic allowlist entries via litehttpd-firewalld.
+func (s *Service) GetFirewalldWhitelist(ctx context.Context) (map[string]any, error) {
+	if s.priv == nil {
+		return nil, errors.New("priv helper not connected")
+	}
+	return s.priv.Call(ctx, "litehttpd.firewalld_whitelist", map[string]any{})
+}
+
+// AllowFirewalldTarget adds an IP or canonical CIDR to the dynamic firewalld whitelist.
+func (s *Service) AllowFirewalldTarget(ctx context.Context, target, note string, force bool, actor, ip string) (map[string]any, error) {
+	if err := s.requireAdvancedEnabled(ctx); err != nil {
+		return nil, err
+	}
+	if s.priv == nil {
+		return nil, errors.New("priv helper not connected")
+	}
+	if hasControlRune(target) || len(target) > 64 {
+		return nil, fmt.Errorf("%w: invalid firewalld whitelist target", ErrInvalidInput)
+	}
+	target = strings.TrimSpace(target)
+	if target == "" {
+		return nil, fmt.Errorf("%w: firewalld whitelist target is required", ErrInvalidInput)
+	}
+	if hasControlRune(note) || len(note) > 128 {
+		return nil, fmt.Errorf("%w: whitelist note must be <= 128 bytes with no control characters", ErrInvalidInput)
+	}
+	if strings.ContainsRune(note, ',') {
+		return nil, fmt.Errorf("%w: whitelist note must not contain ','", ErrInvalidInput)
+	}
+	note = strings.TrimSpace(note)
+	args := map[string]any{
+		"target": target,
+	}
+	if note != "" {
+		args["note"] = note
+	}
+	if force {
+		args["force"] = true
+	}
+	res, err := s.priv.Call(ctx, "litehttpd.firewalld_allow", args)
+	result := "success"
+	if err != nil {
+		result = "failed"
+	}
+	if s.audit != nil {
+		_ = s.audit.Write(ctx, audit.Event{
+			User:   actor,
+			IP:     ip,
+			Action: "litehttpd.firewalld.allow",
+			Target: target,
+			Result: result,
+			Extra:  map[string]any{"note": note, "force": force},
+		})
+	}
+	return res, err
+}
+
+// UnallowFirewalldTarget removes an IP or canonical CIDR from the dynamic firewalld whitelist.
+func (s *Service) UnallowFirewalldTarget(ctx context.Context, target, actor, ip string) (map[string]any, error) {
+	if err := s.requireAdvancedEnabled(ctx); err != nil {
+		return nil, err
+	}
+	if s.priv == nil {
+		return nil, errors.New("priv helper not connected")
+	}
+	if hasControlRune(target) || len(target) > 64 {
+		return nil, fmt.Errorf("%w: invalid firewalld whitelist target", ErrInvalidInput)
+	}
+	target = strings.TrimSpace(target)
+	if target == "" {
+		return nil, fmt.Errorf("%w: firewalld whitelist target is required", ErrInvalidInput)
+	}
+	res, err := s.priv.Call(ctx, "litehttpd.firewalld_unallow", map[string]any{"target": target})
+	result := "success"
+	if err != nil {
+		result = "failed"
+	}
+	if s.audit != nil {
+		_ = s.audit.Write(ctx, audit.Event{
+			User:   actor,
+			IP:     ip,
+			Action: "litehttpd.firewalld.unallow",
+			Target: target,
+			Result: result,
 		})
 	}
 	return res, err
@@ -1028,10 +1232,8 @@ func (s *Service) FlushFirewalld(ctx context.Context, source string, all bool, c
 			return nil, fmt.Errorf("%w: specify either all=true or source, not both", ErrInvalidInput)
 		}
 	} else {
-		switch source {
-		case "manual", "bot-challenge", "brute-force", "rate-limit":
-		default:
-			return nil, fmt.Errorf("%w: source is required when all=false (valid: manual, bot-challenge, brute-force, rate-limit)", ErrInvalidInput)
+		if !validFirewalldSources[source] {
+			return nil, fmt.Errorf("%w: source is required when all=false (valid: manual, bot-challenge, brute-force, rate-limit, ai-policy, waf, worker)", ErrInvalidInput)
 		}
 	}
 	args := map[string]any{"all": all}

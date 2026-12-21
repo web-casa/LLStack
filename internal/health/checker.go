@@ -6,17 +6,30 @@ import (
 	"context"
 	"crypto/tls"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/web-casa/llstack-panel/internal/store"
+)
+
+const (
+	StateHealthy   = "healthy"
+	StateDegraded  = "degraded"
+	StateUnhealthy = "unhealthy"
 )
 
 // Status, tek bir sağlık kontrolünün sonucu.
 type Status struct {
 	Name    string `json:"name"`
 	OK      bool   `json:"ok"`
+	State   string `json:"state,omitempty"` // healthy | degraded | unhealthy
 	Message string `json:"message,omitempty"`
 }
 
@@ -29,10 +42,12 @@ type Report struct {
 
 // Checker, sağlık kontrol servisi.
 type Checker struct {
-	st         *store.Store
-	mariaDB    *sql.DB
-	olsAddr    string // OLS WebAdmin adresi (genellikle http://127.0.0.1:7080)
-	httpClient *http.Client
+	st           *store.Store
+	mariaDB      *sql.DB
+	olsAddr      string // OLS WebAdmin adresi (genellikle http://127.0.0.1:7080)
+	httpClient   *http.Client
+	olsProbe     func(ctx context.Context) Status
+	lshttpdAlive func() bool
 }
 
 // NewChecker creates a health Checker with a reusable pooled HTTP client (TLS verification enabled by default).
@@ -53,7 +68,15 @@ func NewChecker(st *store.Store, mariaDB *sql.DB, olsAddr string) *Checker {
 				TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
 			},
 		},
+		lshttpdAlive: defaultLSHTTPDAlive,
 	}
+}
+
+// SetOLSProbe injects a custom OLS/LiteHTTPD liveness probe (e.g., querying
+// llstack-priv for lshttpd.service state and .rtreport freshness), decoupling
+// health checks from legacy WebAdmin port :7080.
+func (c *Checker) SetOLSProbe(fn func(ctx context.Context) Status) {
+	c.olsProbe = fn
 }
 
 // Run, tüm sağlık kontrollerini çalıştırır ve rapor döndürür.
@@ -102,29 +125,44 @@ func (c *Checker) Run(ctx context.Context) Report {
 
 func (c *Checker) checkDB(ctx context.Context) Status {
 	if err := c.st.Ping(ctx); err != nil {
-		return Status{Name: "sqlite", OK: false, Message: err.Error()}
+		return Status{Name: "sqlite", OK: false, State: StateUnhealthy, Message: err.Error()}
 	}
-	return Status{Name: "sqlite", OK: true}
+	return Status{Name: "sqlite", OK: true, State: StateHealthy}
 }
 
 func (c *Checker) checkMariaDB(ctx context.Context) Status {
 	ctx2, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	if err := c.mariaDB.PingContext(ctx2); err != nil {
-		return Status{Name: "mariadb", OK: false, Message: err.Error()}
+		return Status{Name: "mariadb", OK: false, State: StateUnhealthy, Message: err.Error()}
 	}
-	return Status{Name: "mariadb", OK: true}
+	return Status{Name: "mariadb", OK: true, State: StateHealthy}
 }
 
 func (c *Checker) checkOLS(ctx context.Context) Status {
+	if c.olsProbe != nil {
+		st := c.olsProbe(ctx)
+		if st.Name == "" {
+			st.Name = "ols"
+		}
+		if st.State == "" {
+			if st.OK {
+				st.State = StateHealthy
+			} else {
+				st.State = StateUnhealthy
+			}
+		}
+		return st
+	}
+
 	if c.olsAddr == "" {
-		return Status{Name: "ols", OK: true, Message: "kontrol devre dışı"}
+		return Status{Name: "ols", OK: true, State: StateHealthy, Message: "kontrol devre dışı"}
 	}
 	ctx2, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx2, http.MethodGet, c.olsAddr, nil)
 	if err != nil {
-		return Status{Name: "ols", OK: false, Message: err.Error()}
+		return Status{Name: "ols", OK: false, State: StateUnhealthy, Message: err.Error()}
 	}
 	client := c.httpClient
 	if client == nil {
@@ -132,13 +170,27 @@ func (c *Checker) checkOLS(ctx context.Context) Status {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return Status{Name: "ols", OK: false, Message: err.Error()}
+		if isConnectionRefused(err) {
+			aliveFn := c.lshttpdAlive
+			if aliveFn == nil {
+				aliveFn = defaultLSHTTPDAlive
+			}
+			if aliveFn() {
+				return Status{
+					Name:    "ols",
+					OK:      true,
+					State:   StateDegraded,
+					Message: "WebAdmin probe connection refused (:7080 may be disabled), but local lshttpd appears active",
+				}
+			}
+		}
+		return Status{Name: "ols", OK: false, State: StateUnhealthy, Message: err.Error()}
 	}
 	resp.Body.Close()
 	if resp.StatusCode >= 500 {
-		return Status{Name: "ols", OK: false, Message: fmt.Sprintf("HTTP %d", resp.StatusCode)}
+		return Status{Name: "ols", OK: false, State: StateUnhealthy, Message: fmt.Sprintf("HTTP %d", resp.StatusCode)}
 	}
-	return Status{Name: "ols", OK: true}
+	return Status{Name: "ols", OK: true, State: StateHealthy}
 }
 
 func (c *Checker) checkCerts(ctx context.Context) []Status {
@@ -146,10 +198,10 @@ func (c *Checker) checkCerts(ctx context.Context) []Status {
 	threshold := time.Now().UTC().Add(30 * 24 * time.Hour).Format("2006-01-02T15:04:05.000Z")
 	certs, err := c.st.ListSSLCertsExpiringBefore(ctx, threshold)
 	if err != nil {
-		return []Status{{Name: "ssl_certs", OK: false, Message: err.Error()}}
+		return []Status{{Name: "ssl_certs", OK: false, State: StateUnhealthy, Message: err.Error()}}
 	}
 	if len(certs) == 0 {
-		return []Status{{Name: "ssl_certs", OK: true}}
+		return []Status{{Name: "ssl_certs", OK: true, State: StateHealthy}}
 	}
 	var out []Status
 	for _, cert := range certs {
@@ -160,8 +212,43 @@ func (c *Checker) checkCerts(ctx context.Context) []Status {
 		out = append(out, Status{
 			Name:    "ssl_cert:" + cert.SiteID,
 			OK:      false,
+			State:   StateUnhealthy,
 			Message: fmt.Sprintf("sertifika %s tarihinde sona eriyor", expiry),
 		})
 	}
 	return out
+}
+
+func isConnectionRefused(err error) bool {
+	if err == nil {
+		return false
+	}
+	return errors.Is(err, syscall.ECONNREFUSED) ||
+		strings.Contains(strings.ToLower(err.Error()), "connection refused")
+}
+
+func defaultLSHTTPDAlive() bool {
+	// 1. Check freshness of LiteHTTPD/OLS runtime report.
+	if fi, err := os.Stat("/tmp/lshttpd/.rtreport"); err == nil && !fi.IsDir() {
+		if time.Since(fi.ModTime()) <= 2*time.Minute {
+			return true
+		}
+	}
+	// 2. Fallback: verify lshttpd.pid points to a live lshttpd/openlitespeed/litespeed process.
+	pidBytes, err := os.ReadFile("/tmp/lshttpd/lshttpd.pid")
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(pidBytes)))
+	if err != nil || pid <= 0 {
+		return false
+	}
+	comm, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "comm"))
+	if err != nil {
+		return false
+	}
+	name := strings.ToLower(strings.TrimSpace(string(comm)))
+	return strings.Contains(name, "lshttpd") ||
+		strings.Contains(name, "openlitespeed") ||
+		strings.Contains(name, "litespeed")
 }

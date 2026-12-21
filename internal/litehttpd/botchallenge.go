@@ -21,6 +21,10 @@ var (
 	ErrInvalidInput = errors.New("invalid litehttpd input")
 	// ErrAuditRejected indicates litehttpd-audit --strict rejected the proposed .htaccess.
 	ErrAuditRejected = errors.New("litehttpd-audit rejected .htaccess")
+	// ErrConflict indicates a concurrent modification conflict (CAS mismatch).
+	ErrConflict = errors.New("litehttpd: concurrent modification conflict")
+	// ErrNotFound indicates a requested LiteHTTPD resource does not exist.
+	ErrNotFound = errors.New("litehttpd: resource not found")
 )
 
 // BotChallengeConfig models LiteHTTPD's 5-dimensional BotChallenge & ALTCHA v1 directives.
@@ -30,7 +34,7 @@ type BotChallengeConfig struct {
 	Provider    string `json:"provider"`     // builtin | altcha
 	Difficulty  int    `json:"difficulty"`   // 8..24 bits (default 16)
 	TTL         int    `json:"ttl"`          // >= 60 seconds (default 3600)
-	Preset      string `json:"preset"`       // "" | wp-login | ai-bots
+	Preset      string `json:"preset"`       // "" | wp-login | ai-bots | wp-dynamic
 	FailLimit   int    `json:"fail_limit"`   // 0 = off, else HTTP 401/403/404 burst threshold
 	FailWindow  int    `json:"fail_window"`  // 10..3600 seconds (default 300)
 	ConnLimit   int    `json:"conn_limit"`   // 0 = off, docroot inflight limit
@@ -85,8 +89,8 @@ func (c BotChallengeConfig) NormalizeAndValidate() (BotChallengeConfig, error) {
 	if c.TTL < 60 || c.TTL > 86400*7 {
 		return c, fmt.Errorf("bot_challenge ttl must be 60..604800 (got %d)", c.TTL)
 	}
-	if c.Preset != "" && c.Preset != "wp-login" && c.Preset != "ai-bots" {
-		return c, fmt.Errorf("invalid bot_challenge preset %q (want ''|wp-login|ai-bots)", c.Preset)
+	if c.Preset != "" && c.Preset != "wp-login" && c.Preset != "ai-bots" && c.Preset != "wp-dynamic" {
+		return c, fmt.Errorf("invalid bot_challenge preset %q (want ''|wp-login|ai-bots|wp-dynamic)", c.Preset)
 	}
 	if c.FailLimit < 0 || c.FailLimit > 10000 {
 		return c, fmt.Errorf("bot_challenge fail_limit out of bounds (0..10000)")

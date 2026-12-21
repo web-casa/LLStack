@@ -243,7 +243,10 @@ function createInitialState() {
       shop: [{ id: 1, source: '/old-blog', target: '/blog', code: 301, preserve_query: true }],
     },
     errorPagesBySite: {
-      shop: { '404': '/404.html', '503': '/maintenance.html' },
+      shop: [
+        { status_code: 404, target_path: '/404.html' },
+        { status_code: 503, target_path: '/maintenance.html' },
+      ],
     },
     dirPrivacyBySite: {},
     ipRulesBySite: {},
@@ -436,9 +439,26 @@ function createInitialState() {
       status: 'active',
     },
     m5Flags: {
+      litehttpd_advanced: true,
       web_terminal: false,
       web_terminal_private_network: true,
     },
+    aiPolicyBySite: {},
+    modsecBridgeBySite: {},
+    edgeAuthVersionBySite: {},
+    auditCheckpoints: [
+      {
+        id: 18,
+        anchor_id: 1248,
+        chain_head: '9f2a4c7d8e1b0a3f5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f81e2',
+        chained_entries: 1248,
+        total_entries: 1248,
+        key_version: 'v3',
+        destination: 'local',
+        status: 'local_only',
+        created_at: nowIso(-60),
+      },
+    ],
     driftEvents: [],
     driftAutoRepair: false,
     alertsChannels: [{ id: 1, name: 'Ops Webhook', kind: 'webhook', enabled: true, config: { url: 'https://hooks.acme-demo.test/ops' } }],
@@ -720,7 +740,7 @@ export async function handleDemoFetch(resource, config = {}) {
       if (method === 'PUT') {
         state.hostingBySite[siteId] = { ...state.hostingBySite[siteId], ...body }
       }
-      return jsonResp({ ...state.hostingBySite[siteId], php_version: site.php_version || '8.4' })
+      return jsonResp({ ...state.hostingBySite[siteId], status: site.status || 'active', php_version: site.php_version || '8.4' })
     }
     if ((sub === '/suspend' || sub === '/resume') && method === 'POST') {
       site.status = sub === '/suspend' ? 'suspended' : 'active'
@@ -748,15 +768,7 @@ export async function handleDemoFetch(resource, config = {}) {
     }
     if (sub === '/php/extensions' && method === 'GET') {
       return jsonResp({
-        extensions: [
-          { name: 'opcache', enabled: true },
-          { name: 'redis', enabled: true },
-          { name: 'intl', enabled: true },
-          { name: 'imagick', enabled: true },
-          { name: 'mbstring', enabled: true },
-          { name: 'pdo_mysql', enabled: true },
-          { name: 'pdo_pgsql', enabled: true },
-        ],
+        extensions: ['opcache', 'redis', 'intl', 'imagick', 'mbstring', 'pdo_mysql', 'pdo_pgsql'],
       })
     }
 
@@ -775,9 +787,14 @@ export async function handleDemoFetch(resource, config = {}) {
       return jsonResp({ ok: true })
     }
     if (sub === '/error-pages') {
-      state.errorPagesBySite[siteId] = state.errorPagesBySite[siteId] || { '404': '/404.html', '503': '/maintenance.html' }
-      if (method === 'PUT' && body.pages) state.errorPagesBySite[siteId] = { ...body.pages }
-      return jsonResp({ pages: state.errorPagesBySite[siteId] })
+      state.errorPagesBySite[siteId] = Array.isArray(state.errorPagesBySite[siteId]) ? state.errorPagesBySite[siteId] : []
+      if (method === 'PUT' && Array.isArray(body.pages)) {
+        state.errorPagesBySite[siteId] = body.pages.map((ep) => ({
+          status_code: Number(ep.status_code),
+          target_path: String(ep.target_path || ''),
+        }))
+      }
+      return jsonResp(state.errorPagesBySite[siteId])
     }
     for (const [key, store] of [
       ['/dir-privacy', state.dirPrivacyBySite],
@@ -787,11 +804,34 @@ export async function handleDemoFetch(resource, config = {}) {
       if (sub === key) {
         store[siteId] = store[siteId] || []
         if (method === 'POST') {
-          const item = { id: Date.now(), ...body }
+          const extra = key === '/proxies'
+            ? {
+                profile: body.profile || 'custom',
+                streaming: Boolean(body.streaming),
+                init_timeout: Number(body.init_timeout) || 60,
+                strip_prefix: Boolean(body.strip_prefix),
+                backends_json: JSON.stringify(Array.isArray(body.backends) ? body.backends : []),
+                enabled: body.enabled !== false,
+              }
+            : {}
+          const item = { id: Date.now(), ...body, ...extra }
           store[siteId].push(item)
           return jsonResp(item, 201)
         }
         return jsonResp(store[siteId])
+      }
+      if (key === '/proxies' && sub.startsWith('/proxies/') && method === 'PUT') {
+        const id = Number(sub.split('/').pop())
+        store[siteId] = store[siteId] || []
+        const idx = store[siteId].findIndex((i) => i.id === id)
+        if (idx < 0) return jsonResp({ error: 'proxy rule not found' }, 404)
+        const updated = {
+          ...store[siteId][idx],
+          ...body,
+          backends_json: JSON.stringify(Array.isArray(body.backends) ? body.backends : []),
+        }
+        store[siteId][idx] = updated
+        return jsonResp(updated)
       }
       if (sub.startsWith(`${key}/`) && method === 'DELETE') {
         const id = Number(sub.split('/').pop())
@@ -921,6 +961,44 @@ export async function handleDemoFetch(resource, config = {}) {
     if (sub === '/ssl/precheck' && method === 'GET') {
       return jsonResp({ checks: [{ domain: site.name, resolved: true, ips: ['203.0.113.42'] }] })
     }
+    if (sub === '/ssl/diagnose' && method === 'POST') {
+      return jsonResp({
+        domain: site.name,
+        checked_at: nowIso(),
+        disk_cert: {
+          exists: true,
+          subject: `CN=${site.name}`,
+          issuer: "CN=E6, O=Let's Encrypt, C=US",
+          sans: [site.name, `www.${site.name}`],
+          not_before: nowIso(-14400),
+          not_after: nowIso(115200),
+          days_remaining: 80,
+          sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+        },
+        local_handshake: {
+          target_addr: '127.0.0.1:443',
+          pqc_enabled: true,
+          pqc_curve: 'X25519MLKEM768',
+          classic_fallback_ok: true,
+          classic_curve: 'X25519',
+          tls_version: 'TLS 1.3',
+          observed_subject: `CN=${site.name}`,
+          observed_issuer: "CN=E6, O=Let's Encrypt, C=US",
+          observed_sans: [site.name, `www.${site.name}`],
+          observed_not_after: nowIso(115200),
+          observed_sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+          chain_verified: true,
+          disk_matches_live: true,
+        },
+        public_dns: {
+          resolved: true,
+          ips: ['203.0.113.42', '104.21.48.9'],
+          note: 'DNS-only lookup; no connection is made to public IPs. Different IPs are normal when behind a CDN.',
+        },
+        summary: 'Healthy (TLS 1.3 + PQC X25519MLKEM768)',
+        warnings: [],
+      })
+    }
     if ((sub === '/ssl/letsencrypt' || sub === '/ssl/renew' || sub === '/ssl/custom') && method === 'POST') {
       state.ssl[siteId] = { enabled: true, domain: site.name, issuer: sub === '/ssl/custom' ? 'Custom Certificate' : "Let's Encrypt E6 (ECDSA P-256)", not_before: nowIso(), not_after: nowIso(129600), auto_renew: sub !== '/ssl/custom' }
       return jsonResp(state.ssl[siteId])
@@ -995,45 +1073,230 @@ export async function handleDemoFetch(resource, config = {}) {
     if (sub === '/litehttpd/audit' && method === 'POST') {
       return jsonResp({
         passed: true,
-        job_id: 'audit_demo_20261217',
-        summary: { files_scanned: 2, supported: 14, partial: 0, unsupported: 0 },
-        findings: [],
-        report: { engine: 'LiteHTTPD 2.0', strict: Boolean(body.strict), files_scanned: 2, supported: 14, partial: 0, unsupported: 0, status: 'PASS' },
+        job_id: 'audit_demo_20261221',
+        report: {
+          engine: 'LiteHTTPD 3.4.1',
+          strict: Boolean(body.strict),
+          summary: { files_scanned: 2, supported: 14, partial: 0, unsupported: 0 },
+          files: [],
+          status: 'PASS',
+        },
       })
     }
     if (sub === '/litehttpd/explain' && method === 'POST') {
       return jsonResp({
-        matched: true,
-        uri: body.uri || '/wp-admin/',
-        method: body.method || 'GET',
-        final_action: 'PASS -> lsphp84 (www-shop)',
-        steps: [
-          { stage: '1. VirtualHost Match', result: `${site.name} (TLS 1.3 + HTTP/3)` },
-          { stage: '2. .htaccess RewriteCond', result: 'REQUEST_FILENAME !-f matched' },
-          { stage: '3. FilesMatch Guard', result: 'Protected secrets (.env, wp-config.php) untouched' },
-          { stage: '4. BotChallenge & WAF', result: 'Verified clean request -> forward to lsphp84' },
-        ],
+        exit_code: 0,
+        result: {
+          matched: true,
+          uri: body.uri || '/wp-admin/',
+          method: body.method || 'GET',
+          used_auth_file: Boolean(body.auth_header),
+          custom_headers: body.headers || [],
+          use_bot_bundle: Boolean(body.use_bot_bundle),
+          final_action: 'PASS -> lsphp85 (www-shop)',
+          parity_annotations: [
+            {
+              code: 'APACHE-PARITY-001',
+              title: 'Header evaluation order',
+              message: 'LiteHTTPD evaluates EdgeApiKey / EdgeJwtVerify before RewriteRule dispatch, whereas Apache checks auth modules in separate request phases.',
+            },
+            {
+              code: 'APACHE-PARITY-002',
+              title: 'SecRuleEngine DetectionOnly',
+              message: 'In LiteHTTPD .htaccess bridge mode, DetectionOnly is rejected by strict audit; configure observation mode natively in OLS.',
+            },
+          ],
+          steps: [
+            { stage: '1. VirtualHost Match', result: `${site.name} (TLS 1.3 + PQC X25519MLKEM768 + HTTP/3)` },
+            { stage: '2. .htaccess RewriteCond', result: 'REQUEST_FILENAME !-f matched' },
+            { stage: '3. FilesMatch Guard', result: 'Protected secrets (.env, wp-config.php) untouched' },
+            { stage: '4. BotChallenge & EdgeAuth', result: 'Verified clean request -> forward to lsphp85' },
+          ],
+        },
       })
     }
     if (sub === '/litehttpd/bot-challenge') {
-      const cur = state.botChallengeBySite[siteId] || { enabled: true, mode: 'adaptive', difficulty: 'medium', cookie_ttl: 1800, exempt_verified_bots: true, exempt_ua: '' }
+      const cur = state.botChallengeBySite[siteId] || {
+        enabled: true,
+        mode: 'on-demand',
+        provider: 'altcha',
+        difficulty: 16,
+        ttl: 3600,
+        preset: 'wp-dynamic',
+        fail_limit: 12,
+        fail_window: 300,
+        conn_limit: 0,
+        max_tries: 5,
+        block_ttl: 600,
+        action: 'challenge',
+        escalate: 'none',
+        debug_header: false,
+        exempt_ua: '',
+      }
       if (method === 'PUT') {
         state.botChallengeBySite[siteId] = { ...cur, ...body }
       }
       const cfg = state.botChallengeBySite[siteId] || cur
       return jsonResp({
         config: cfg,
-        rendered_block: `# Generated by LLStack\nBotChallenge ${cfg.enabled ? 'on' : 'off'}\nBotChallengeMode ${cfg.mode}\nBotChallengeDifficulty ${cfg.difficulty}\n`,
+        rendered_block: `# BEGIN LLStack BotChallenge\nBotChallenge ${cfg.enabled ? 'On' : 'Off'}\nBotChallengeMode ${cfg.mode}\nBotChallengeProvider ${cfg.provider}\nBotChallengeDifficulty ${cfg.difficulty}\n${cfg.preset ? `BotChallengePreset ${cfg.preset}\n` : ''}# END LLStack BotChallenge\n`,
       })
     }
+    if (sub === '/litehttpd/edge-auth') {
+      state.edgeAuthBySite = state.edgeAuthBySite || {}
+      state.edgeAuthVersionBySite = state.edgeAuthVersionBySite || {}
+      if (!state.edgeAuthVersionBySite[siteId]) state.edgeAuthVersionBySite[siteId] = 1
+      const cur = state.edgeAuthBySite[siteId] || {
+        enabled: true,
+        api_key_header: 'X-API-Key',
+        api_keys: [
+          {
+            id: 'k_demo01',
+            label: 'partner-sync',
+            sha256: '4f3c2b1a0987654321fedcba0123456789abcdef0123456789abcdef4f3c2b1a',
+            rate_count: 120,
+            rate_window: 60,
+            created_at: nowIso(-1440),
+          },
+        ],
+        jwt_rules: [
+          {
+            id: 'jwt_ed_1',
+            mode: 'eddsa',
+            eddsa_pub_key: '11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo',
+            issuer: 'https://auth.acme-demo.test',
+            audience: site.name,
+            leeway: 30,
+          },
+        ],
+      }
+      if (method === 'PUT') {
+        if (
+          body.expected_version !== undefined &&
+          body.expected_version !== null &&
+          body.expected_version !== '' &&
+          Number(body.expected_version) !== state.edgeAuthVersionBySite[siteId]
+        ) {
+          return jsonResp({ error: 'edge-auth version conflict' }, 409)
+        }
+        state.edgeAuthBySite[siteId] = {
+          enabled: Boolean(body.enabled),
+          api_key_header: body.api_key_header || '',
+          api_keys: Array.isArray(body.api_keys) ? body.api_keys : [],
+          jwt_rules: Array.isArray(body.jwt_rules) ? body.jwt_rules : [],
+        }
+        state.edgeAuthVersionBySite[siteId] += 1
+      }
+      const cfg = state.edgeAuthBySite[siteId] || cur
+      const lines = []
+      if (cfg.enabled && (cfg.api_key_header || cfg.api_keys.length || cfg.jwt_rules.length)) {
+        lines.push('# BEGIN LLStack EdgeAuth')
+        if (cfg.api_key_header) lines.push(`EdgeApiKeyHeader ${cfg.api_key_header}`)
+        for (const k of cfg.api_keys) {
+          lines.push(`EdgeApiKey sha256:${k.sha256}${k.label ? ` label=${k.label}` : ''}${k.rate_count > 0 ? ` rate=${k.rate_count}/${k.rate_window}s` : ''}`)
+        }
+        for (const r of cfg.jwt_rules) {
+          lines.push(`EdgeJwtVerify ${r.mode === 'eddsa' ? `eddsa:pub:${r.eddsa_pub_key}` : `hs256:file:/etc/litehttpd/edge-jwt/${siteId}-${r.hs256_secret_id}.key`}${r.issuer ? ` iss=${r.issuer}` : ''}${r.audience ? ` aud=${r.audience}` : ''}${r.leeway ? ` leeway=${r.leeway}` : ''}`)
+        }
+        lines.push('# END LLStack EdgeAuth')
+      }
+      return jsonResp({ version: state.edgeAuthVersionBySite[siteId], config: cfg, rendered_block: lines.join('\n') })
+    }
+    if (sub === '/litehttpd/edge-auth/keys' && method === 'POST') {
+      state.edgeAuthBySite = state.edgeAuthBySite || {}
+      state.edgeAuthVersionBySite = state.edgeAuthVersionBySite || {}
+      if (!state.edgeAuthVersionBySite[siteId]) state.edgeAuthVersionBySite[siteId] = 1
+      const cur = state.edgeAuthBySite[siteId] || { enabled: true, api_key_header: 'X-API-Key', api_keys: [], jwt_rules: [] }
+      const plaintext = `lhtk_${sha256Hex(`${Date.now()}:${Math.random()}`)}`
+      const entry = {
+        id: `k_${Date.now().toString(16)}`,
+        label: body.label || '',
+        sha256: sha256Hex(plaintext),
+        rate_count: Number(body.rate_count) || 0,
+        rate_window: Number(body.rate_count) > 0 ? Number(body.rate_window) || 60 : 0,
+        created_at: nowIso(),
+      }
+      cur.api_keys = [...(cur.api_keys || []), entry]
+      state.edgeAuthBySite[siteId] = cur
+      state.edgeAuthVersionBySite[siteId] += 1
+      return jsonResp({ version: state.edgeAuthVersionBySite[siteId], entry, plaintext_key: plaintext, config: cur, rendered_block: `# BEGIN LLStack EdgeAuth\nEdgeApiKey sha256:${entry.sha256}\n# END LLStack EdgeAuth` }, 201)
+    }
+    if (sub.startsWith('/litehttpd/edge-auth/keys/') && method === 'DELETE') {
+      const keyId = decodeURIComponent(sub.split('/').pop())
+      state.edgeAuthBySite = state.edgeAuthBySite || {}
+      state.edgeAuthVersionBySite = state.edgeAuthVersionBySite || {}
+      if (!state.edgeAuthVersionBySite[siteId]) state.edgeAuthVersionBySite[siteId] = 1
+      const cur = state.edgeAuthBySite[siteId] || { enabled: false, api_key_header: '', api_keys: [], jwt_rules: [] }
+      cur.api_keys = (cur.api_keys || []).filter((k) => k.id !== keyId)
+      state.edgeAuthBySite[siteId] = cur
+      state.edgeAuthVersionBySite[siteId] += 1
+      return jsonResp({ version: state.edgeAuthVersionBySite[siteId], config: cur, rendered_block: '' })
+    }
+    if (sub === '/litehttpd/edge-auth/jwt-secrets' && method === 'POST') {
+      return jsonResp({ ok: true, site: siteId, secret_id: body.secret_id, path: `/etc/litehttpd/edge-jwt/${siteId}-${body.secret_id}.key` })
+    }
+    if (sub.startsWith('/litehttpd/edge-auth/jwt-secrets/') && method === 'DELETE') {
+      return jsonResp({ ok: true, deleted: true })
+    }
+    if (sub === '/litehttpd/esi-security') {
+      state.esiSecurityBySite = state.esiSecurityBySite || {}
+      const cur = state.esiSecurityBySite[siteId] || {
+        enabled: false,
+        esi_enable: false,
+        require_response_header: true,
+        include_allow_prefix: '/esi/',
+      }
+      if (method === 'PUT') {
+        state.esiSecurityBySite[siteId] = {
+          enabled: Boolean(body.enabled),
+          esi_enable: Boolean(body.esi_enable),
+          require_response_header: Boolean(body.require_response_header),
+          include_allow_prefix: body.include_allow_prefix || '',
+        }
+      }
+      const cfg = state.esiSecurityBySite[siteId] || cur
+      const rendered = cfg.enabled
+        ? `# BEGIN LLStack ESISecurity\nEsiEnable ${cfg.esi_enable ? 'On' : 'Off'}\nEsiRequireResponseHeader ${cfg.require_response_header ? 'On' : 'Off'}\nEsiIncludeAllowPrefix ${cfg.include_allow_prefix || 'Off'}\n# END LLStack ESISecurity`
+        : ''
+      return jsonResp({ config: cfg, rendered_block: rendered })
+    }
     if (sub === '/litehttpd/ai-policy') {
-      return jsonResp({ enabled: true, block_training_crawlers: true, allow_search_bots: true, signed: true, key_version: 'v3' })
+      state.aiPolicyBySite = state.aiPolicyBySite || {}
+      const cur = state.aiPolicyBySite[siteId] || {
+        enabled: true,
+        search_action: 'allow',
+        ai_train_action: 'deny',
+        ai_input_action: 'allow',
+        signal_header: true,
+        license_url: '',
+        verified_bot: false,
+        nonce_replay: false,
+        max_window: 300,
+        verify_mode: 'spoof-deny',
+        sig_policy: 'strict',
+      }
+      if (method === 'PUT') {
+        state.aiPolicyBySite[siteId] = { ...cur, ...body }
+      }
+      const cfg = state.aiPolicyBySite[siteId] || cur
+      const rendered = cfg.enabled
+        ? `# BEGIN LLStack AIPolicy\nAIPolicy search=${cfg.search_action} ai-train=${cfg.ai_train_action} ai-input=${cfg.ai_input_action}\nAIPolicySignal ${cfg.signal_header ? 'On' : 'Off'}\nAIPolicyVerify ${cfg.verify_mode}\nVerifiedBotSigPolicy ${cfg.sig_policy}\n# END LLStack AIPolicy`
+        : ''
+      return jsonResp({ config: cfg, rendered_block: rendered })
     }
     if (sub === '/litehttpd/modsec-bridge') {
-      return jsonResp({ enabled: true, mode: 'On', ruleset: 'OWASP CRS 4.x', blocked_24h: 19 })
+      state.modsecBridgeBySite = state.modsecBridgeBySite || {}
+      if (method === 'PUT') {
+        state.modsecBridgeBySite[siteId] = { mode: body.mode || 'inherit' }
+      }
+      const bridge = state.modsecBridgeBySite[siteId] || { mode: 'inherit' }
+      return jsonResp({ bridge, native: { module_installed: true, module_path: '/usr/local/lsws/modules/mod_security.so', crs_installed: true, crs_path: '/etc/litehttpd/crs', module_configured: true } })
+    }
+    if (sub === '/litehttpd/policy/verify' && method === 'POST') {
+      return jsonResp({ ok: true, signed: true, verified: true, exit_code: 0, key_version: 'v3' })
     }
     if (sub.startsWith('/litehttpd/policy/') && method === 'POST') {
-      return jsonResp({ ok: true, signed: true, verified: true, key_version: 'v3' })
+      return jsonResp({ ok: true, signed: true, verified: true, exit_code: 0, key_version: 'v3' })
     }
 
     // WordPress Toolkit
@@ -1189,24 +1452,48 @@ export async function handleDemoFetch(resource, config = {}) {
   if (rawPath === '/upgrade/status' && method === 'GET') return jsonResp({ current_version: '2.0.0', channel: 'stable', selinux_policy_version: '2.0.0-1.el10', last_checked_at: nowIso(-30) })
   if (rawPath === '/upgrade/check') return jsonResp({ current_version: '2.0.0', latest_version: '2.0.0', up_to_date: true })
 
-  if (rawPath === '/audit/verify' && method === 'GET') return jsonResp({ valid: true, total_events: 1248, broken_links: 0, latest_checkpoint: '#18 (Ed25519 Verified)' })
-  if (rawPath === '/audit/checkpoint' && method === 'POST') return jsonResp({ ok: true, id: 19 })
+  if (rawPath === '/audit/verify' && method === 'GET') {
+    return jsonResp({
+      valid: true,
+      total_entries: 1248,
+      chained_entries: 1248,
+      head_hash: '9f2a4c7d8e1b0a3f5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f81e2',
+      broken_at_id: 0,
+      detail: '',
+    })
+  }
+  if (rawPath === '/audit/checkpoint' && method === 'POST') {
+    const nextId = (state.auditCheckpoints[0]?.id || 18) + 1
+    const cp = {
+      id: nextId,
+      anchor_id: 1248,
+      chain_head: '9f2a4c7d8e1b0a3f5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f81e2',
+      chained_entries: 1248,
+      total_entries: 1248,
+      key_version: 'v3',
+      destination: body.destination || 'local',
+      status: body.destination && body.destination !== 'local' ? 'pushed' : 'local_only',
+      created_at: nowIso(),
+    }
+    state.auditCheckpoints.unshift(cp)
+    return jsonResp({ ok: true, id: nextId, checkpoint: cp })
+  }
   if (rawPath === '/audit/logs' && method === 'GET') {
     return jsonResp([
-      { id: 1248, actor: 'admin', action: 'backup.rehearse', target: 'shop', status: 'ok', created_at: nowIso(-12) },
-      { id: 1247, actor: 'mcp:claude-code', action: 'site.php.switch', target: 'api', status: 'ok', created_at: nowIso(-48) },
-      { id: 1246, actor: 'admin', action: 'litehttpd.policy.sign', target: 'shop', status: 'ok', created_at: nowIso(-115) },
-      { id: 1245, actor: 'admin', action: 'auth.login', target: 'altcha_pow_tier0', status: 'ok', created_at: nowIso(-140) },
+      { id: 1248, timestamp: nowIso(-12), user: 'admin', action: 'backup.rehearse', target: 'shop', entry_hash: 'a1b2c3d4e5f678901234567890abcdef', result: 'ok' },
+      { id: 1247, timestamp: nowIso(-48), user: 'mcp:claude-code', action: 'site.php.switch', target: 'api', entry_hash: 'b2c3d4e5f678901234567890abcdef12', result: 'ok' },
+      { id: 1246, timestamp: nowIso(-115), user: 'admin', action: 'litehttpd.policy.sign', target: 'shop', entry_hash: 'c3d4e5f678901234567890abcdef1234', result: 'ok' },
+      { id: 1245, timestamp: nowIso(-140), user: 'admin', action: 'auth.login', target: 'altcha_pow_tier0', entry_hash: 'd4e5f678901234567890abcdef123456', result: 'ok' },
     ])
   }
   if (rawPath === '/audit/checkpoints' && method === 'GET') {
-    return jsonResp([{ id: 18, seq_end: 1248, root_hash: 'sha256:9f2a4c...81e2', signer: 'ed25519:v3', created_at: nowIso(-60) }])
+    return jsonResp({ checkpoints: state.auditCheckpoints })
   }
   if (rawPath === '/jobs' && method === 'GET') {
     return jsonResp([
-      { id: 'job_914', kind: 'backup.rehearse.l2', site_id: 'shop', state: 'completed', duration_ms: 1681, created_at: nowIso(-12) },
-      { id: 'job_913', kind: 'litehttpd.audit', site_id: 'shop', state: 'completed', duration_ms: 84, created_at: nowIso(-45) },
-      { id: 'job_912', kind: 'ssl.renew.check', site_id: 'api', state: 'completed', duration_ms: 312, created_at: nowIso(-240) },
+      { id: 'job_914', kind: 'backup.rehearse.l2', target: 'shop', status: 'succeeded', started_at: nowIso(-12), updated_at: nowIso(-12), created_at: nowIso(-12), error: '' },
+      { id: 'job_913', kind: 'litehttpd.audit', target: 'shop', status: 'succeeded', started_at: nowIso(-45), updated_at: nowIso(-45), created_at: nowIso(-45), error: '' },
+      { id: 'job_912', kind: 'ssl.renew.check', target: 'api', status: 'succeeded', started_at: nowIso(-240), updated_at: nowIso(-240), created_at: nowIso(-240), error: '' },
     ])
   }
 
@@ -1279,13 +1566,22 @@ export async function handleDemoFetch(resource, config = {}) {
     return jsonResp({ ok: true, target_path: `/etc/llstack/tuned-${snap.service}.conf`, snapshot_id: snap.id })
   }
 
-  // M5 Feature Flags & Terminal (exact Terminal.vue contract)
+  // M5 Feature Flags & Terminal (exact Terminal.vue + LiteHttpdAdvancedSecurity.vue contract)
   if (rawPath === '/features/m5') {
     if (method === 'PUT') {
+      if (body.litehttpd_advanced !== undefined) state.m5Flags.litehttpd_advanced = Boolean(body.litehttpd_advanced)
       if (body.web_terminal !== undefined) state.m5Flags.web_terminal = Boolean(body.web_terminal)
       if (body.web_terminal_private_network !== undefined) state.m5Flags.web_terminal_private_network = Boolean(body.web_terminal_private_network)
     }
-    return jsonResp(state.m5Flags)
+    return jsonResp({
+      ...state.m5Flags,
+      web_terminal_active_sessions: 0,
+      experimental_badges: {
+        modsec_native_crs: 'experimental',
+        litehttpd_advanced: 'opt-in',
+        web_terminal: 'opt-in-default-off',
+      },
+    })
   }
   if (rawPath === '/terminal/sessions' && method === 'GET') return jsonResp({ sessions: [] })
 
@@ -1336,19 +1632,252 @@ export async function handleDemoFetch(resource, config = {}) {
     return jsonResp(state.settings)
   }
   if (rawPath === '/ssl/acme-account/rotate' && method === 'POST') return jsonResp({ ok: true })
+  if (rawPath === '/litehttpd/capabilities') {
+    return jsonResp({
+      ols_version: 'LiteHTTPD 3.4.1 (OpenLiteSpeed 1.8.4)',
+      cli_version: '3.4.1',
+      worker_identity: {
+        master_user: 'nobody',
+        worker_user: 'lswrkr',
+        worker_group: 'nogroup',
+        worker_vault: false,
+      },
+      shm_status: 'ok',
+      shm_feature_flags: 31,
+      shm_features: ['cl6', 'cl7', 'cl8', 'cl9', 'cl10'],
+      zstd_configured: true,
+      pqc_symbol_present: true,
+      rtreport_available: true,
+      rtreport_status: 'ok',
+      litehttpd_admin_conflict: 'none',
+      features: {
+        cl6: true,
+        cl7: true,
+        cl8: true,
+        cl9: true,
+        cl10: true,
+        policy_epoch_bump: true,
+        worker_vault: false,
+        ols_audit: true,
+        explain_auth_file: true,
+        explain_headers: true,
+        explain_bot_bundle: true,
+        firewalld_whitelist: true,
+        edge_jwt_key_sync: true,
+        global_mod_config: true,
+      },
+    })
+  }
+  if (rawPath === '/litehttpd/ols-audit' && method === 'POST') {
+    return jsonResp({
+      ols_config: '/usr/local/lsws/conf/httpd_config.conf',
+      wp_sites: body.wp_site_ids || [],
+      exit_code: 2,
+      report: {
+        findings: [
+          {
+            rule_id: 'LHT-OLS-002',
+            severity: 'warn',
+            file: '/usr/local/lsws/conf/httpd_config.conf',
+            line: 48,
+            message: 'HTAccessStatCacheTTL is not explicitly set; default 500ms applies.',
+            remediation: 'Set HTAccessStatCacheTTL 1000 in Global Module Config for busy multi-tenant hosts.',
+          },
+          {
+            rule_id: 'LHT-OLS-005',
+            severity: 'info',
+            file: '/usr/local/lsws/conf/httpd_config.conf',
+            line: 112,
+            message: 'ModSecurity 3.0.18 default SecResponseBodyLimit is 512 KiB with Reject action.',
+            remediation: 'Review large JSON/HTML endpoints and tune SecResponseBodyLimit natively if needed.',
+          },
+          {
+            rule_id: 'LHT-WP-001',
+            severity: 'ok',
+            file: '/home/shop/public_html/.htaccess',
+            line: 1,
+            message: 'WordPress dynamic protection preset (wp-dynamic) exempts wp-cron.php and WooCommerce webhooks.',
+            remediation: 'No action required.',
+          },
+        ],
+      },
+    })
+  }
+  if (rawPath === '/litehttpd/global-config') {
+    if (!state.globalModConfig) {
+      state.globalModConfig = {
+        sha256: 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90',
+        config: {
+          enabled: '1',
+          stat_cache_ttl_ms: '1000',
+          policy_sign_mode: 'verify',
+          bot_challenge: 'on',
+          bot_challenge_mode: 'on-demand',
+          bot_challenge_provider: 'altcha',
+          bot_challenge_difficulty: '16',
+          bot_challenge_ttl: '3600',
+          bot_challenge_preset: 'wp-dynamic',
+          altcha: 'on',
+          altcha_max_number: '100000',
+          ai_policy: 'search=allow ai-train=deny ai-input=allow',
+          ai_policy_signal: 'on',
+          verified_bot: 'on',
+          verified_bot_sig_policy: 'strict',
+        },
+      }
+    }
+    if (method === 'PUT') {
+      if (body.expected_sha256 !== state.globalModConfig.sha256) {
+        return jsonResp({ error: 'conflict detected (sha256 mismatch)' }, 409)
+      }
+      const directiveToField = {
+        HTAccessStatCacheTTL: 'stat_cache_ttl_ms',
+        HTACCESS_STAT_CACHE_TTL_MS: 'stat_cache_ttl_ms',
+        PolicySignMode: 'policy_sign_mode',
+        LITEHTTPD_POLICY_SIGNING: 'policy_sign_mode',
+        BotChallenge: 'bot_challenge',
+        BotChallengeMode: 'bot_challenge_mode',
+        BotChallengeProvider: 'bot_challenge_provider',
+        BotChallengeDifficulty: 'bot_challenge_difficulty',
+        BotChallengeTTL: 'bot_challenge_ttl',
+        BotChallengeAction: 'bot_challenge_action',
+        BotChallengeEscalate: 'bot_challenge_escalate',
+        BotChallengePreset: 'bot_challenge_preset',
+        ALTCHA: 'altcha',
+        ALTCHAMaxNumber: 'altcha_max_number',
+        ALTCHAInvisible: 'altcha_invisible',
+        RateLimit: 'rate_limit',
+        BruteForceProtection: 'brute_force_protection',
+        BruteForceAllowedAttempts: 'brute_force_allowed_attempts',
+        BruteForceWindow: 'brute_force_window',
+        BruteForceAction: 'brute_force_action',
+        AIPolicy: 'ai_policy',
+        AIPolicySignal: 'ai_policy_signal',
+        AIPolicyVerify: 'ai_policy_verify',
+        VerifiedBot: 'verified_bot',
+        VerifiedBotSigPolicy: 'verified_bot_sig_policy',
+      }
+      const nextCfg = { ...state.globalModConfig.config, ...(body.config || {}) }
+      if (Array.isArray(body.config?.clear_keys)) {
+        for (const k of body.config.clear_keys) {
+          delete nextCfg[k]
+          const field = directiveToField[k]
+          if (field) delete nextCfg[field]
+        }
+      }
+      delete nextCfg.clear_keys
+      const prevSha = state.globalModConfig.sha256
+      const newSha = sha256Hex(JSON.stringify(nextCfg) + Date.now())
+      state.globalModConfig = { sha256: newSha, config: nextCfg }
+      return jsonResp({
+        path: '/usr/local/lsws/conf/httpd_config.conf',
+        sha256: newSha,
+        prev_sha: prevSha,
+        reloaded: body.reload !== false,
+        config: nextCfg,
+        litehttpd_admin_conflict: 'none',
+      })
+    }
+    return jsonResp({
+      path: '/usr/local/lsws/conf/httpd_config.conf',
+      sha256: state.globalModConfig.sha256,
+      config: state.globalModConfig.config,
+      litehttpd_admin_conflict: 'none',
+    })
+  }
+  if (rawPath === '/litehttpd/telemetry') {
+    return jsonResp({
+      rtreport_available: true,
+      rtreport_status: 'ok',
+      rtreport: {
+        available: true,
+        status: 'ok',
+        worker_files: 2,
+        version: 'LiteHTTPD 3.4.1',
+        uptime: '14d 06:42:18',
+        bps_in: 412800,
+        bps_out: 3145728,
+        ssl_bps_in: 398100,
+        ssl_bps_out: 3080192,
+        max_conn: 4000,
+        max_ssl_conn: 4000,
+        plain_conn: 14,
+        idle_conn: 120,
+        ssl_conn: 186,
+        global_req_rate: {
+          req_processing: 18,
+          req_per_sec: 342.6,
+          tot_reqs: 18429104,
+          pub_cache_hits_per_sec: 268.4,
+          total_pub_cache_hits: 14210099,
+          private_cache_hits_per_sec: 24.1,
+          total_private_cache_hits: 1120400,
+        },
+        ext_apps: [
+          { type: 'LSAPI', vhost: 'shop.acme-demo.test', name: 'lsphp85-shop', pool_size: 8, emax_conn: 20, inuse_conn: 6, idle_conn: 2, waitq_depth: 2, req_per_sec: 48.2, tot_reqs: 912340 },
+          { type: 'PROXY', vhost: 'api.acme-demo.test', name: 'ai_chat_lb', pool_size: 4, emax_conn: 16, inuse_conn: 2, idle_conn: 2, waitq_depth: 0, req_per_sec: 19.5, tot_reqs: 241800 },
+        ],
+      },
+      shm_available: true,
+      shm_status: 'ok',
+      shm: {
+        available: true,
+        has_cl9: true,
+        policy_epoch: 17,
+        dir_plan_hits_total: 4819203,
+        stat_cache_hits_total: 9231400,
+        stat_cache_neg_hits_total: 41205,
+        has_cl10: true,
+        edge_auth_pass_total: 612480,
+        edge_auth_deny_total: 1842,
+        edge_auth_ratelimit_total: 94,
+      },
+    })
+  }
   if (rawPath === '/litehttpd/confconv/preview' && method === 'POST') {
-    return jsonResp({ converted: '# Converted LiteHTTPD virtual host preview\nrewrite {\n  enable 1\n}\n', warnings: [] })
+    return jsonResp({ passed: true, tool: 'litehttpd-confconv', listeners_conf: '# listeners preview\n', vhosts_conf: '# vhosts preview\n', vhosts: [] })
   }
   if (rawPath.startsWith('/litehttpd/policy/status')) {
-    return jsonResp({ signed: true, active_key: 'v3', verified_at: nowIso(-20), detection_only_rejected: true })
+    return jsonResp({ cli_available: true, cli_path: '/usr/bin/litehttpd-policy', priv_key_exists: true, priv_key_mode: '0600', active_kids: ['prod-2026'] })
   }
   if (rawPath.startsWith('/litehttpd/policy/') && method === 'POST') return jsonResp({ ok: true })
-  if (rawPath === '/litehttpd/firewalld/status') return jsonResp({ running: true, zone: 'public', banned_ips: [] })
-  if (rawPath === '/litehttpd/firewalld/metrics') return jsonResp({ active_bans: 0, total_blocked_24h: 42 })
+  if (rawPath === '/litehttpd/firewalld/status') {
+    const src = urlObj.searchParams.get('source') || ''
+    return jsonResp({
+      state: 'ok',
+      available: true,
+      status: { running: true, filter_source: src || 'all', active_bans: 2, sources: ['manual', 'bot-challenge', 'brute-force', 'rate-limit', 'ai-policy', 'waf', 'worker'] },
+    })
+  }
+  if (rawPath === '/litehttpd/firewalld/metrics') {
+    return jsonResp({ state: 'ok', available: true, metrics: { active_bans: 2, total_blocked_24h: 142, whitelist_hits_24h: 3910 } })
+  }
+  if (rawPath === '/litehttpd/firewalld/whitelist') {
+    state.fwWhitelistDynamic = state.fwWhitelistDynamic || [{ target: '10.8.0.0/24', note: 'WireGuard VPN' }]
+    return jsonResp({
+      state: 'ok',
+      available: true,
+      whitelist: {
+        static: ['192.168.0.0/16', '203.0.113.10'],
+        dynamic: state.fwWhitelistDynamic,
+      },
+    })
+  }
+  if (rawPath === '/litehttpd/firewalld/allow' && method === 'POST') {
+    state.fwWhitelistDynamic = state.fwWhitelistDynamic || [{ target: '10.8.0.0/24', note: 'WireGuard VPN' }]
+    if (!state.fwWhitelistDynamic.some((e) => e.target === body.target)) {
+      state.fwWhitelistDynamic.push({ target: body.target, note: body.note || '' })
+    }
+    return jsonResp({ ok: true })
+  }
+  if (rawPath === '/litehttpd/firewalld/unallow' && method === 'POST') {
+    state.fwWhitelistDynamic = (state.fwWhitelistDynamic || []).filter((e) => e.target !== body.target)
+    return jsonResp({ ok: true })
+  }
   if (rawPath.startsWith('/litehttpd/firewalld/') && method === 'POST') return jsonResp({ ok: true })
-  if (rawPath === '/litehttpd/modsec/native') return jsonResp({ available: true, version: '3.0.13', owasp_crs: '4.9.0' })
-  if (rawPath === '/litehttpd/verified-bots') return jsonResp({ updated_at: nowIso(-720), count: 18, bots: ['Googlebot', 'Bingbot', 'DuckDuckBot', 'Applebot'] })
-  if (rawPath === '/litehttpd/verified-bots/update' && method === 'POST') return jsonResp({ ok: true, count: 18 })
+  if (rawPath === '/litehttpd/modsec/native') return jsonResp({ module_installed: true, module_path: '/usr/local/lsws/modules/mod_security.so', crs_installed: true, crs_path: '/etc/litehttpd/crs', module_configured: true, version: '3.0.18', owasp_crs: '4.11.0' })
+  if (rawPath === '/litehttpd/verified-bots') return jsonResp({ valid: true, bots_count: 18, cidrs_count: 64, active_keys_count: 6, mode: 'strict', updated_at: nowIso(-720) })
+  if (rawPath === '/litehttpd/verified-bots/update' && method === 'POST') return jsonResp({ valid: true, bots_count: 18, cidrs_count: 64, active_keys_count: 6, mode: 'strict' })
 
   return jsonResp({ error: `demo endpoint not implemented: ${method} ${rawPath}` }, 404)
 }

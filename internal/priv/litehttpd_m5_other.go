@@ -52,3 +52,12 @@ func runLitehttpdFirewalldUnban(context.Context, *runtimeCfg, json.RawMessage) (
 func runLitehttpdFirewalldFlush(context.Context, *runtimeCfg, json.RawMessage) (map[string]any, error) {
 	return nil, errM5LinuxOnly
 }
+func runLitehttpdFirewalldWhitelist(context.Context, *runtimeCfg, json.RawMessage) (map[string]any, error) {
+	return nil, errM5LinuxOnly
+}
+func runLitehttpdFirewalldAllow(context.Context, *runtimeCfg, json.RawMessage) (map[string]any, error) {
+	return nil, errM5LinuxOnly
+}
+func runLitehttpdFirewalldUnallow(context.Context, *runtimeCfg, json.RawMessage) (map[string]any, error) {
+	return nil, errM5LinuxOnly
+}

@@ -271,6 +271,8 @@ func runLitehttpdVerifiedBotsUpdate(ctx context.Context, cfg *runtimeCfg, raw js
 	backupPath := filepath.Join(cfg.stageDir, "verified-bots.last-good.conf")
 
 	// Preserve last known good bundle before running external HTTPS feed sync.
+	_, preStatErr := os.Lstat(bundlePath)
+	existedBefore := preStatErr == nil
 	var hadBackup bool
 	if prevCheck, err := runLitehttpdVerifiedBotsCheck(ctx, cfg, nil); err == nil {
 		if valid, _ := prevCheck["valid"].(bool); valid {
@@ -291,18 +293,26 @@ func runLitehttpdVerifiedBotsUpdate(ctx context.Context, cfg *runtimeCfg, raw js
 	stdout, stderr, code, err := runRootTool(ctx, updateBin, nil, 25*time.Second)
 	restoreLastGood := func(reason string) (map[string]any, error) {
 		rolledBack := false
+		removedPartial := false
 		if hadBackup {
 			if prev, _, rErr := readM5RegularNoFollow(backupPath, verifiedBotsMaxBytes); rErr == nil {
 				if wErr := writeFileAtomic(bundlePath, prev, 0o644); wErr == nil {
 					rolledBack = true
 				}
 			}
+		} else if !existedBefore {
+			if fi, lerr := os.Lstat(bundlePath); lerr == nil && !fi.IsDir() {
+				if rerr := os.Remove(bundlePath); rerr == nil {
+					removedPartial = true
+				}
+			}
 		}
 		return map[string]any{
-			"updated":     false,
-			"rolled_back": rolledBack,
-			"reason":      reason,
-		}, fmt.Errorf("verified-bots sync failed (last-good preserved=%v): %s", rolledBack, reason)
+			"updated":         false,
+			"rolled_back":     rolledBack,
+			"removed_partial": removedPartial,
+			"reason":          reason,
+		}, fmt.Errorf("verified-bots sync failed (last-good preserved=%v, removed_partial=%v): %s", rolledBack, removedPartial, reason)
 	}
 
 	if err != nil {
@@ -529,6 +539,21 @@ func runLitehttpdPolicyStatus(ctx context.Context, cfg *runtimeCfg, raw json.Raw
 	return res, nil
 }
 
+func zeroFileBytes(path string, maxBytes int64) {
+	f, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() <= 0 || fi.Size() > maxBytes {
+		return
+	}
+	zeros := make([]byte, fi.Size())
+	_, _ = f.WriteAt(zeros, 0)
+	_ = f.Sync()
+}
+
 func runLitehttpdPolicyKeygen(ctx context.Context, cfg *runtimeCfg, raw json.RawMessage) (map[string]any, error) {
 	a, err := validatePolicyKeygen(raw)
 	if err != nil {
@@ -562,6 +587,7 @@ func runLitehttpdPolicyKeygen(ctx context.Context, cfg *runtimeCfg, raw json.Raw
 
 	tmpPriv := filepath.Join(tmpDir, "policy.key")
 	tmpPub := filepath.Join(tmpDir, "policy.pub")
+	defer zeroFileBytes(tmpPriv, 64<<10)
 	stdout, stderr, code, err := runRootTool(ctx, policyBin, []string{
 		"keygen", "--kid", a.KeyID,
 		"--private-out", tmpPriv,
@@ -626,13 +652,25 @@ func runLitehttpdPolicyKeygen(ctx context.Context, cfg *runtimeCfg, raw json.Raw
 	if err := writeFileAtomic(privKeyPath, newPriv, 0o600); err != nil {
 		return nil, fmt.Errorf("install private key: %w", err)
 	}
+	stampTouched, stampErr := touchWorkerVaultStampIfEnabled(cfg)
+	newEpoch, epochStatus, epochErr := BumpLitehttpdPolicyEpoch(cfg.getLitehttpdMetricsShmPath())
 
-	return map[string]any{
-		"kid":          a.KeyID,
-		"rotated":      a.Rotate,
-		"active_kids":  parsePubkeysFile(mergedPub),
-		"pub_key_path": pubKeyPath,
-	}, nil
+	res := map[string]any{
+		"kid":                        a.KeyID,
+		"rotated":                    a.Rotate,
+		"active_kids":                parsePubkeysFile(mergedPub),
+		"pub_key_path":               pubKeyPath,
+		"worker_vault_stamp_touched": stampTouched,
+		"policy_epoch":               newEpoch,
+		"epoch_status":               epochStatus,
+	}
+	if stampErr != nil {
+		res["worker_vault_stamp_error"] = stampErr.Error()
+	}
+	if epochErr != nil {
+		res["epoch_error"] = epochErr.Error()
+	}
+	return res, nil
 }
 
 func runLitehttpdPolicyRevokeKey(ctx context.Context, cfg *runtimeCfg, raw json.RawMessage) (map[string]any, error) {
@@ -673,6 +711,7 @@ func runLitehttpdPolicyRevokeKey(ctx context.Context, cfg *runtimeCfg, raw json.
 	if err := writeFileAtomic(pubKeyPath, []byte(out), 0o644); err != nil {
 		return nil, fmt.Errorf("write public keyring: %w", err)
 	}
+	stampTouched, stampErr := touchWorkerVaultStampIfEnabled(cfg)
 
 	// Clean up previous private key backup if it belongs to the revoked kid.
 	prevKeyPath := filepath.Join(etcDir, "policy.key.prev")
@@ -684,10 +723,21 @@ func runLitehttpdPolicyRevokeKey(ctx context.Context, cfg *runtimeCfg, raw json.
 		}
 	}
 
-	return map[string]any{
-		"revoked_kid": a.KeyID,
-		"active_kids": parsePubkeysFile(out),
-	}, nil
+	res := map[string]any{
+		"revoked_kid":                a.KeyID,
+		"active_kids":                parsePubkeysFile(out),
+		"worker_vault_stamp_touched": stampTouched,
+	}
+	if stampErr != nil {
+		res["worker_vault_stamp_error"] = stampErr.Error()
+	}
+	newEpoch, epochStatus, epochErr := BumpLitehttpdPolicyEpoch(cfg.getLitehttpdMetricsShmPath())
+	res["policy_epoch"] = newEpoch
+	res["epoch_status"] = epochStatus
+	if epochErr != nil {
+		res["epoch_error"] = epochErr.Error()
+	}
+	return res, nil
 }
 
 // writeFileAtomicInRoot atomically installs a regular file inside an os.OpenRoot handle
@@ -726,10 +776,16 @@ func writeFileAtomicInRoot(root *os.Root, name string, data []byte, perm os.File
 		_ = f.Close()
 		return err
 	}
-	if err := f.Close(); err != nil {
+	if err := verifySameFileInRoot(root, f, tmpName); err != nil {
+		_ = f.Close()
 		return err
 	}
 	if err := root.Rename(tmpName, name); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		cleanup = false
 		return err
 	}
 	cleanup = false
@@ -745,6 +801,13 @@ func runLitehttpdPolicySign(ctx context.Context, cfg *runtimeCfg, raw json.RawMe
 	if policyBin == "" {
 		return nil, errors.New("litehttpd-policy binary not installed")
 	}
+
+	// Lock ordering invariant: acquire per-site lock BEFORE policyEtcMu.
+	unlockSite, err := lockHtaccessSiteCtx(ctx, cfg, a.Site)
+	if err != nil {
+		return nil, fmt.Errorf("litehttpd.policy_sign lock: %w", err)
+	}
+	defer unlockSite()
 
 	policyEtcMu.Lock()
 	defer policyEtcMu.Unlock()
@@ -821,7 +884,7 @@ func runLitehttpdPolicySign(ctx context.Context, cfg *runtimeCfg, raw json.RawMe
 
 	// Re-audit the exact staged bytes with litehttpd-audit --strict before signing.
 	// In production (root + default system etcDir), fail closed if litehttpd-audit is missing.
-	auditBin := findExistingTool(litehttpdAuditBin)
+	auditBin := findExistingTool(litehttpdAuditBin, "/usr/local/lsws/bin/litehttpd-audit")
 	if auditBin == "" && cfg.litehttpdEtcDir == "" && os.Geteuid() == 0 {
 		return nil, errors.New("litehttpd.policy_sign: litehttpd-audit binary not found; refusing to sign without strict audit")
 	}
@@ -903,14 +966,21 @@ func runLitehttpdPolicySign(ctx context.Context, cfg *runtimeCfg, raw json.RawMe
 		}
 	}
 
-	return map[string]any{
+	newEpoch, epochStatus, epochErr := BumpLitehttpdPolicyEpoch(cfg.getLitehttpdMetricsShmPath())
+	res := map[string]any{
 		"site":            a.Site,
 		"kid":             activeKID,
 		"version":         a.Version,
 		"expires":         a.Expires,
 		"htaccess_sha256": htSHA256,
 		"manifest_path":   manifestPath,
-	}, nil
+		"policy_epoch":    newEpoch,
+		"epoch_status":    epochStatus,
+	}
+	if epochErr != nil {
+		res["epoch_error"] = epochErr.Error()
+	}
+	return res, nil
 }
 
 func runLitehttpdPolicyVerify(ctx context.Context, cfg *runtimeCfg, raw json.RawMessage) (map[string]any, error) {
@@ -958,6 +1028,13 @@ func runLitehttpdPolicyUnlock(ctx context.Context, cfg *runtimeCfg, raw json.Raw
 	if err != nil {
 		return nil, err
 	}
+	// Lock ordering invariant: acquire per-site lock BEFORE policyEtcMu.
+	unlockSite, err := lockHtaccessSiteCtx(ctx, cfg, a.Site)
+	if err != nil {
+		return nil, fmt.Errorf("litehttpd.policy_unlock lock: %w", err)
+	}
+	defer unlockSite()
+
 	policyEtcMu.Lock()
 	defer policyEtcMu.Unlock()
 	etcDir := cfg.getLitehttpdEtcDir()
@@ -980,12 +1057,19 @@ func runLitehttpdPolicyUnlock(ctx context.Context, cfg *runtimeCfg, raw json.Raw
 		_ = root.Close()
 	}
 
-	return map[string]any{
+	newEpoch, epochStatus, epochErr := BumpLitehttpdPolicyEpoch(cfg.getLitehttpdMetricsShmPath())
+	res := map[string]any{
 		"site":             a.Site,
 		"unlocked":         true,
 		"manifest_removed": manifestRemoved,
 		"sig_removed":      sigRemoved,
-	}, nil
+		"policy_epoch":     newEpoch,
+		"epoch_status":     epochStatus,
+	}
+	if epochErr != nil {
+		res["epoch_error"] = epochErr.Error()
+	}
+	return res, nil
 }
 
 func runLitehttpdFirewalldStatus(ctx context.Context, cfg *runtimeCfg, raw json.RawMessage) (map[string]any, error) {
@@ -1213,6 +1297,153 @@ func runLitehttpdFirewalldFlush(ctx context.Context, cfg *runtimeCfg, raw json.R
 	return map[string]any{
 		"all":    a.All,
 		"source": a.Source,
+		"output": strings.TrimSpace(string(stdout)),
+	}, nil
+}
+
+// touchWorkerVaultStampIfEnabled safely touches <olsConfDir>/worker_vault.conf.stamp
+// (using O_NOFOLLOW) when httpd_config.conf has `workerVault 1`.
+func touchWorkerVaultStampIfEnabled(cfg *runtimeCfg) (bool, error) {
+	confPath := cfg.getOLSConfPath()
+	if !detectOLSIdentity(confPath).WorkerVault {
+		return false, nil
+	}
+	stampPath := filepath.Join(filepath.Dir(confPath), "worker_vault.conf.stamp")
+	if fi, err := os.Lstat(stampPath); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
+			return false, fmt.Errorf("refusing non-regular or symlink stamp path %s", stampPath)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	f, err := os.OpenFile(stampPath, os.O_WRONLY|os.O_CREATE|syscall.O_NOFOLLOW, 0o644)
+	if err != nil {
+		return false, fmt.Errorf("touch %s: %w", stampPath, err)
+	}
+	if err := f.Close(); err != nil {
+		return false, fmt.Errorf("close %s: %w", stampPath, err)
+	}
+	now := time.Now()
+	if err := os.Chtimes(stampPath, now, now); err != nil {
+		return false, fmt.Errorf("chtimes %s: %w", stampPath, err)
+	}
+	return true, nil
+}
+
+func runLitehttpdFirewalldWhitelist(ctx context.Context, cfg *runtimeCfg, raw json.RawMessage) (map[string]any, error) {
+	if len(raw) > 0 && string(raw) != "null" && string(raw) != "{}" {
+		var a firewalldWhitelistArgs
+		if err := strictDecode(raw, &a); err != nil {
+			return nil, fmt.Errorf("litehttpd.firewalld_whitelist: %w", err)
+		}
+	}
+	fwBin := findExistingTool(litehttpdFirewalldBin, litehttpdFirewalldAlt)
+	if fwBin == "" {
+		return map[string]any{
+			"state":     "not_installed",
+			"available": false,
+			"reason":    "litehttpd-firewalld binary is not installed",
+		}, nil
+	}
+	if _, err := os.Stat(litehttpdFirewalldSock); err != nil {
+		return map[string]any{
+			"state":     "daemon_offline",
+			"available": false,
+			"socket":    litehttpdFirewalldSock,
+			"reason":    "litehttpd-firewalld.service is not running (socket unavailable)",
+		}, nil
+	}
+	stdout, stderr, code, err := runRootTool(ctx, fwBin, []string{"whitelist", "--json"}, 10*time.Second)
+	if err != nil {
+		return map[string]any{
+			"state":     "daemon_offline",
+			"available": false,
+			"reason":    err.Error(),
+		}, nil
+	}
+	if code != 0 {
+		msg := strings.TrimSpace(string(stderr))
+		if msg == "" {
+			msg = strings.TrimSpace(string(stdout))
+		}
+		return map[string]any{
+			"state":     "error",
+			"available": false,
+			"reason":    fmt.Sprintf("whitelist exited %d: %s", code, msg),
+		}, nil
+	}
+	var parsed any
+	if err := json.Unmarshal(bytes.TrimSpace(stdout), &parsed); err != nil {
+		return map[string]any{
+			"state":     "error",
+			"available": false,
+			"reason":    "invalid JSON from litehttpd-firewalld whitelist",
+		}, nil
+	}
+	return map[string]any{
+		"state":     "ok",
+		"available": true,
+		"whitelist": parsed,
+	}, nil
+}
+
+func runLitehttpdFirewalldAllow(ctx context.Context, cfg *runtimeCfg, raw json.RawMessage) (map[string]any, error) {
+	a, err := validateFirewalldAllow(raw)
+	if err != nil {
+		return nil, err
+	}
+	fwBin := findExistingTool(litehttpdFirewalldBin, litehttpdFirewalldAlt)
+	if fwBin == "" {
+		return nil, errors.New("litehttpd-firewalld binary is not installed")
+	}
+	argv := []string{"allow", a.Target}
+	if a.Note != "" {
+		argv = append(argv, "--note", a.Note)
+	}
+	if a.Force {
+		argv = append(argv, "--force")
+	}
+	stdout, stderr, code, err := runRootTool(ctx, fwBin, argv, 10*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("litehttpd-firewalld allow: %w", err)
+	}
+	if code != 0 {
+		msg := strings.TrimSpace(string(stderr))
+		if msg == "" {
+			msg = strings.TrimSpace(string(stdout))
+		}
+		return nil, fmt.Errorf("litehttpd-firewalld allow failed (exit %d): %s", code, msg)
+	}
+	return map[string]any{
+		"target": a.Target,
+		"note":   a.Note,
+		"force":  a.Force,
+		"output": strings.TrimSpace(string(stdout)),
+	}, nil
+}
+
+func runLitehttpdFirewalldUnallow(ctx context.Context, cfg *runtimeCfg, raw json.RawMessage) (map[string]any, error) {
+	a, err := validateFirewalldUnallow(raw)
+	if err != nil {
+		return nil, err
+	}
+	fwBin := findExistingTool(litehttpdFirewalldBin, litehttpdFirewalldAlt)
+	if fwBin == "" {
+		return nil, errors.New("litehttpd-firewalld binary is not installed")
+	}
+	stdout, stderr, code, err := runRootTool(ctx, fwBin, []string{"unallow", a.Target}, 10*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("litehttpd-firewalld unallow: %w", err)
+	}
+	if code != 0 {
+		msg := strings.TrimSpace(string(stderr))
+		if msg == "" {
+			msg = strings.TrimSpace(string(stdout))
+		}
+		return nil, fmt.Errorf("litehttpd-firewalld unallow failed (exit %d): %s", code, msg)
+	}
+	return map[string]any{
+		"target": a.Target,
 		"output": strings.TrimSpace(string(stdout)),
 	}, nil
 }

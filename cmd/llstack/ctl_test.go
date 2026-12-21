@@ -236,3 +236,100 @@ func TestCtlAuditVerifyAndUpgradeStatePersistence(t *testing.T) {
 		}
 	}
 }
+
+func TestDoctorLiteHTTPDChecks(t *testing.T) {
+	tmp := t.TempDir()
+
+	// 1. litehttpd_worker parses top-level directives, ignores comments and nested blocks.
+	confPath := filepath.Join(tmp, "httpd_config.conf")
+	confData := strings.Join([]string{
+		"# workerUser ignored",
+		"virtualhost example.com {",
+		"    workerUser nested_evil",
+		"    user nested_user",
+		"    group nested_group",
+		"    workerVault 99",
+		"}",
+		"workerUser lswrkr # inline comment",
+		"user nobody",
+		"group nogroup",
+		"workerVault 1",
+		"",
+	}, "\n")
+	if err := os.WriteFile(confPath, []byte(confData), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wChk := checkDoctorLiteHTTPDWorker(confPath)
+	if wChk.Status != "ok" || wChk.Critical {
+		t.Fatalf("unexpected worker check: %+v", wChk)
+	}
+	for _, want := range []string{"workerUser=lswrkr", "user=nobody", "group=nogroup", "workerVault=1"} {
+		if !strings.Contains(wChk.Detail, want) {
+			t.Errorf("worker detail %q missing %q", wChk.Detail, want)
+		}
+	}
+	if strings.Contains(wChk.Detail, "nested") {
+		t.Errorf("worker check leaked nested block directive: %q", wChk.Detail)
+	}
+
+	// Non-lswrkr workerUser must return warn with recommendation.
+	nobodyConf := filepath.Join(tmp, "nobody.conf")
+	if err := os.WriteFile(nobodyConf, []byte("workerUser nobody\nuser nobody\ngroup nogroup\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	nbChk := checkDoctorLiteHTTPDWorker(nobodyConf)
+	if nbChk.Status != "warn" || nbChk.Critical || !strings.Contains(nbChk.Detail, "lswrkr") {
+		t.Fatalf("expected non-critical warn for workerUser=nobody, got: %+v", nbChk)
+	}
+
+	// Unset workerUser must also return warn with recommendation.
+	unsetConf := filepath.Join(tmp, "unset.conf")
+	if err := os.WriteFile(unsetConf, []byte("user nobody\ngroup nogroup\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unsetChk := checkDoctorLiteHTTPDWorker(unsetConf)
+	if unsetChk.Status != "warn" || unsetChk.Critical || !strings.Contains(unsetChk.Detail, "workerUser=unset") || !strings.Contains(unsetChk.Detail, "lswrkr") {
+		t.Fatalf("expected non-critical warn for unset workerUser, got: %+v", unsetChk)
+	}
+
+	if missChk := checkDoctorLiteHTTPDWorker(filepath.Join(tmp, "missing.conf")); missChk.Status != "warn" || missChk.Critical {
+		t.Fatalf("expected non-critical warn for missing conf, got: %+v", missChk)
+	}
+
+	// 2. Streaming PQC token scan finds marker even across the 64 KiB chunk boundary.
+	binPath := filepath.Join(tmp, "openlitespeed")
+	const boundary = 64 * 1024
+	payload := make([]byte, boundary-5)
+	payload = append(payload, []byte("X25519MLKEM768")...)
+	payload = append(payload, bytes.Repeat([]byte("A"), 1024)...)
+	if err := os.WriteFile(binPath, payload, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pqcOK := checkDoctorLiteHTTPDPQC([]string{binPath})
+	if pqcOK.Status != "ok" || pqcOK.Critical {
+		t.Fatalf("expected ok for boundary-spanning PQC marker, got: %+v", pqcOK)
+	}
+
+	noPQCBin := filepath.Join(tmp, "lshttpd-classic")
+	if err := os.WriteFile(noPQCBin, []byte("no-pqc-here"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pqcWarn := checkDoctorLiteHTTPDPQC([]string{noPQCBin})
+	if pqcWarn.Status != "warn" || pqcWarn.Critical {
+		t.Fatalf("expected non-critical warn when PQC marker absent, got: %+v", pqcWarn)
+	}
+
+	// 3. Admin coexistence decision logic.
+	if c := evaluateAdminCoexistence(true, false, true); c.Status != "warn" || c.Critical {
+		t.Fatalf("expected warn when active, got: %+v", c)
+	}
+	if c := evaluateAdminCoexistence(false, true, true); c.Status != "warn" || c.Critical {
+		t.Fatalf("expected warn when enabled, got: %+v", c)
+	}
+	if c := evaluateAdminCoexistence(false, false, true); c.Status != "ok" || c.Critical {
+		t.Fatalf("expected ok when inactive & disabled, got: %+v", c)
+	}
+	if c := evaluateAdminCoexistence(false, false, false); c.Status != "ok" || c.Critical {
+		t.Fatalf("expected ok when absent, got: %+v", c)
+	}
+}

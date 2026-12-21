@@ -32,6 +32,7 @@ import (
 	"github.com/web-casa/llstack-panel/internal/litehttpd"
 	"github.com/web-casa/llstack-panel/internal/mcp"
 	"github.com/web-casa/llstack-panel/internal/nodejs"
+	"github.com/web-casa/llstack-panel/internal/ols"
 	"github.com/web-casa/llstack-panel/internal/optimizer"
 	"github.com/web-casa/llstack-panel/internal/php"
 	"github.com/web-casa/llstack-panel/internal/privclient"
@@ -69,6 +70,7 @@ type Deps struct {
 	Web      http.Handler // gömülü SPA (webui.Handler)
 
 	Sites     SiteManager
+	SiteLocks *ols.SiteLockMap
 	Files     *fm.FileService
 	Uploads   *fm.UploadService
 	Archive   *fm.ArchiveService
@@ -132,10 +134,21 @@ type Server struct {
 	migrateMu      sync.Mutex
 	migrateUploads map[string]*migrateUploadSlot
 	migratePlans   map[string]*migratePlanSlot
+
+	siteLocks *ols.SiteLockMap
 }
 
 // New, Server oluşturur ve rotaları kaydeder.
 func New(deps Deps) *Server {
+	siteLocks := deps.SiteLocks
+	if siteLocks == nil {
+		if lp, ok := deps.Sites.(interface{ SiteLocks() *ols.SiteLockMap }); ok {
+			siteLocks = lp.SiteLocks()
+		}
+	}
+	if siteLocks == nil {
+		siteLocks = ols.NewSiteLockMap()
+	}
 	s := &Server{
 		deps:                  deps,
 		mux:                   http.NewServeMux(),
@@ -150,14 +163,20 @@ func New(deps Deps) *Server {
 		webhookSeenDeliv:      make(map[string]time.Time),
 		migrateUploads:        make(map[string]*migrateUploadSlot),
 		migratePlans:          make(map[string]*migratePlanSlot),
+		siteLocks:             siteLocks,
 	}
-	s.mcp = mcp.New(mcp.Deps{
-		Store:   deps.Store,
-		Audit:   deps.Audit,
-		Sites:   deps.Sites,
-		Priv:    deps.Priv,
-		Version: deps.Version,
-	})
+	mcpDeps := mcp.Deps{
+		Store:     deps.Store,
+		Audit:     deps.Audit,
+		Sites:     deps.Sites,
+		SiteLocks: siteLocks,
+		Priv:      deps.Priv,
+		Version:   deps.Version,
+	}
+	if deps.LiteHTTPD != nil {
+		mcpDeps.LiteHTTPD = deps.LiteHTTPD
+	}
+	s.mcp = mcp.New(mcpDeps)
 	s.routes()
 	return s
 }
@@ -281,6 +300,7 @@ func (s *Server) routes() {
 	m.HandleFunc("PUT /api/v1/sites/{id}/error-pages", s.handleErrorPagesPut)
 	m.HandleFunc("GET /api/v1/sites/{id}/proxies", s.handleProxiesList)
 	m.HandleFunc("POST /api/v1/sites/{id}/proxies", s.handleProxyCreate)
+	m.HandleFunc("PUT /api/v1/sites/{id}/proxies/{proxyId}", s.handleProxyUpdate)
 	m.HandleFunc("DELETE /api/v1/sites/{id}/proxies/{proxyId}", s.handleProxyDelete)
 
 	// Dosya yöneticisi.
@@ -376,6 +396,7 @@ func (s *Server) routes() {
 	// SSL.
 	m.HandleFunc("GET /api/v1/sites/{id}/ssl", s.handleSSLInfo)
 	m.HandleFunc("GET /api/v1/sites/{id}/ssl/precheck", s.handleSSLPrecheck)
+	m.HandleFunc("POST /api/v1/sites/{id}/ssl/diagnose", s.handleSSLDiagnose)
 	m.HandleFunc("PUT /api/v1/sites/{id}/ssl/force-https", s.handleSSLForceHTTPS)
 	m.HandleFunc("POST /api/v1/sites/{id}/ssl/letsencrypt", s.handleSSLEnableLE)
 	m.HandleFunc("POST /api/v1/sites/{id}/ssl/renew", s.handleSSLRenew)
@@ -545,9 +566,27 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/sites/{id}/litehttpd/policy/unlock", s.handlePolicyUnlock)
 	m.HandleFunc("GET /api/v1/litehttpd/firewalld/status", s.handleLitehttpdFirewalldStatus)
 	m.HandleFunc("GET /api/v1/litehttpd/firewalld/metrics", s.handleLitehttpdFirewalldMetrics)
+	m.HandleFunc("GET /api/v1/litehttpd/firewalld/whitelist", s.handleLitehttpdFirewalldWhitelist)
+	m.HandleFunc("POST /api/v1/litehttpd/firewalld/allow", s.handleLitehttpdFirewalldAllow)
+	m.HandleFunc("POST /api/v1/litehttpd/firewalld/unallow", s.handleLitehttpdFirewalldUnallow)
 	m.HandleFunc("POST /api/v1/litehttpd/firewalld/ban", s.handleLitehttpdFirewalldBan)
 	m.HandleFunc("POST /api/v1/litehttpd/firewalld/unban", s.handleLitehttpdFirewalldUnban)
 	m.HandleFunc("POST /api/v1/litehttpd/firewalld/flush", s.handleLitehttpdFirewalldFlush)
+
+	// LiteHTTPD v3.4.1 capabilities, telemetry, OLS audit, global config, Edge Auth & ESI security
+	m.HandleFunc("GET /api/v1/litehttpd/capabilities", s.handleLitehttpdCapabilities)
+	m.HandleFunc("GET /api/v1/litehttpd/telemetry", s.handleLitehttpdTelemetry)
+	m.HandleFunc("POST /api/v1/litehttpd/ols-audit", s.handleLitehttpdOLSAudit)
+	m.HandleFunc("GET /api/v1/litehttpd/global-config", s.handleLitehttpdGlobalConfigGet)
+	m.HandleFunc("PUT /api/v1/litehttpd/global-config", s.handleLitehttpdGlobalConfigPut)
+	m.HandleFunc("GET /api/v1/sites/{id}/litehttpd/edge-auth", s.handleEdgeAuthGet)
+	m.HandleFunc("PUT /api/v1/sites/{id}/litehttpd/edge-auth", s.handleEdgeAuthPut)
+	m.HandleFunc("POST /api/v1/sites/{id}/litehttpd/edge-auth/keys", s.handleEdgeAPIKeyCreate)
+	m.HandleFunc("DELETE /api/v1/sites/{id}/litehttpd/edge-auth/keys/{keyId}", s.handleEdgeAPIKeyDelete)
+	m.HandleFunc("POST /api/v1/sites/{id}/litehttpd/edge-auth/jwt-secrets", s.handleEdgeJWTSecretSync)
+	m.HandleFunc("DELETE /api/v1/sites/{id}/litehttpd/edge-auth/jwt-secrets/{secretId}", s.handleEdgeJWTSecretDelete)
+	m.HandleFunc("GET /api/v1/sites/{id}/litehttpd/esi-security", s.handleESISecurityGet)
+	m.HandleFunc("PUT /api/v1/sites/{id}/litehttpd/esi-security", s.handleESISecurityPut)
 	m.HandleFunc("GET /api/v1/terminal/sessions", s.handleTerminalSessionsList)
 	m.HandleFunc("POST /api/v1/sites/{id}/terminal/ticket", s.handleTerminalTicketIssue)
 	m.HandleFunc("GET /api/v1/sites/{id}/terminal/ws", s.handleTerminalWS)

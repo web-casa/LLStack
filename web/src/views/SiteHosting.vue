@@ -66,9 +66,9 @@
             </div>
           </div>
           <div class="row" style="gap: 8px; margin-top: 14px; flex-wrap: wrap">
-            <button type="button" class="btn primary" :disabled="busy" @click="saveHosting">{{ $t('common.save') }}</button>
-            <button v-if="hosting.status === 'active'" type="button" class="btn danger" :disabled="busy" @click="toggleSuspend(true)">{{ $t('hosting.suspend_btn') }}</button>
-            <button v-else type="button" class="btn" :disabled="busy" @click="toggleSuspend(false)">{{ $t('hosting.resume_btn') }}</button>
+            <button type="button" class="btn primary" :disabled="busy || !hostingLoaded" @click="saveHosting">{{ $t('common.save') }}</button>
+            <button v-if="hosting.status === 'active'" type="button" class="btn danger" :disabled="busy || !hostingLoaded" @click="toggleSuspend(true)">{{ $t('hosting.suspend_btn') }}</button>
+            <button v-else type="button" class="btn" :disabled="busy || !hostingLoaded" @click="toggleSuspend(false)">{{ $t('hosting.resume_btn') }}</button>
           </div>
         </div>
 
@@ -117,7 +117,7 @@
               <input v-model="errorPagesMap[code]" type="text" class="mono" :placeholder="'/' + code + '.html'" />
             </div>
           </div>
-          <button type="button" class="btn primary" :disabled="busy" @click="saveErrorPages">{{ $t('common.save') }}</button>
+          <button type="button" class="btn primary" :disabled="busy || !errorPagesLoaded" @click="saveErrorPages">{{ $t('common.save') }}</button>
         </div>
       </template>
 
@@ -176,26 +176,111 @@
         <div class="card">
           <h2>{{ $t('hosting.proxy_title') }}</h2>
           <p class="muted text-sm" style="margin: 0 0 12px">{{ $t('hosting.proxy_desc') }}</p>
-          <div class="row" style="gap: 8px; flex-wrap: wrap; margin-bottom: 14px">
-            <input v-model="proxyForm.name" type="text" class="mono" placeholder="api_app" style="width: 130px" />
-            <input v-model="proxyForm.path_prefix" type="text" class="mono" placeholder="/api" style="width: 130px" />
-            <input v-model="proxyForm.upstream_addr" type="text" class="mono" placeholder="127.0.0.1:4000" style="flex: 1; min-width: 160px" />
-            <label class="inline-check"><input type="checkbox" v-model="proxyForm.websocket" /> WebSocket</label>
-            <button type="button" class="btn primary" :disabled="busy" @click="addProxy">+ {{ $t('hosting.add_rule') }}</button>
+
+          <div class="form-grid" style="margin-bottom: 12px">
+            <div>
+              <label style="margin-top: 0">{{ $t('hosting.proxy_profile') }}</label>
+              <select v-model="proxyForm.profile" @change="onProxyProfileChange">
+                <option v-for="prof in PROXY_PROFILES" :key="prof" :value="prof">{{ prof }}</option>
+              </select>
+            </div>
+            <div>
+              <label style="margin-top: 0">Name</label>
+              <input v-model="proxyForm.name" type="text" class="mono" placeholder="api_app" />
+            </div>
+            <div>
+              <label style="margin-top: 0">{{ $t('hosting.path_prefix') }}</label>
+              <input v-model="proxyForm.path_prefix" type="text" class="mono" placeholder="/api" />
+            </div>
+            <div>
+              <label style="margin-top: 0">Upstream</label>
+              <input v-model="proxyForm.upstream_addr" type="text" class="mono" placeholder="127.0.0.1:4000" />
+            </div>
+            <div>
+              <label style="margin-top: 0">{{ $t('hosting.proxy_init_timeout') }}</label>
+              <input v-model.number="proxyForm.init_timeout" type="number" min="5" max="600" />
+            </div>
           </div>
-          <table>
-            <thead><tr><th>Name</th><th>Path</th><th>Upstream</th><th>WS</th><th></th></tr></thead>
-            <tbody>
-              <tr v-for="p in proxies" :key="p.id">
-                <td class="mono"><strong>{{ p.name }}</strong></td>
-                <td class="mono">{{ p.path_prefix }}</td>
-                <td class="mono">{{ p.upstream_addr }}</td>
-                <td><span class="badge" :class="p.websocket ? 'ok' : ''">{{ p.websocket ? 'ON' : 'OFF' }}</span></td>
-                <td style="text-align: right"><button type="button" class="btn btn-sm danger" @click="deleteProxy(p.id)">{{ $t('common.delete') }}</button></td>
-              </tr>
-              <tr v-if="!proxies.length"><td colspan="5" class="muted">{{ $t('hosting.empty') }}</td></tr>
-            </tbody>
-          </table>
+
+          <div class="row" style="gap: 14px; flex-wrap: wrap; align-items: center; margin-bottom: 12px">
+            <label class="inline-check"><input type="checkbox" v-model="proxyForm.websocket" /> WebSocket</label>
+            <label class="inline-check"><input type="checkbox" v-model="proxyForm.streaming" /> {{ $t('hosting.proxy_streaming') }}</label>
+            <label class="inline-check"><input type="checkbox" v-model="proxyForm.strip_prefix" /> {{ $t('hosting.proxy_strip_prefix') }}</label>
+            <label class="inline-check"><input type="checkbox" v-model="proxyForm.enabled" /> {{ $t('hosting.proxy_lb_enabled') }}</label>
+            <div class="spacer"></div>
+            <button type="button" class="btn btn-sm" @click="lbExpanded = !lbExpanded">
+              {{ $t('hosting.proxy_lb_toggle', { count: proxyForm.backends.length }) }}
+            </button>
+            <button v-if="editingProxyId !== null" type="button" class="btn" @click="resetProxyForm">
+              {{ $t('hosting.proxy_cancel_edit') }}
+            </button>
+            <button type="button" class="btn primary" :disabled="busy" @click="submitProxy">
+              {{ editingProxyId !== null ? $t('hosting.proxy_update_btn') : '+ ' + $t('hosting.add_rule') }}
+            </button>
+          </div>
+
+          <!-- Collapsible Multi-Backend Weighted LB Editor -->
+          <div v-if="lbExpanded" class="lb-box">
+            <div v-for="(b, idx) in proxyForm.backends" :key="idx" class="row" style="gap: 8px; margin-bottom: 8px; align-items: center; flex-wrap: wrap">
+              <input v-model="b.addr" type="text" class="mono" :placeholder="$t('hosting.proxy_lb_addr')" style="flex: 1; min-width: 180px" />
+              <input v-model.number="b.weight" type="number" min="1" max="100" :placeholder="$t('hosting.proxy_lb_weight')" style="width: 90px" />
+              <label class="inline-check"><input type="checkbox" v-model="b.enabled" /> {{ $t('hosting.proxy_lb_enabled') }}</label>
+              <button type="button" class="btn btn-sm danger" @click="removeProxyBackend(idx)">{{ $t('common.delete') }}</button>
+            </div>
+            <button
+              type="button"
+              class="btn btn-sm"
+              :disabled="proxyForm.backends.length >= 8"
+              @click="addProxyBackend"
+            >
+              + {{ $t('hosting.proxy_lb_add') }}
+            </button>
+          </div>
+
+          <div class="table-wrap" style="margin-top: 14px">
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>{{ $t('hosting.path_prefix') }}</th>
+                  <th>{{ $t('hosting.proxy_col_profile') }}</th>
+                  <th>Upstream</th>
+                  <th>{{ $t('hosting.proxy_col_flags') }}</th>
+                  <th>{{ $t('hosting.proxy_col_timeout') }}</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="p in proxies" :key="p.id">
+                  <td class="mono">
+                    <strong>{{ p.name }}</strong>
+                    <span v-if="p.enabled === false" class="badge warn" style="margin-left: 6px">{{ $t('hosting.proxy_disabled_badge') }}</span>
+                  </td>
+                  <td class="mono">
+                    {{ p.path_prefix }}
+                    <span v-if="p.strip_prefix" class="badge" style="margin-left: 4px">{{ $t('hosting.proxy_strip_badge') }}</span>
+                  </td>
+                  <td><span class="badge mono">{{ p.profile || 'custom' }}</span></td>
+                  <td class="mono">
+                    {{ p.upstream_addr }}
+                    <span v-if="proxyBackendsOf(p).length > 1" class="badge ok" style="margin-left: 4px">
+                      {{ $t('hosting.proxy_lb_badge', { count: proxyBackendsOf(p).length }) }}
+                    </span>
+                  </td>
+                  <td>
+                    <span class="badge" :class="p.websocket ? 'ok' : ''" style="margin-right: 4px">WS</span>
+                    <span v-if="p.streaming" class="badge ok">{{ $t('hosting.proxy_sse_badge') }}</span>
+                  </td>
+                  <td class="mono">{{ p.init_timeout || 60 }}s</td>
+                  <td style="text-align: right; white-space: nowrap">
+                    <button type="button" class="btn btn-sm" style="margin-right: 6px" @click="startEditProxy(p)">{{ $t('hosting.proxy_edit_btn') }}</button>
+                    <button type="button" class="btn btn-sm danger" @click="deleteProxy(p.id)">{{ $t('common.delete') }}</button>
+                  </td>
+                </tr>
+                <tr v-if="!proxies.length"><td colspan="7" class="muted">{{ $t('hosting.empty') }}</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </template>
 
@@ -209,7 +294,7 @@
             </div>
             <div class="row" style="gap: 8px">
               <button type="button" class="btn" :disabled="busy" @click="resetOpcache">{{ $t('hosting.opcache_reset_btn') }}</button>
-              <button type="button" class="btn primary" :disabled="busy" @click="savePhpIni">{{ $t('common.save') }}</button>
+              <button type="button" class="btn primary" :disabled="busy || !phpLoaded" @click="savePhpIni">{{ $t('common.save') }}</button>
             </div>
           </div>
           <div class="form-grid">
@@ -248,15 +333,20 @@ const busy = ref(false)
 const error = ref('')
 const notice = ref('')
 
+function defaultHosting() {
+  return { status: 'active', doc_root_rel: '', maintenance_mode: false, force_https: true }
+}
 const domains = ref([])
 const newAlias = ref('')
-const hosting = reactive({ status: 'active', doc_root_rel: '', maintenance_mode: false, force_https: true })
+const hosting = reactive(defaultHosting())
+const hostingLoaded = ref(false)
 const cloneDomain = ref('')
 
 const ERROR_CODES = [400, 401, 403, 404, 500, 502, 503, 504]
 const redirects = ref([])
 const redirForm = reactive({ source_path: '', target_url: '', status_code: 301 })
 const errorPagesMap = reactive({ 400: '', 401: '', 403: '', 404: '', 500: '', 502: '', 503: '', 504: '' })
+const errorPagesLoaded = ref(false)
 
 const dirAuth = ref([])
 const dirForm = reactive({ path_prefix: '/admin', username: '', password: '', realm: 'Restricted Area' })
@@ -264,67 +354,222 @@ const dirForm = reactive({ path_prefix: '/admin', username: '', password: '', re
 const ipRules = ref([])
 const ipForm = reactive({ mode: 'deny', cidr: '', note: '' })
 
+const PROXY_PROFILES = ['custom', 'webapp', 'api', 'nextjs', 'ai-chat', 'ai-inference', 'websocket', 'mcp', 'spa']
 const proxies = ref([])
-const proxyForm = reactive({ name: '', path_prefix: '/api', upstream_addr: '127.0.0.1:4000', websocket: false })
+const editingProxyId = ref(null)
+const lbExpanded = ref(false)
+function defaultProxyForm() {
+  return {
+    name: '',
+    path_prefix: '/api',
+    upstream_addr: '127.0.0.1:4000',
+    websocket: false,
+    profile: 'custom',
+    streaming: false,
+    init_timeout: 60,
+    strip_prefix: false,
+    enabled: true,
+    backends: [],
+  }
+}
+const proxyForm = reactive(defaultProxyForm())
+
+function proxyBackendsOf(p) {
+  if (Array.isArray(p?.backends)) return p.backends
+  if (typeof p?.backends_json === 'string' && p.backends_json.trim() && p.backends_json.trim() !== '[]') {
+    try {
+      const parsed = JSON.parse(p.backends_json)
+      return Array.isArray(parsed) ? parsed : []
+    } catch {
+      return []
+    }
+  }
+  return []
+}
+
+function onProxyProfileChange() {
+  if (['ai-chat', 'ai-inference', 'mcp'].includes(proxyForm.profile)) {
+    proxyForm.streaming = true
+    proxyForm.init_timeout = 300
+  } else if (proxyForm.profile === 'websocket') {
+    proxyForm.websocket = true
+  }
+}
+
+function addProxyBackend() {
+  if (proxyForm.backends.length >= 8) return
+  proxyForm.backends.push({ addr: '', weight: 1, enabled: true })
+}
+
+function removeProxyBackend(idx) {
+  proxyForm.backends.splice(idx, 1)
+}
+
+function startEditProxy(p) {
+  editingProxyId.value = p.id
+  const backends = proxyBackendsOf(p).map((b) => ({
+    addr: b.addr || '',
+    weight: Number(b.weight) || 1,
+    enabled: b.enabled !== false,
+  }))
+  Object.assign(proxyForm, {
+    name: p.name || '',
+    path_prefix: p.path_prefix || '/api',
+    upstream_addr: p.upstream_addr || '',
+    websocket: Boolean(p.websocket),
+    profile: p.profile || 'custom',
+    streaming: Boolean(p.streaming),
+    init_timeout: Number(p.init_timeout) || 60,
+    strip_prefix: Boolean(p.strip_prefix),
+    enabled: p.enabled !== false,
+    backends,
+  })
+  lbExpanded.value = backends.length > 0
+}
+
+function resetProxyForm() {
+  editingProxyId.value = null
+  Object.assign(proxyForm, defaultProxyForm())
+  lbExpanded.value = false
+}
 
 const phpIni = ref({})
 const phpExts = ref([])
+const phpLoaded = ref(false)
+
+let loadSeq = 0
+let phpSeq = 0
 
 async function loadAll() {
-  const id = siteId.value
-  if (!id) return
-  error.value = ''
-  const [doms, host, redirs, errs, auths, ips, prx] = await Promise.all([
-    api(`/sites/${id}/domains`).catch(() => []),
-    api(`/sites/${id}/hosting`).catch(() => null),
-    api(`/sites/${id}/redirects`).catch(() => []),
-    api(`/sites/${id}/error-pages`).catch(() => []),
-    api(`/sites/${id}/dir-privacy`).catch(() => []),
-    api(`/sites/${id}/ip-rules`).catch(() => []),
-    api(`/sites/${id}/proxies`).catch(() => []),
-  ])
-  domains.value = Array.isArray(doms) ? doms : []
-  if (host) Object.assign(hosting, host)
-  redirects.value = Array.isArray(redirs) ? redirs : []
+  const seq = ++loadSeq
+  const target = siteId.value
+  // Immediately reset site-scoped state so stale data from site A can never leak into site B.
+  Object.assign(hosting, defaultHosting())
+  resetProxyForm()
+  domains.value = []
+  redirects.value = []
   for (const k of ERROR_CODES) errorPagesMap[k] = ''
-  for (const ep of (Array.isArray(errs) ? errs : [])) {
-    if (errorPagesMap[ep.status_code] !== undefined) errorPagesMap[ep.status_code] = ep.target_path
-  }
-  dirAuth.value = Array.isArray(auths) ? auths : []
-  ipRules.value = Array.isArray(ips) ? ips : []
-  proxies.value = Array.isArray(prx) ? prx : []
-  // Keep PHP INI tab strictly synced with active siteId so site A's INI can never be written to site B.
+  dirAuth.value = []
+  ipRules.value = []
+  proxies.value = []
   phpIni.value = {}
   phpExts.value = []
+  hostingLoaded.value = false
+  errorPagesLoaded.value = false
+  phpLoaded.value = false
+  busy.value = false
+  error.value = ''
+  if (!target) return
+
+  const [domsRes, hostRes, redirsRes, errsRes, authsRes, ipsRes, prxRes] = await Promise.allSettled([
+    api(`/sites/${target}/domains`),
+    api(`/sites/${target}/hosting`),
+    api(`/sites/${target}/redirects`),
+    api(`/sites/${target}/error-pages`),
+    api(`/sites/${target}/dir-privacy`),
+    api(`/sites/${target}/ip-rules`),
+    api(`/sites/${target}/proxies`),
+  ])
+  if (seq !== loadSeq || siteId.value !== target) return
+
+  const errs = []
+  if (domsRes.status === 'fulfilled') {
+    domains.value = Array.isArray(domsRes.value) ? domsRes.value : []
+  } else {
+    errs.push(domsRes.reason?.message || 'domains load failed')
+  }
+  if (hostRes.status === 'fulfilled') {
+    if (hostRes.value && typeof hostRes.value === 'object') {
+      Object.assign(hosting, defaultHosting(), hostRes.value)
+      hostingLoaded.value = true
+    } else {
+      errs.push('hosting settings unavailable')
+    }
+  } else {
+    errs.push(hostRes.reason?.message || 'hosting load failed')
+  }
+  if (redirsRes.status === 'fulfilled') {
+    redirects.value = Array.isArray(redirsRes.value) ? redirsRes.value : []
+  } else {
+    errs.push(redirsRes.reason?.message || 'redirects load failed')
+  }
+  if (errsRes.status === 'fulfilled') {
+    for (const k of ERROR_CODES) errorPagesMap[k] = ''
+    for (const ep of (Array.isArray(errsRes.value) ? errsRes.value : [])) {
+      if (errorPagesMap[ep.status_code] !== undefined) errorPagesMap[ep.status_code] = ep.target_path
+    }
+    errorPagesLoaded.value = true
+  } else {
+    errs.push(errsRes.reason?.message || 'error pages load failed')
+  }
+  if (authsRes.status === 'fulfilled') {
+    dirAuth.value = Array.isArray(authsRes.value) ? authsRes.value : []
+  } else {
+    errs.push(authsRes.reason?.message || 'dir-privacy load failed')
+  }
+  if (ipsRes.status === 'fulfilled') {
+    ipRules.value = Array.isArray(ipsRes.value) ? ipsRes.value : []
+  } else {
+    errs.push(ipsRes.reason?.message || 'ip-rules load failed')
+  }
+  if (prxRes.status === 'fulfilled') {
+    proxies.value = Array.isArray(prxRes.value) ? prxRes.value : []
+  } else {
+    errs.push(prxRes.reason?.message || 'proxies load failed')
+  }
+  if (errs.length) {
+    error.value = errs.join('; ')
+  }
   if (tab.value === 'php') {
-    await openPhpTab()
+    await openPhpTab({ preserveError: true })
   }
 }
 
-async function openPhpTab() {
+async function openPhpTab(opts = {}) {
   tab.value = 'php'
-  const id = siteId.value
-  if (!id) return
-  const [ini, ext] = await Promise.all([
-    api(`/sites/${id}/php/ini`).catch(() => ({ settings: {} })),
-    api(`/sites/${id}/php/extensions`).catch(() => ({ extensions: [] })),
+  const seq = ++phpSeq
+  const target = siteId.value
+  phpIni.value = {}
+  phpExts.value = []
+  phpLoaded.value = false
+  if (!opts?.preserveError) error.value = ''
+  if (!target) return
+  const [iniRes, extRes] = await Promise.allSettled([
+    api(`/sites/${target}/php/ini`),
+    api(`/sites/${target}/php/extensions`),
   ])
-  phpIni.value = { ...(ini?.settings || {}) }
-  phpExts.value = Array.isArray(ext?.extensions) ? ext.extensions : []
+  if (seq !== phpSeq || siteId.value !== target) return
+  const phpErrs = []
+  if (iniRes.status === 'fulfilled') {
+    phpIni.value = { ...(iniRes.value?.settings || {}) }
+    phpLoaded.value = true
+  } else {
+    phpErrs.push(iniRes.reason?.message || 'PHP INI load failed')
+  }
+  if (extRes.status === 'fulfilled') {
+    phpExts.value = Array.isArray(extRes.value?.extensions) ? extRes.value.extensions : []
+  } else {
+    phpErrs.push(extRes.reason?.message || 'PHP extensions load failed')
+  }
+  if (phpErrs.length) {
+    error.value = error.value ? `${error.value}; ${phpErrs.join('; ')}` : phpErrs.join('; ')
+  }
 }
 
 async function runAction(fn, okMsg) {
+  const target = siteId.value
   busy.value = true
   error.value = ''
   notice.value = ''
   try {
-    await fn()
+    await fn(target)
+    if (siteId.value !== target) return
     if (okMsg) notice.value = okMsg
     await loadAll()
   } catch (e) {
-    error.value = e.message
+    if (siteId.value === target) error.value = e.message
   } finally {
-    busy.value = false
+    if (siteId.value === target) busy.value = false
   }
 }
 
@@ -335,8 +580,14 @@ const addDomain = () => runAction(async () => {
 
 const removeDomain = (domId) => runAction(() => api(`/sites/${siteId.value}/domains/${domId}`, { method: 'DELETE' }), t('hosting.deleted'))
 const setPrimary = (domId) => runAction(() => api(`/sites/${siteId.value}/domains/${domId}/primary`, { method: 'POST', body: {} }), t('hosting.saved'))
-const saveHosting = () => runAction(() => api(`/sites/${siteId.value}/hosting`, { method: 'PUT', body: { doc_root_rel: hosting.doc_root_rel, maintenance_mode: hosting.maintenance_mode, force_https: hosting.force_https } }), t('hosting.saved'))
-const toggleSuspend = (s) => runAction(() => api(`/sites/${siteId.value}/${s ? 'suspend' : 'resume'}`, { method: 'POST', body: {} }), t('hosting.saved'))
+const saveHosting = () => {
+  if (!hostingLoaded.value) return
+  return runAction((target) => api(`/sites/${target}/hosting`, { method: 'PUT', body: { doc_root_rel: hosting.doc_root_rel, maintenance_mode: hosting.maintenance_mode, force_https: hosting.force_https } }), t('hosting.saved'))
+}
+const toggleSuspend = (s) => {
+  if (!hostingLoaded.value) return
+  return runAction((target) => api(`/sites/${target}/${s ? 'suspend' : 'resume'}`, { method: 'POST', body: {} }), t('hosting.saved'))
+}
 
 const cloneSite = () => runAction(async () => {
   await api(`/sites/${siteId.value}/clone`, { method: 'POST', body: { target_domain: cloneDomain.value.trim() } })
@@ -350,12 +601,15 @@ const addRedirect = () => runAction(async () => {
 }, t('hosting.saved'))
 const deleteRedirect = (id) => runAction(() => api(`/sites/${siteId.value}/redirects/${id}`, { method: 'DELETE' }), t('hosting.deleted'))
 
-const saveErrorPages = () => runAction(() => {
-  const pages = ERROR_CODES
-    .filter((c) => errorPagesMap[c]?.trim())
-    .map((c) => ({ status_code: c, target_path: errorPagesMap[c].trim() }))
-  return api(`/sites/${siteId.value}/error-pages`, { method: 'PUT', body: { pages } })
-}, t('hosting.saved'))
+const saveErrorPages = () => {
+  if (!errorPagesLoaded.value) return
+  return runAction((target) => {
+    const pages = ERROR_CODES
+      .filter((c) => errorPagesMap[c]?.trim())
+      .map((c) => ({ status_code: c, target_path: errorPagesMap[c].trim() }))
+    return api(`/sites/${target}/error-pages`, { method: 'PUT', body: { pages } })
+  }, t('hosting.saved'))
+}
 
 const addDirAuth = () => runAction(async () => {
   await api(`/sites/${siteId.value}/dir-privacy`, { method: 'POST', body: { ...dirForm } })
@@ -371,14 +625,40 @@ const addIPRule = () => runAction(async () => {
 }, t('hosting.saved'))
 const deleteIPRule = (id) => runAction(() => api(`/sites/${siteId.value}/ip-rules/${id}`, { method: 'DELETE' }), t('hosting.deleted'))
 
-const addProxy = () => runAction(async () => {
-  await api(`/sites/${siteId.value}/proxies`, { method: 'POST', body: { ...proxyForm } })
-  proxyForm.name = ''
-}, t('hosting.saved'))
-const deleteProxy = (id) => runAction(() => api(`/sites/${siteId.value}/proxies/${id}`, { method: 'DELETE' }), t('hosting.deleted'))
+const submitProxy = () => {
+  const cleanBackends = proxyForm.backends
+    .filter((b) => b.addr && b.addr.trim())
+    .map((b) => ({ addr: b.addr.trim(), weight: Math.max(1, Number(b.weight) || 1), enabled: b.enabled !== false }))
+  const firstEnabled = cleanBackends.find((b) => b.enabled)?.addr || cleanBackends[0]?.addr || ''
+  const payload = {
+    name: proxyForm.name.trim(),
+    path_prefix: proxyForm.path_prefix.trim(),
+    upstream_addr: proxyForm.upstream_addr.trim() || firstEnabled,
+    websocket: Boolean(proxyForm.websocket),
+    profile: proxyForm.profile || 'custom',
+    streaming: Boolean(proxyForm.streaming),
+    init_timeout: Math.min(600, Math.max(5, Number(proxyForm.init_timeout) || 60)),
+    strip_prefix: Boolean(proxyForm.strip_prefix),
+    backends: cleanBackends,
+    enabled: Boolean(proxyForm.enabled),
+  }
+  const target = siteId.value
+  const isEdit = editingProxyId.value !== null
+  const url = isEdit
+    ? `/sites/${target}/proxies/${editingProxyId.value}`
+    : `/sites/${target}/proxies`
+  return runAction(async () => {
+    await api(url, { method: isEdit ? 'PUT' : 'POST', body: payload })
+    if (siteId.value === target) resetProxyForm()
+  }, isEdit ? t('hosting.proxy_updated') : t('hosting.saved'))
+}
+const deleteProxy = (id) => runAction((target) => api(`/sites/${target}/proxies/${id}`, { method: 'DELETE' }), t('hosting.deleted'))
 
-const savePhpIni = () => runAction(() => api(`/sites/${siteId.value}/php/ini`, { method: 'PUT', body: { settings: phpIni.value } }), t('hosting.saved'))
-const resetOpcache = () => runAction(() => api(`/sites/${siteId.value}/php/opcache-reset`, { method: 'POST', body: {} }), t('hosting.opcache_reset_ok'))
+const savePhpIni = () => {
+  if (!phpLoaded.value) return
+  return runAction((target) => api(`/sites/${target}/php/ini`, { method: 'PUT', body: { settings: phpIni.value } }), t('hosting.saved'))
+}
+const resetOpcache = () => runAction((target) => api(`/sites/${target}/php/opcache-reset`, { method: 'POST', body: {} }), t('hosting.opcache_reset_ok'))
 
 watch(siteId, loadAll)
 onMounted(loadAll)
@@ -389,5 +669,6 @@ onMounted(loadAll)
 .tab-btn { padding: 7px 14px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-size: 13px; font-weight: 550; cursor: pointer; }
 .tab-btn.active { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
-.inline-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+.inline-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; margin: 0; }
+.lb-box { padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
 </style>

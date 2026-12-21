@@ -15,6 +15,7 @@ import (
 type fakePriv struct {
 	files     map[string]string
 	failApply bool
+	onApply   func()
 }
 
 func (f *fakePriv) Call(ctx context.Context, op string, args map[string]any) (map[string]any, error) {
@@ -33,6 +34,9 @@ func (f *fakePriv) Call(ctx context.Context, op string, args map[string]any) (ma
 			"content":     c,
 		}, nil
 	case "optimizer.apply":
+		if f.onApply != nil {
+			f.onApply()
+		}
 		if f.failApply && args["reload"] == true {
 			return nil, errors.New("service reload failed")
 		}
@@ -131,6 +135,23 @@ func TestOptimizerRecommendApplyRollbackAndAutoRevert(t *testing.T) {
 	}
 }
 
+func TestLiteHTTPDPresetIncludesZstd160Params(t *testing.T) {
+	want := []string{
+		"enableZstdCompress 1",
+		"zstdCompressLevel 3",
+		"zstdAutoUpdateStatic 1",
+		"zstdStaticCompressLevel 3",
+	}
+	for _, tier := range ValidTiers {
+		content, _ := renderPreset("litehttpd", tier, 4)
+		for _, w := range want {
+			if !strings.Contains(content, w) {
+				t.Fatalf("litehttpd preset for tier %q missing %q:\n%s", tier, w, content)
+			}
+		}
+	}
+}
+
 func TestAll30PresetsPassPrivAllowlist(t *testing.T) {
 	for _, tier := range ValidTiers {
 		for _, svc := range ValidServices {
@@ -142,5 +163,56 @@ func TestAll30PresetsPassPrivAllowlist(t *testing.T) {
 				t.Fatalf("preset %s/%s failed priv allowlist validation: %v\n%s", svc, tier, err, content)
 			}
 		}
+	}
+}
+
+func TestOptimizerApplySnapshotFailureRevertsAndRollbackChecksStatusErr(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "opt-err.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	fp := &fakePriv{files: map[string]string{
+		"php": "memory_limit = 128M\n",
+	}}
+	svc := NewService(st, fp, audit.New(st))
+	svc.probe = func(ctx context.Context) (int, uint64, uint64, error) {
+		return 4, 8192, 6000, nil
+	}
+
+	// First apply succeeds so we can test Rollback status-update error next.
+	applied, err := svc.Apply(ctx, ApplyRequest{Service: "php", Tier: "large", Reload: false, Actor: "admin"})
+	if err != nil {
+		t.Fatalf("initial Apply: %v", err)
+	}
+
+	// Force UpdateOptimizerSnapshotStatus to fail by recreating a rejecting trigger via raw snapshot close?
+	// Close DB only after testing InsertOptimizerSnapshot failure by using a fresh DB without migration for insert.
+	stBad, err := store.Open(filepath.Join(t.TempDir(), "unmigrated.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stBad.Close()
+	fp2 := &fakePriv{files: map[string]string{
+		"php": "memory_limit = 128M\n",
+	}}
+	svcBad := NewService(stBad, fp2, nil)
+	svcBad.probe = svc.probe
+	if _, err := svcBad.Apply(ctx, ApplyRequest{Service: "php", Tier: "large", Reload: false, Actor: "admin"}); err == nil {
+		t.Fatal("expected error when InsertOptimizerSnapshot fails")
+	}
+	if fp2.files["php"] != "memory_limit = 128M\n" {
+		t.Fatalf("expected auto-revert to 128M on snapshot insert failure, got %q", fp2.files["php"])
+	}
+
+	// Test Rollback returning an error when UpdateOptimizerSnapshotStatus fails.
+	fp.onApply = func() { _ = st.Close() }
+	if _, err := svc.Rollback(ctx, applied.Snapshot.ID, false, "admin"); err == nil || !strings.Contains(err.Error(), "status after rollback") {
+		t.Fatalf("expected Rollback status update error, got %v", err)
 	}
 }

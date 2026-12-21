@@ -23,25 +23,28 @@ const DefaultACMEWebroot = "/srv/llstack/acme"
 
 // Vhost, bir sitenin OLS vhost istek hâli (desired state).
 type Vhost struct {
-	SiteID          string
-	Domain          string
-	Aliases         []string
-	PHPVersion      string
-	IndexFiles      []string
-	TLSRedirect     bool
-	EnableGzip      bool
-	WAF             bool
-	SSL             *SSLConfig
-	ProxyApps       []ProxyApp
-	ACMEWebroot     string
-	DocRootRel      string
-	MaintenanceMode bool
-	Suspended       bool
-	Redirects       []RedirectRule
-	DirAuth         []DirAuthRule
-	IPRules         []IPRule
-	ErrorPages      []ErrorPage
-	GenericProxies  []GenericProxy
+	SiteID                    string
+	Domain                    string
+	Aliases                   []string
+	PHPVersion                string
+	IndexFiles                []string
+	TLSRedirect               bool
+	EnableGzip                bool
+	EnableZstd                bool
+	WAF                       bool
+	ModSecRespBodyLimit       int
+	ModSecRespBodyLimitAction string // "", "Reject", or "ProcessPartial"
+	SSL                       *SSLConfig
+	ProxyApps                 []ProxyApp
+	ACMEWebroot               string
+	DocRootRel                string
+	MaintenanceMode           bool
+	Suspended                 bool
+	Redirects                 []RedirectRule
+	DirAuth                   []DirAuthRule
+	IPRules                   []IPRule
+	ErrorPages                []ErrorPage
+	GenericProxies            []GenericProxy
 }
 
 type RedirectRule struct {
@@ -68,12 +71,151 @@ type ErrorPage struct {
 	TargetPath string
 }
 
+// MaxLoadBalancerSlots matches upstream LiteHTTPD/OLS loadbalancer worker slot limit.
+const MaxLoadBalancerSlots = 32
+
+// MaxProxyBackends caps the number of backends configured on one GenericProxy.
+const MaxProxyBackends = 8
+
+// MinModSecRespBodyLimit and MaxModSecRespBodyLimit bound optional SecResponseBodyLimit overrides.
+const (
+	MinModSecRespBodyLimit = 65536
+	MaxModSecRespBodyLimit = 104857600
+)
+
+// ProxyBackend represents a single upstream target inside a GenericProxy pool.
+type ProxyBackend struct {
+	Addr    string `json:"addr"`
+	Weight  int    `json:"weight"`
+	Enabled bool   `json:"enabled"`
+}
+
+// ValidProxyProfiles enumerates supported GenericProxy application presets.
+var ValidProxyProfiles = map[string]bool{
+	"custom":       true,
+	"webapp":       true,
+	"api":          true,
+	"nextjs":       true,
+	"ai-chat":      true,
+	"ai-inference": true,
+	"websocket":    true,
+	"mcp":          true,
+	"spa":          true,
+}
+
 type GenericProxy struct {
 	Name         string
 	PathPrefix   string
 	UpstreamAddr string
 	WebSocket    bool
 	ExtraHeaders []ProxyHeader
+	Profile      string
+	Streaming    bool
+	InitTimeout  int
+	StripPrefix  bool
+	Backends     []ProxyBackend
+}
+
+// ApplyProxyProfileDefaults applies profile-driven defaults without overwriting
+// an explicitly configured InitTimeout (non-zero).
+func ApplyProxyProfileDefaults(gp *GenericProxy) {
+	if gp == nil {
+		return
+	}
+	if gp.Profile == "" {
+		gp.Profile = "custom"
+	}
+	switch gp.Profile {
+	case "ai-chat", "ai-inference", "mcp":
+		gp.Streaming = true
+		if gp.InitTimeout == 0 {
+			gp.InitTimeout = 300
+		}
+	case "websocket":
+		gp.WebSocket = true
+		if gp.InitTimeout == 0 {
+			gp.InitTimeout = 60
+		}
+	default:
+		if gp.InitTimeout == 0 {
+			gp.InitTimeout = 60
+		}
+	}
+}
+
+// EffectiveProxyBackends returns active backends for gp.
+// When Backends is empty it falls back to UpstreamAddr with weight 1 and enabled=true;
+// otherwise only backends with Enabled == true are returned.
+func EffectiveProxyBackends(gp GenericProxy) []ProxyBackend {
+	if len(gp.Backends) == 0 {
+		if strings.TrimSpace(gp.UpstreamAddr) == "" {
+			return nil
+		}
+		return []ProxyBackend{{
+			Addr:    gp.UpstreamAddr,
+			Weight:  1,
+			Enabled: true,
+		}}
+	}
+	out := make([]ProxyBackend, 0, len(gp.Backends))
+	for _, b := range gp.Backends {
+		if b.Enabled {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+func gcdInt(a, b int) int {
+	if a < 0 {
+		a = -a
+	}
+	if b < 0 {
+		b = -b
+	}
+	for b != 0 {
+		a, b = b, a%b
+	}
+	return a
+}
+
+// NormalizeLoadBalancerSlots validates weights (default 1 when 0, allowed 1..100),
+// divides them by their GCD, and rejects pools exceeding MaxLoadBalancerSlots (32).
+func NormalizeLoadBalancerSlots(backends []ProxyBackend) ([]int, error) {
+	if len(backends) == 0 {
+		return nil, errors.New("at least one enabled backend is required")
+	}
+	weights := make([]int, len(backends))
+	g := 0
+	for i, be := range backends {
+		if be.Weight < 0 || be.Weight > 100 {
+			return nil, fmt.Errorf("backend[%d] weight %d out of range (1..100)", i, be.Weight)
+		}
+		w := be.Weight
+		if w == 0 {
+			w = 1
+		}
+		weights[i] = w
+		if g == 0 {
+			g = w
+		} else {
+			g = gcdInt(g, w)
+		}
+	}
+	if g <= 0 {
+		g = 1
+	}
+	slots := make([]int, len(weights))
+	total := 0
+	for i, w := range weights {
+		s := w / g
+		slots[i] = s
+		total += s
+		if total > MaxLoadBalancerSlots {
+			return nil, fmt.Errorf("loadbalancer normalized weight slots exceed %d; reduce weights or simplify ratios", MaxLoadBalancerSlots)
+		}
+	}
+	return slots, nil
 }
 
 type ProxyHeader struct {
@@ -233,6 +375,30 @@ func (v *Vhost) Validate(sitesRoot, certsRoot string) error {
 			}
 		}
 	}
+	usedProxyNames := make(map[string]string, len(v.ProxyApps)+len(v.GenericProxies)*3)
+	usedProxyPaths := make(map[string]string, len(v.ProxyApps)+len(v.GenericProxies))
+	normProxyPath := func(p string) string {
+		if p != "/" {
+			return strings.TrimRight(p, "/")
+		}
+		return p
+	}
+	claimProxyName := func(name, owner string) error {
+		if prev, exists := usedProxyNames[name]; exists {
+			return fmt.Errorf("proxy name collision: %q used by both %s and %s", name, prev, owner)
+		}
+		usedProxyNames[name] = owner
+		return nil
+	}
+	claimProxyPath := func(p, owner string) error {
+		np := normProxyPath(p)
+		if prev, exists := usedProxyPaths[np]; exists {
+			return fmt.Errorf("proxy path collision: %q used by both %s and %s", np, prev, owner)
+		}
+		usedProxyPaths[np] = owner
+		return nil
+	}
+
 	for _, app := range v.ProxyApps {
 		if !reProxyName.MatchString(app.Name) {
 			return fmt.Errorf("proxy app adı geçersiz: %q", app.Name)
@@ -242,6 +408,13 @@ func (v *Vhost) Validate(sitesRoot, certsRoot string) error {
 		}
 		if app.Port < 1024 || app.Port > 65535 {
 			return fmt.Errorf("proxy app portu aralık dışı (1024..65535): %d", app.Port)
+		}
+		owner := fmt.Sprintf("proxy_app %q", app.Name)
+		if err := claimProxyName(app.Name, owner); err != nil {
+			return err
+		}
+		if err := claimProxyPath(app.Path, owner); err != nil {
+			return err
 		}
 	}
 	if v.ACMEWebroot != "" {
@@ -306,6 +479,17 @@ func (v *Vhost) Validate(sitesRoot, certsRoot string) error {
 			return fmt.Errorf("invalid error page target_path: %q", ep.TargetPath)
 		}
 	}
+	if v.ModSecRespBodyLimit != 0 && (v.ModSecRespBodyLimit < MinModSecRespBodyLimit || v.ModSecRespBodyLimit > MaxModSecRespBodyLimit) {
+		return fmt.Errorf("modsec_resp_body_limit out of range (%d..%d): %d", MinModSecRespBodyLimit, MaxModSecRespBodyLimit, v.ModSecRespBodyLimit)
+	}
+	switch v.ModSecRespBodyLimitAction {
+	case "", "Reject", "ProcessPartial":
+	default:
+		return fmt.Errorf("invalid modsec_resp_body_limit_action: %q", v.ModSecRespBodyLimitAction)
+	}
+	if v.ModSecRespBodyLimitAction != "" && v.ModSecRespBodyLimit == 0 {
+		return fmt.Errorf("modsec_resp_body_limit_action requires modsec_resp_body_limit > 0")
+	}
 	for _, gp := range v.GenericProxies {
 		if !reProxyName.MatchString(gp.Name) {
 			return fmt.Errorf("invalid generic proxy name: %q", gp.Name)
@@ -313,8 +497,54 @@ func (v *Vhost) Validate(sitesRoot, certsRoot string) error {
 		if !reProxyPath.MatchString(gp.PathPrefix) || strings.Contains(gp.PathPrefix, "..") {
 			return fmt.Errorf("invalid generic proxy path_prefix: %q", gp.PathPrefix)
 		}
-		if _, err := ValidateLoopbackUpstream(gp.UpstreamAddr); err != nil {
+		if gp.Profile != "" && !ValidProxyProfiles[gp.Profile] {
+			return fmt.Errorf("invalid generic proxy profile: %q", gp.Profile)
+		}
+		if gp.InitTimeout != 0 && (gp.InitTimeout < 5 || gp.InitTimeout > 600) {
+			return fmt.Errorf("generic proxy %q init_timeout out of range (5..600): %d", gp.Name, gp.InitTimeout)
+		}
+		if len(gp.Backends) > MaxProxyBackends {
+			return fmt.Errorf("generic proxy %q exceeds maximum %d backends", gp.Name, MaxProxyBackends)
+		}
+		owner := fmt.Sprintf("generic_proxy %q", gp.Name)
+		if err := claimProxyName(gp.Name, owner); err != nil {
 			return err
+		}
+		if err := claimProxyPath(gp.PathPrefix, owner); err != nil {
+			return err
+		}
+		for _, be := range gp.Backends {
+			if _, err := ValidateLoopbackUpstream(be.Addr); err != nil {
+				return fmt.Errorf("generic proxy %q backend %q: %w", gp.Name, be.Addr, err)
+			}
+		}
+		gpCopy := gp
+		ApplyProxyProfileDefaults(&gpCopy)
+		enabled := EffectiveProxyBackends(gpCopy)
+		if len(enabled) == 0 {
+			return fmt.Errorf("generic proxy %q requires at least one enabled backend", gp.Name)
+		}
+		for _, be := range enabled {
+			if _, err := ValidateLoopbackUpstream(be.Addr); err != nil {
+				return err
+			}
+		}
+		if len(enabled) > 1 {
+			if _, err := NormalizeLoadBalancerSlots(enabled); err != nil {
+				return fmt.Errorf("generic proxy %q: %w", gp.Name, err)
+			}
+			for i := range enabled {
+				nodeName := fmt.Sprintf("%s_b%d", gp.Name, i+1)
+				if err := claimProxyName(nodeName, fmt.Sprintf("generic_proxy %q lb backend", gp.Name)); err != nil {
+					return err
+				}
+			}
+		}
+		if gpCopy.WebSocket {
+			wsName := gp.Name + "_ws"
+			if err := claimProxyName(wsName, fmt.Sprintf("generic_proxy %q websocket", gp.Name)); err != nil {
+				return err
+			}
 		}
 		for _, h := range gp.ExtraHeaders {
 			if !reHeaderName.MatchString(h.Name) || len(h.Value) == 0 || len(h.Value) > 256 || HasTemplateInjectionChars(h.Value) {

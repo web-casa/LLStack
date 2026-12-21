@@ -15,32 +15,167 @@ var (
 	rePHPVer     = regexp.MustCompile(`^8\.[0-6]$`)
 )
 
-// detectOLSWorker dynamically reads the OLS/LiteHTTPD worker user and group
-// from httpd_config.conf (matching litehttpd.spec's Scheme A1 detection).
-func detectOLSWorker(confPath string) (workerUser, workerGroup string) {
+// OLSIdentity captures the parsed OpenLiteSpeed / LiteHTTPD runtime identity
+// and worker isolation settings from httpd_config.conf.
+type OLSIdentity struct {
+	MasterUser         string `json:"master_user"`
+	WorkerUser         string `json:"worker_user"`
+	WorkerGroup        string `json:"worker_group"`
+	WorkerVault        bool   `json:"worker_vault"`
+	WorkerVaultUnknown bool   `json:"worker_vault_unknown,omitempty"`
+}
+
+var privilegedOLSGroups = map[string]bool{
+	"root":   true,
+	"wheel":  true,
+	"sudo":   true,
+	"docker": true,
+	"adm":    true,
+}
+
+// stripInlineComment strips an unquoted '#' comment (at start of line or preceded
+// by space/tab) while leaving quoted strings intact.
+func stripInlineComment(line string) string {
+	var quote byte
+	escaped := false
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if quote != 0 {
+			if ch == '\\' && quote == '"' {
+				escaped = true
+			} else if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			continue
+		}
+		if ch == '#' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t') {
+			return line[:i]
+		}
+	}
+	return line
+}
+
+// detectOLSIdentity parses top-level user, group, workerUser, and workerVault from
+// httpd_config.conf with brace-depth tracking, tri-state workerVault semantics,
+// and safe fallback rules for worker identity and group.
+func detectOLSIdentity(confPath string) OLSIdentity {
 	if confPath == "" {
 		confPath = defaultOLSConfPath
 	}
-	if b, err := os.ReadFile(confPath); err == nil {
-		for _, line := range strings.Split(string(b), "\n") {
-			fields := strings.Fields(line)
-			if len(fields) < 2 {
+	var masterUser, workerUser, workerGroup string
+	var workerVault, workerVaultUnknown bool
+
+	b, err := os.ReadFile(confPath)
+	if err != nil {
+		workerVaultUnknown = true
+	} else {
+		depth := 0
+		inHeredoc := ""
+		for _, rawLine := range strings.Split(string(b), "\n") {
+			if inHeredoc != "" {
+				if strings.TrimSpace(strings.TrimSuffix(rawLine, "\r")) == inHeredoc {
+					inHeredoc = ""
+				}
 				continue
 			}
-			switch fields[0] {
-			case "user":
-				if workerUser == "" && reUserName.MatchString(fields[1]) {
-					workerUser = fields[1]
+			uncommented := stripInlineComment(strings.TrimSuffix(rawLine, "\r"))
+			line := strings.TrimSpace(uncommented)
+			if line == "" {
+				continue
+			}
+			if idx := strings.Index(line, "<<<"); idx >= 0 {
+				marker := strings.TrimSpace(line[idx+3:])
+				if marker != "" && !strings.ContainsAny(marker, " \t{}") {
+					inHeredoc = marker
+					continue
 				}
-			case "group":
-				if workerGroup == "" && reUserName.MatchString(fields[1]) {
-					workerGroup = fields[1]
+			}
+			if depth == 0 {
+				fields := strings.Fields(line)
+				if len(fields) >= 2 {
+					switch fields[0] {
+					case "user":
+						if masterUser == "" && reUserName.MatchString(fields[1]) {
+							masterUser = fields[1]
+						}
+					case "group":
+						if workerGroup == "" && reUserName.MatchString(fields[1]) {
+							workerGroup = fields[1]
+						}
+					case "workerUser":
+						if workerUser == "" && reUserName.MatchString(fields[1]) {
+							workerUser = fields[1]
+						}
+					case "workerVault":
+						switch strings.ToLower(fields[1]) {
+						case "1", "on", "true":
+							workerVault = true
+						case "0", "off", "false":
+							workerVault = false
+						default:
+							workerVault = false
+							workerVaultUnknown = true
+						}
+					}
+				}
+			}
+			var quote byte
+			escaped := false
+			for i := 0; i < len(uncommented); i++ {
+				ch := uncommented[i]
+				if escaped {
+					escaped = false
+					continue
+				}
+				if quote != 0 {
+					if ch == '\\' && quote == '"' {
+						escaped = true
+					} else if ch == quote {
+						quote = 0
+					}
+					continue
+				}
+				if ch == '"' || ch == '\'' {
+					quote = ch
+					continue
+				}
+				if ch == '{' {
+					depth++
+				} else if ch == '}' && depth > 0 {
+					depth--
 				}
 			}
 		}
+		if workerVaultUnknown {
+			workerVault = false
+		}
 	}
-	if workerUser == "" {
-		workerUser = "nobody"
+
+	if masterUser == "" {
+		masterUser = "nobody"
+	}
+
+	resolvedWorker := masterUser
+	if workerUser != "" {
+		if confPath == defaultOLSConfPath {
+			if _, err := user.Lookup(workerUser); err == nil {
+				resolvedWorker = workerUser
+			}
+		} else {
+			resolvedWorker = workerUser
+		}
+	}
+
+	if workerGroup != "" && privilegedOLSGroups[strings.ToLower(workerGroup)] {
+		workerGroup = ""
 	}
 	if workerGroup == "" {
 		if _, err := user.LookupGroup("nogroup"); err == nil {
@@ -51,7 +186,21 @@ func detectOLSWorker(confPath string) (workerUser, workerGroup string) {
 			workerGroup = "root"
 		}
 	}
-	return workerUser, workerGroup
+
+	return OLSIdentity{
+		MasterUser:         masterUser,
+		WorkerUser:         resolvedWorker,
+		WorkerGroup:        workerGroup,
+		WorkerVault:        workerVault,
+		WorkerVaultUnknown: workerVaultUnknown,
+	}
+}
+
+// detectOLSWorker dynamically reads the OLS/LiteHTTPD worker user and group
+// from httpd_config.conf (matching litehttpd.spec's Scheme A1 detection).
+func detectOLSWorker(confPath string) (workerUser, workerGroup string) {
+	id := detectOLSIdentity(confPath)
+	return id.WorkerUser, id.WorkerGroup
 }
 
 // resolveLSPHPBinary resolves the lsphp binary for phpVersion (e.g. "8.5"),

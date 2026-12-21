@@ -71,9 +71,12 @@ func BuildDesiredVhost(
 	}
 
 	var flags struct {
-		WAFEnabled  bool  `json:"waf_enabled"`
-		EnableGzip  bool  `json:"enable_gzip"`
-		TLSRedirect *bool `json:"tls_redirect"`
+		WAFEnabled                bool   `json:"waf_enabled"`
+		EnableGzip                bool   `json:"enable_gzip"`
+		EnableZstd                bool   `json:"enable_zstd"`
+		TLSRedirect               *bool  `json:"tls_redirect"`
+		ModSecRespBodyLimit       int    `json:"modsec_resp_body_limit"`
+		ModSecRespBodyLimitAction string `json:"modsec_resp_body_limit_action"`
 	}
 	if st.FeatureFlags != "" {
 		_ = json.Unmarshal([]byte(st.FeatureFlags), &flags)
@@ -104,18 +107,21 @@ func BuildDesiredVhost(
 	}
 
 	v := Vhost{
-		SiteID:          st.ID,
-		Domain:          mainDomain,
-		Aliases:         aliases,
-		PHPVersion:      ver,
-		IndexFiles:      []string{"index.php", "index.html"},
-		WAF:             flags.WAFEnabled,
-		EnableGzip:      flags.EnableGzip,
-		ProxyApps:       proxyApps,
-		ACMEWebroot:     acmeRoot,
-		DocRootRel:      st.DocRootRel,
-		MaintenanceMode: st.MaintenanceMode,
-		Suspended:       st.Status == "suspended",
+		SiteID:                    st.ID,
+		Domain:                    mainDomain,
+		Aliases:                   aliases,
+		PHPVersion:                ver,
+		IndexFiles:                []string{"index.php", "index.html"},
+		WAF:                       flags.WAFEnabled,
+		EnableGzip:                flags.EnableGzip,
+		EnableZstd:                flags.EnableZstd,
+		ModSecRespBodyLimit:       flags.ModSecRespBodyLimit,
+		ModSecRespBodyLimitAction: flags.ModSecRespBodyLimitAction,
+		ProxyApps:                 proxyApps,
+		ACMEWebroot:               acmeRoot,
+		DocRootRel:                st.DocRootRel,
+		MaintenanceMode:           st.MaintenanceMode,
+		Suspended:                 st.Status == "suspended",
 	}
 
 	if sslOn && mainDomain != "" && opts.CertsRoot != "" {
@@ -240,12 +246,23 @@ func BuildDesiredVhostFromStore(ctx context.Context, db *store.Store, st *store.
 			return Vhost{}, fmt.Errorf("validate site %s proxy %q headers: %w", st.ID, p.Name, err)
 		}
 		sort.Slice(hdrs, func(i, j int) bool { return hdrs[i].Name < hdrs[j].Name })
+		var backends []ProxyBackend
+		if raw := strings.TrimSpace(p.BackendsJSON); raw != "" && raw != "[]" {
+			if err := json.Unmarshal([]byte(raw), &backends); err != nil {
+				return Vhost{}, fmt.Errorf("decode site %s proxy %q backends: %w", st.ID, p.Name, err)
+			}
+		}
 		v.GenericProxies = append(v.GenericProxies, GenericProxy{
 			Name:         p.Name,
 			PathPrefix:   p.PathPrefix,
 			UpstreamAddr: p.UpstreamAddr,
 			WebSocket:    p.WebSocket,
 			ExtraHeaders: hdrs,
+			Profile:      p.Profile,
+			Streaming:    p.Streaming,
+			InitTimeout:  p.InitTimeout,
+			StripPrefix:  p.StripPrefix,
+			Backends:     backends,
 		})
 	}
 

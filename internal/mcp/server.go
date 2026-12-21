@@ -23,6 +23,7 @@ import (
 	"github.com/web-casa/llstack-panel/internal/advisor"
 	"github.com/web-casa/llstack-panel/internal/audit"
 	"github.com/web-casa/llstack-panel/internal/auth"
+	"github.com/web-casa/llstack-panel/internal/ols"
 	"github.com/web-casa/llstack-panel/internal/privclient"
 	"github.com/web-casa/llstack-panel/internal/site"
 	"github.com/web-casa/llstack-panel/internal/store"
@@ -47,11 +48,13 @@ type SiteOps interface {
 
 // Deps injects dependencies from the panel API server into the native MCP server.
 type Deps struct {
-	Store   *store.Store
-	Audit   *audit.Service
-	Sites   SiteOps
-	Priv    *privclient.Client
-	Version string
+	Store     *store.Store
+	Audit     *audit.Service
+	Sites     SiteOps
+	SiteLocks *ols.SiteLockMap
+	Priv      *privclient.Client
+	LiteHTTPD advisor.LiteHTTPDCapabilitiesProvider
+	Version   string
 }
 
 type mcpSession struct {
@@ -72,7 +75,8 @@ type authPrincipal struct {
 
 // Server serves Streamable HTTP MCP traffic at /mcp and tool discovery at /mcp/tools.
 type Server struct {
-	deps Deps
+	deps      Deps
+	siteLocks *ols.SiteLockMap
 
 	mu        sync.Mutex
 	sessions  map[string]*mcpSession
@@ -80,10 +84,32 @@ type Server struct {
 }
 
 func New(deps Deps) *Server {
-	return &Server{
-		deps:     deps,
-		sessions: make(map[string]*mcpSession),
+	locks := deps.SiteLocks
+	if locks == nil {
+		if lp, ok := deps.Sites.(interface{ SiteLocks() *ols.SiteLockMap }); ok {
+			locks = lp.SiteLocks()
+		}
 	}
+	if locks == nil {
+		locks = ols.NewSiteLockMap()
+	}
+	return &Server{
+		deps:      deps,
+		siteLocks: locks,
+		sessions:  make(map[string]*mcpSession),
+	}
+}
+
+func (s *Server) reconcileSiteVhostUnlocked(ctx context.Context, siteID string) error {
+	if s.deps.Sites == nil {
+		return nil
+	}
+	if u, ok := s.deps.Sites.(interface {
+		ReconcileVhostUnlocked(ctx context.Context, siteID string) error
+	}); ok {
+		return u.ReconcileVhostUnlocked(ctx, siteID)
+	}
+	return s.deps.Sites.ReconcileVhost(ctx, siteID)
 }
 
 // IsEnabled checks SQLite system_settings for mcp.enabled == "1".
@@ -525,7 +551,11 @@ func (s *Server) canAccessSite(ctx context.Context, p *authPrincipal, siteID str
 }
 
 func (s *Server) evalAdvisor(ctx context.Context) (*advisor.Report, error) {
-	return advisor.New(s.deps.Store, s.deps.Audit).Evaluate(ctx)
+	svc := advisor.New(s.deps.Store, s.deps.Audit)
+	if s.deps.LiteHTTPD != nil {
+		svc.SetLiteHTTPD(s.deps.LiteHTTPD)
+	}
+	return svc.Evaluate(ctx)
 }
 
 func writeMCPJSON(w http.ResponseWriter, code int, v any) {

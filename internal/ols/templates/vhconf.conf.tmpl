@@ -7,6 +7,9 @@ vhDomain                  {{ .Domain }}
 vhAliases                 {{ .AliasesLine }}
 {{- end }}
 enableGzip                {{ .EnableGzip }}
+{{- if .EnableZstd }}
+enableZstd                1
+{{- end }}
 
 index  {
   useServer               0
@@ -39,7 +42,7 @@ extprocessor {{ .LSAPIName }} {
   maxConns                35
   initTimeout             60
   retryTimeout            0
-  persistConn             1
+  persistConn             0
   respBuffer              0
   autoStart               0
   backlog                 100
@@ -66,6 +69,10 @@ RewriteRule ^(.*)$ https://%{HTTP_HOST}$1 [R=301,L]
 {{- range .Redirects }}
 RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
 RewriteRule ^{{ .SourcePath }}$ {{ .TargetURL }} [R={{ .StatusCode }},L{{ if .PreserveQuery }},QSA{{ end }}]
+{{- end }}
+{{- range .StripPrefixRules }}
+RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
+{{ . }}
 {{- end }}
 END_rules
 {{- end }}
@@ -105,18 +112,37 @@ context {{ .ContextExpr }} {
 }
 {{- end }}
 {{- range .GenericProxies }}
+{{- if .IsLB }}
+{{- range .Backends }}
 
 extprocessor {{ .Name }} {
   type                    proxy
-  address                 {{ .UpstreamAddr }}
+  address                 {{ .Addr }}
   maxConns                100
-  initTimeout             60
+  initTimeout             {{ .InitTimeout }}
   retryTimeout            0
   respBuffer              0
 }
+{{- end }}
+
+extprocessor {{ .Name }} {
+  type                    loadbalancer
+  workers                 {{ .Workers }}
+}
+{{- else }}
+
+extprocessor {{ .Name }} {
+  type                    proxy
+  address                 {{ .WSAddr }}
+  maxConns                100
+  initTimeout             {{ .InitTimeout }}
+  retryTimeout            0
+  respBuffer              0
+}
+{{- end }}
 
 context {{ .PathPrefix }} {
-  type                    proxy
+  type                    {{ .ContextType }}
   handler                 {{ .Name }}
   addDefaultCharset       off
 {{- if .ExtraHeaders }}
@@ -131,7 +157,7 @@ END_headers
 
 vhWebsocket {{ .Name }}_ws {
   uri                     {{ .PathPrefix }}
-  address                 {{ .UpstreamAddr }}
+  address                 {{ .WSAddr }}
 }
 {{- end }}
 {{- end }}
@@ -171,6 +197,12 @@ module mod_security {
   modsecurity  on
   modsecurity_rules <<<END_rules
 Include /usr/local/lsws/conf/modsec/owasp-crs.conf
+{{- if gt .ModSecRespBodyLimit 0 }}
+SecResponseBodyLimit {{ .ModSecRespBodyLimit }}
+{{- if .ModSecRespBodyLimitAction }}
+SecResponseBodyLimitAction {{ .ModSecRespBodyLimitAction }}
+{{- end }}
+{{- end }}
 END_rules
 }
 {{- end }}

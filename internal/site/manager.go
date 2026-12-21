@@ -148,12 +148,22 @@ func (m *Manager) SetSiteLocks(locks *ols.SiteLockMap) {
 	m.siteLocks = locks
 }
 
+// SiteLocks returns the injected shared per-site mutex map (or nil if unset).
+func (m *Manager) SiteLocks() *ols.SiteLockMap {
+	return m.siteLocks
+}
+
 // ReconcileVhost rebuilds and applies the site's complete LiteHTTPD vhost from SQLite desired state,
 // preserving domains, SSL/TLSRedirect, WAF/Gzip flags, ACMEWebroot, and active Node.js ProxyApps.
 func (m *Manager) ReconcileVhost(ctx context.Context, siteID string) error {
 	unlock := m.siteLocks.Lock(siteID)
 	defer unlock()
+	return m.ReconcileVhostUnlocked(ctx, siteID)
+}
 
+// ReconcileVhostUnlocked rebuilds and applies the site's complete LiteHTTPD vhost assuming
+// the caller already holds m.SiteLocks().Lock(siteID).
+func (m *Manager) ReconcileVhostUnlocked(ctx context.Context, siteID string) error {
 	st, err := m.store.GetSite(ctx, siteID)
 	if err != nil {
 		return err
@@ -564,16 +574,38 @@ var AllowedFeatures = map[string]bool{
 	"node": true, "git": true, "ssh": true,
 }
 
-// SetFeatureFlags, site özellik bayraklarını günceller. Kullanılmayan
-// runtime'ların bağlanması W6+ paketlerinde uygulanır; burada bayraklar
-// desired state olarak kaydedilir.
+// SetFeatureFlags merges runtime feature flags into existing site feature_flags
+// without clobbering non-runtime flags such as waf_enabled, tls_redirect,
+// enable_gzip, enable_zstd, or ModSecurity response body limit settings.
 func (m *Manager) SetFeatureFlags(ctx context.Context, siteID string, flags map[string]bool) error {
 	for k := range flags {
 		if !AllowedFeatures[k] {
 			return fmt.Errorf("bilinmeyen özellik: %q", k)
 		}
 	}
-	b, err := json.Marshal(flags)
+	unlock := m.siteLocks.Lock(siteID)
+	defer unlock()
+
+	st, err := m.store.GetSite(ctx, siteID)
+	if err != nil {
+		return err
+	}
+	if st == nil {
+		return fmt.Errorf("site yok: %s", siteID)
+	}
+	merged := map[string]any{}
+	if strings.TrimSpace(st.FeatureFlags) != "" {
+		if err := json.Unmarshal([]byte(st.FeatureFlags), &merged); err != nil {
+			return fmt.Errorf("decode existing feature_flags: %w", err)
+		}
+		if merged == nil {
+			merged = map[string]any{}
+		}
+	}
+	for k, v := range flags {
+		merged[k] = v
+	}
+	b, err := json.Marshal(merged)
 	if err != nil {
 		return err
 	}

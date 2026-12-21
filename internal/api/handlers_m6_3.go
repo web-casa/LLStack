@@ -37,6 +37,18 @@ func (s *Server) reconcileSiteVhost(ctx context.Context, siteID string) error {
 	return s.deps.Sites.ReconcileVhost(ctx, siteID)
 }
 
+func (s *Server) reconcileSiteVhostUnlocked(ctx context.Context, siteID string) error {
+	if s.deps.Sites == nil {
+		return nil
+	}
+	if u, ok := s.deps.Sites.(interface {
+		ReconcileVhostUnlocked(ctx context.Context, siteID string) error
+	}); ok {
+		return u.ReconcileVhostUnlocked(ctx, siteID)
+	}
+	return s.deps.Sites.ReconcileVhost(ctx, siteID)
+}
+
 func (s *Server) syncSiteHtpasswd(ctx context.Context, siteID string) error {
 	if s.deps.Priv == nil {
 		return nil
@@ -140,6 +152,18 @@ func (s *Server) handleSiteDomainDelete(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadRequest, "invalid domain id")
 		return
 	}
+	unlock := s.siteLocks.Lock(siteID)
+	defer unlock()
+
+	prev, err := s.deps.Store.GetDomainByID(r.Context(), domID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if prev == nil || prev.SiteID != siteID || prev.Kind == "main" {
+		writeErr(w, http.StatusNotFound, "alias domain not found (cannot remove primary domain)")
+		return
+	}
 	deleted, err := s.deps.Store.DeleteDomainByID(r.Context(), siteID, domID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -149,7 +173,21 @@ func (s *Server) handleSiteDomainDelete(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusNotFound, "alias domain not found (cannot remove primary domain)")
 		return
 	}
-	_ = s.reconcileSiteVhost(r.Context(), siteID)
+	if err := s.reconcileSiteVhostUnlocked(r.Context(), siteID); err != nil {
+		if restID, rErr := s.deps.Store.InsertDomain(r.Context(), store.Domain{
+			SiteID: prev.SiteID,
+			Domain: prev.Domain,
+			Kind:   prev.Kind,
+		}); rErr != nil {
+			if s.deps.Log != nil {
+				s.deps.Log.Error("failed to restore deleted alias domain after reconcile failure", "site", siteID, "domain", prev.Domain, "error", rErr)
+			}
+		} else if prev.SSLenabled == 1 {
+			_ = s.deps.Store.SetDomainSSL(r.Context(), restID, true)
+		}
+		writeErr(w, http.StatusBadGateway, "vhost reconcile failed (domain restored): "+err.Error())
+		return
+	}
 	s.auditAction(r.Context(), u.Username, "site.domain.delete", siteID, map[string]any{"domain_id": domID})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
@@ -417,6 +455,26 @@ func (s *Server) handleRedirectDelete(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid rule id")
 		return
 	}
+	unlock := s.siteLocks.Lock(siteID)
+	defer unlock()
+
+	rows, err := s.deps.Store.ListSiteRedirects(r.Context(), siteID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var prev *store.SiteRedirect
+	for i := range rows {
+		if rows[i].ID == ruleID {
+			cp := rows[i]
+			prev = &cp
+			break
+		}
+	}
+	if prev == nil {
+		writeErr(w, http.StatusNotFound, "redirect rule not found")
+		return
+	}
 	deleted, err := s.deps.Store.DeleteSiteRedirect(r.Context(), siteID, ruleID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -426,7 +484,13 @@ func (s *Server) handleRedirectDelete(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "redirect rule not found")
 		return
 	}
-	_ = s.reconcileSiteVhost(r.Context(), siteID)
+	if err := s.reconcileSiteVhostUnlocked(r.Context(), siteID); err != nil {
+		if _, rErr := s.deps.Store.InsertSiteRedirect(r.Context(), *prev); rErr != nil && s.deps.Log != nil {
+			s.deps.Log.Error("failed to restore deleted redirect rule after reconcile failure", "site", siteID, "rule_id", ruleID, "error", rErr)
+		}
+		writeErr(w, http.StatusBadGateway, "vhost reconcile failed (redirect restored): "+err.Error())
+		return
+	}
 	s.auditAction(r.Context(), u.Username, "site.redirect.delete", siteID, map[string]any{"rule_id": ruleID})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
@@ -543,6 +607,26 @@ func (s *Server) handleDirPrivacyDelete(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadRequest, "invalid auth id")
 		return
 	}
+	unlock := s.siteLocks.Lock(siteID)
+	defer unlock()
+
+	rows, err := s.deps.Store.ListSiteDirAuth(r.Context(), siteID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var prev *store.SiteDirAuth
+	for i := range rows {
+		if rows[i].ID == authID {
+			cp := rows[i]
+			prev = &cp
+			break
+		}
+	}
+	if prev == nil {
+		writeErr(w, http.StatusNotFound, "directory auth entry not found")
+		return
+	}
 	deleted, err := s.deps.Store.DeleteSiteDirAuth(r.Context(), siteID, authID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -552,8 +636,22 @@ func (s *Server) handleDirPrivacyDelete(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusNotFound, "directory auth entry not found")
 		return
 	}
-	_ = s.syncSiteHtpasswd(r.Context(), siteID)
-	_ = s.reconcileSiteVhost(r.Context(), siteID)
+	restoreDirAuth := func() {
+		if _, rErr := s.deps.Store.UpsertSiteDirAuth(r.Context(), *prev); rErr != nil && s.deps.Log != nil {
+			s.deps.Log.Error("failed to restore deleted dir auth entry", "site", siteID, "auth_id", authID, "error", rErr)
+		}
+		_ = s.syncSiteHtpasswd(r.Context(), siteID)
+	}
+	if err := s.syncSiteHtpasswd(r.Context(), siteID); err != nil {
+		restoreDirAuth()
+		writeErr(w, http.StatusBadGateway, "htpasswd sync failed (entry restored): "+err.Error())
+		return
+	}
+	if err := s.reconcileSiteVhostUnlocked(r.Context(), siteID); err != nil {
+		restoreDirAuth()
+		writeErr(w, http.StatusBadGateway, "vhost reconcile failed (entry restored): "+err.Error())
+		return
+	}
 	s.auditAction(r.Context(), u.Username, "site.dir_privacy.delete", siteID, map[string]any{"auth_id": authID})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
@@ -631,6 +729,26 @@ func (s *Server) handleIPRuleDelete(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid rule id")
 		return
 	}
+	unlock := s.siteLocks.Lock(siteID)
+	defer unlock()
+
+	rows, err := s.deps.Store.ListSiteIPRules(r.Context(), siteID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var prev *store.SiteIPRule
+	for i := range rows {
+		if rows[i].ID == ruleID {
+			cp := rows[i]
+			prev = &cp
+			break
+		}
+	}
+	if prev == nil {
+		writeErr(w, http.StatusNotFound, "ip rule not found")
+		return
+	}
 	deleted, err := s.deps.Store.DeleteSiteIPRule(r.Context(), siteID, ruleID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -640,7 +758,13 @@ func (s *Server) handleIPRuleDelete(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "ip rule not found")
 		return
 	}
-	_ = s.reconcileSiteVhost(r.Context(), siteID)
+	if err := s.reconcileSiteVhostUnlocked(r.Context(), siteID); err != nil {
+		if _, rErr := s.deps.Store.InsertSiteIPRule(r.Context(), *prev); rErr != nil && s.deps.Log != nil {
+			s.deps.Log.Error("failed to restore deleted ip rule after reconcile failure", "site", siteID, "rule_id", ruleID, "error", rErr)
+		}
+		writeErr(w, http.StatusBadGateway, "vhost reconcile failed (ip rule restored): "+err.Error())
+		return
+	}
 	s.auditAction(r.Context(), u.Username, "site.ip_rule.delete", siteID, map[string]any{"rule_id": ruleID})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
@@ -705,16 +829,20 @@ func (s *Server) handleErrorPagesPut(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) reservedLoopbackPorts() map[int]string {
 	blocked := map[int]string{
-		22:   "ssh",
-		80:   "http",
-		443:  "https",
-		2222: "sftp",
-		3306: "mariadb/mysql",
-		5432: "postgresql",
-		6379: "redis/valkey",
-		7080: "litehttpd-webadmin",
-		8080: "llstack-panel",
-		9100: "node-exporter",
+		22:    "ssh",
+		80:    "http",
+		443:   "https",
+		2222:  "sftp",
+		2375:  "docker",
+		2376:  "docker-tls",
+		3306:  "mariadb/mysql",
+		5432:  "postgresql",
+		6379:  "redis/valkey",
+		7080:  "litehttpd-webadmin",
+		8080:  "llstack-panel",
+		8443:  "panel-https",
+		9100:  "node-exporter",
+		11211: "memcached",
 	}
 	if s.deps.Cfg != nil {
 		if _, pStr, err := net.SplitHostPort(strings.TrimSpace(s.deps.Cfg.Listen.Address)); err == nil {
@@ -771,6 +899,153 @@ func (s *Server) handleProxiesList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
+type siteProxyRequest struct {
+	Name         string             `json:"name"`
+	PathPrefix   string             `json:"path_prefix"`
+	UpstreamAddr string             `json:"upstream_addr"`
+	WebSocket    bool               `json:"websocket"`
+	ExtraHeaders *map[string]string `json:"extra_headers"`
+	Profile      string             `json:"profile"`
+	Streaming    bool               `json:"streaming"`
+	InitTimeout  int                `json:"init_timeout"`
+	StripPrefix  bool               `json:"strip_prefix"`
+	Backends     []ols.ProxyBackend `json:"backends"`
+	Enabled      *bool              `json:"enabled"`
+}
+
+func (s *Server) buildAndValidateSiteProxy(ctx context.Context, siteID string, isAdmin bool, req siteProxyRequest, defaultEnabled bool, defaultHeadersJSON string) (store.SiteProxy, int, string) {
+	if req.ExtraHeaders != nil {
+		if _, err := ols.ValidateExtraHeaders(*req.ExtraHeaders); err != nil {
+			return store.SiteProxy{}, http.StatusBadRequest, err.Error()
+		}
+	}
+	prefix := strings.TrimSpace(req.PathPrefix)
+	if !strings.HasPrefix(prefix, "/") || strings.Contains(prefix, "..") || ols.HasTemplateInjectionChars(prefix) {
+		return store.SiteProxy{}, http.StatusBadRequest, "invalid path_prefix"
+	}
+	if strings.HasPrefix(prefix, "/.well-known") {
+		return store.SiteProxy{}, http.StatusBadRequest, "cannot proxy /.well-known ACME challenge path"
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" || ols.HasTemplateInjectionChars(name) || len(name) > 32 {
+		return store.SiteProxy{}, http.StatusBadRequest, "invalid proxy name"
+	}
+
+	profile := strings.ToLower(strings.TrimSpace(req.Profile))
+	if profile != "" && !ols.ValidProxyProfiles[profile] {
+		return store.SiteProxy{}, http.StatusBadRequest, fmt.Sprintf("invalid proxy profile %q", profile)
+	}
+	if req.InitTimeout != 0 && (req.InitTimeout < 5 || req.InitTimeout > 600) {
+		return store.SiteProxy{}, http.StatusBadRequest, "init_timeout must be 0 (profile default) or 5..600 seconds"
+	}
+	if len(req.Backends) > ols.MaxProxyBackends {
+		return store.SiteProxy{}, http.StatusBadRequest, fmt.Sprintf("at most %d backends allowed", ols.MaxProxyBackends)
+	}
+
+	var cleanedBackends []ols.ProxyBackend
+	if len(req.Backends) > 0 {
+		cleanedBackends = make([]ols.ProxyBackend, len(req.Backends))
+		for i, be := range req.Backends {
+			if be.Weight < 0 || be.Weight > 100 {
+				return store.SiteProxy{}, http.StatusBadRequest, fmt.Sprintf("backend[%d] weight out of range (1..100)", i)
+			}
+			w := be.Weight
+			if w == 0 {
+				w = 1
+			}
+			cleanedBackends[i] = ols.ProxyBackend{
+				Addr:    strings.TrimSpace(be.Addr),
+				Weight:  w,
+				Enabled: be.Enabled,
+			}
+		}
+	}
+
+	upstreamAddr := strings.TrimSpace(req.UpstreamAddr)
+	gp := ols.GenericProxy{
+		Name:         name,
+		PathPrefix:   prefix,
+		UpstreamAddr: upstreamAddr,
+		WebSocket:    req.WebSocket,
+		Profile:      profile,
+		Streaming:    req.Streaming,
+		InitTimeout:  req.InitTimeout,
+		StripPrefix:  req.StripPrefix,
+		Backends:     cleanedBackends,
+	}
+	ols.ApplyProxyProfileDefaults(&gp)
+
+	// Validate ALL submitted backends (including disabled ones) so illegal addresses can never be persisted.
+	for _, be := range cleanedBackends {
+		if err := s.validateProxyUpstreamPolicy(ctx, siteID, be.Addr, isAdmin); err != nil {
+			status := http.StatusBadRequest
+			if !isAdmin && strings.Contains(err.Error(), "administrator privileges") {
+				status = http.StatusForbidden
+			}
+			return store.SiteProxy{}, status, err.Error()
+		}
+	}
+
+	enabled := ols.EffectiveProxyBackends(gp)
+	if len(enabled) == 0 {
+		return store.SiteProxy{}, http.StatusBadRequest, "at least one enabled backend or upstream_addr is required"
+	}
+	if len(enabled) > 1 {
+		if _, err := ols.NormalizeLoadBalancerSlots(enabled); err != nil {
+			return store.SiteProxy{}, http.StatusBadRequest, err.Error()
+		}
+	}
+	if len(cleanedBackends) == 0 {
+		for _, be := range enabled {
+			if err := s.validateProxyUpstreamPolicy(ctx, siteID, be.Addr, isAdmin); err != nil {
+				status := http.StatusBadRequest
+				if !isAdmin && strings.Contains(err.Error(), "administrator privileges") {
+					status = http.StatusForbidden
+				}
+				return store.SiteProxy{}, status, err.Error()
+			}
+		}
+	}
+	if upstreamAddr == "" {
+		upstreamAddr = enabled[0].Addr
+	}
+
+	var hdrJSON []byte
+	if req.ExtraHeaders == nil {
+		if strings.TrimSpace(defaultHeadersJSON) == "" {
+			hdrJSON = []byte("{}")
+		} else {
+			hdrJSON = []byte(defaultHeadersJSON)
+		}
+	} else if len(*req.ExtraHeaders) == 0 {
+		hdrJSON = []byte("{}")
+	} else {
+		hdrJSON, _ = json.Marshal(*req.ExtraHeaders)
+	}
+	backendsJSON := []byte("[]")
+	if len(cleanedBackends) > 0 {
+		backendsJSON, _ = json.Marshal(cleanedBackends)
+	}
+	en := defaultEnabled
+	if req.Enabled != nil {
+		en = *req.Enabled
+	}
+	return store.SiteProxy{
+		SiteID:           siteID,
+		Name:             name,
+		PathPrefix:       prefix,
+		UpstreamAddr:     upstreamAddr,
+		WebSocket:        gp.WebSocket,
+		ExtraHeadersJSON: string(hdrJSON),
+		Profile:          gp.Profile,
+		Streaming:        gp.Streaming,
+		InitTimeout:      gp.InitTimeout,
+		StripPrefix:      gp.StripPrefix,
+		BackendsJSON:     string(backendsJSON),
+		Enabled:          en,
+	}, 0, ""
+}
+
 func (s *Server) handleProxyCreate(w http.ResponseWriter, r *http.Request) {
 	siteID := r.PathValue("id")
 	u, ok := s.canAccessSite(w, r, siteID)
@@ -780,71 +1055,98 @@ func (s *Server) handleProxyCreate(w http.ResponseWriter, r *http.Request) {
 	roleName, _ := s.deps.Store.GetRoleName(r.Context(), u.RoleID)
 	isAdmin := roleName == "admin"
 
-	var req struct {
-		Name         string            `json:"name"`
-		PathPrefix   string            `json:"path_prefix"`
-		UpstreamAddr string            `json:"upstream_addr"`
-		WebSocket    bool              `json:"websocket"`
-		ExtraHeaders map[string]string `json:"extra_headers"`
-		Enabled      *bool             `json:"enabled"`
-	}
+	var req siteProxyRequest
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	if err := s.validateProxyUpstreamPolicy(r.Context(), siteID, req.UpstreamAddr, isAdmin); err != nil {
-		status := http.StatusBadRequest
-		if !isAdmin && strings.Contains(err.Error(), "administrator privileges") {
-			status = http.StatusForbidden
-		}
-		writeErr(w, status, err.Error())
+	unlock := s.siteLocks.Lock(siteID)
+	defer unlock()
+
+	proxy, errCode, errMsg := s.buildAndValidateSiteProxy(r.Context(), siteID, isAdmin, req, true, "{}")
+	if errCode != 0 {
+		writeErr(w, errCode, errMsg)
 		return
 	}
-	if _, err := ols.ValidateExtraHeaders(req.ExtraHeaders); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	prefix := strings.TrimSpace(req.PathPrefix)
-	if !strings.HasPrefix(prefix, "/") || strings.Contains(prefix, "..") || ols.HasTemplateInjectionChars(prefix) {
-		writeErr(w, http.StatusBadRequest, "invalid path_prefix")
-		return
-	}
-	if strings.HasPrefix(prefix, "/.well-known") {
-		writeErr(w, http.StatusBadRequest, "cannot proxy /.well-known ACME challenge path")
-		return
-	}
-	name := strings.TrimSpace(req.Name)
-	if name == "" || ols.HasTemplateInjectionChars(name) || len(name) > 32 {
-		writeErr(w, http.StatusBadRequest, "invalid proxy name")
-		return
-	}
-	hdrJSON, _ := json.Marshal(req.ExtraHeaders)
-	if len(req.ExtraHeaders) == 0 {
-		hdrJSON = []byte("{}")
-	}
-	en := true
-	if req.Enabled != nil {
-		en = *req.Enabled
-	}
-	id, err := s.deps.Store.InsertSiteProxy(r.Context(), store.SiteProxy{
-		SiteID:           siteID,
-		Name:             name,
-		PathPrefix:       prefix,
-		UpstreamAddr:     strings.TrimSpace(req.UpstreamAddr),
-		WebSocket:        req.WebSocket,
-		ExtraHeadersJSON: string(hdrJSON),
-		Enabled:          en,
-	})
+	id, err := s.deps.Store.InsertSiteProxy(r.Context(), proxy)
 	if err != nil {
 		writeErr(w, http.StatusConflict, err.Error())
 		return
 	}
-	if err := s.reconcileSiteVhost(r.Context(), siteID); err != nil {
+	proxy.ID = id
+	if err := s.reconcileSiteVhostUnlocked(r.Context(), siteID); err != nil {
 		_, _ = s.deps.Store.DeleteSiteProxy(r.Context(), siteID, id)
 		writeErr(w, http.StatusBadGateway, "vhost reconcile failed: "+err.Error())
 		return
 	}
-	s.auditAction(r.Context(), u.Username, "site.proxy.create", siteID, map[string]any{"name": name, "path": prefix, "upstream": req.UpstreamAddr})
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "status": "ok"})
+	s.auditAction(r.Context(), u.Username, "site.proxy.create", siteID, map[string]any{
+		"name":     proxy.Name,
+		"path":     proxy.PathPrefix,
+		"upstream": proxy.UpstreamAddr,
+		"profile":  proxy.Profile,
+	})
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "status": "ok", "proxy": proxy})
+}
+
+func (s *Server) handleProxyUpdate(w http.ResponseWriter, r *http.Request) {
+	siteID := r.PathValue("id")
+	u, ok := s.canAccessSite(w, r, siteID)
+	if !ok {
+		return
+	}
+	proxyID, err := strconv.ParseInt(r.PathValue("proxyId"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid proxy id")
+		return
+	}
+	roleName, _ := s.deps.Store.GetRoleName(r.Context(), u.RoleID)
+	isAdmin := roleName == "admin"
+
+	var req siteProxyRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	unlock := s.siteLocks.Lock(siteID)
+	defer unlock()
+
+	prev, err := s.deps.Store.GetSiteProxy(r.Context(), siteID, proxyID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if prev == nil {
+		writeErr(w, http.StatusNotFound, "proxy rule not found")
+		return
+	}
+	next, errCode, errMsg := s.buildAndValidateSiteProxy(r.Context(), siteID, isAdmin, req, prev.Enabled, prev.ExtraHeadersJSON)
+	if errCode != 0 {
+		writeErr(w, errCode, errMsg)
+		return
+	}
+	next.ID = proxyID
+	next.CreatedAt = prev.CreatedAt
+
+	updated, err := s.deps.Store.UpdateSiteProxy(r.Context(), next)
+	if err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	if !updated {
+		writeErr(w, http.StatusNotFound, "proxy rule not found")
+		return
+	}
+	if err := s.reconcileSiteVhostUnlocked(r.Context(), siteID); err != nil {
+		_, _ = s.deps.Store.UpdateSiteProxy(r.Context(), *prev)
+		writeErr(w, http.StatusBadGateway, "vhost reconcile failed (proxy rolled back): "+err.Error())
+		return
+	}
+	s.auditAction(r.Context(), u.Username, "site.proxy.update", siteID, map[string]any{
+		"proxy_id": proxyID,
+		"name":     next.Name,
+		"path":     next.PathPrefix,
+		"upstream": next.UpstreamAddr,
+		"profile":  next.Profile,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"id": proxyID, "status": "ok", "proxy": next})
 }
 
 func (s *Server) handleProxyDelete(w http.ResponseWriter, r *http.Request) {
@@ -858,6 +1160,18 @@ func (s *Server) handleProxyDelete(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid proxy id")
 		return
 	}
+	unlock := s.siteLocks.Lock(siteID)
+	defer unlock()
+
+	prev, err := s.deps.Store.GetSiteProxy(r.Context(), siteID, proxyID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if prev == nil {
+		writeErr(w, http.StatusNotFound, "proxy rule not found")
+		return
+	}
 	deleted, err := s.deps.Store.DeleteSiteProxy(r.Context(), siteID, proxyID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -867,7 +1181,13 @@ func (s *Server) handleProxyDelete(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "proxy rule not found")
 		return
 	}
-	_ = s.reconcileSiteVhost(r.Context(), siteID)
+	if err := s.reconcileSiteVhostUnlocked(r.Context(), siteID); err != nil {
+		if _, rErr := s.deps.Store.InsertSiteProxy(r.Context(), *prev); rErr != nil && s.deps.Log != nil {
+			s.deps.Log.Error("failed to restore deleted proxy rule after reconcile failure", "site", siteID, "proxy_id", proxyID, "error", rErr)
+		}
+		writeErr(w, http.StatusBadGateway, "vhost reconcile failed (proxy restored): "+err.Error())
+		return
+	}
 	s.auditAction(r.Context(), u.Username, "site.proxy.delete", siteID, map[string]any{"proxy_id": proxyID})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
@@ -1427,6 +1747,65 @@ func (s *Server) handleSSLPrecheck(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"site_id": siteID, "checks": results})
 }
 
+func (s *Server) handleSSLDiagnose(w http.ResponseWriter, r *http.Request) {
+	siteID := r.PathValue("id")
+	if _, ok := s.canAccessSite(w, r, siteID); !ok {
+		return
+	}
+	if s.deps.SSL == nil {
+		writeErr(w, http.StatusServiceUnavailable, "ssl service not configured")
+		return
+	}
+	var req struct {
+		Domain string `json:"domain"`
+	}
+	if !decodeOptionalBodyLimit(w, r, &req, 1<<16) {
+		return
+	}
+	domains, err := s.deps.Store.ListDomainsBySite(r.Context(), siteID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	allowed := make(map[string]bool, len(domains))
+	mainDomain := ""
+	for _, d := range domains {
+		norm := strings.ToLower(strings.TrimSpace(d.Domain))
+		if norm == "" {
+			continue
+		}
+		allowed[norm] = true
+		if d.Kind == "main" {
+			mainDomain = norm
+		}
+	}
+	target := strings.ToLower(strings.TrimSpace(req.Domain))
+	if target == "" {
+		target = mainDomain
+		if target == "" && len(domains) > 0 {
+			target = strings.ToLower(strings.TrimSpace(domains[0].Domain))
+		}
+	}
+	if target == "" {
+		writeErr(w, http.StatusBadRequest, "no registered domain found for site")
+		return
+	}
+	if !allowed[target] {
+		writeErr(w, http.StatusBadRequest, "domain is not registered to this site")
+		return
+	}
+	rep, err := s.deps.SSL.DiagnoseDomain(r.Context(), target)
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "invalid domain") {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "tls diagnose failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, rep)
+}
+
 func (s *Server) handleSSLForceHTTPS(w http.ResponseWriter, r *http.Request) {
 	siteID := r.PathValue("id")
 	u, ok := s.canAccessSite(w, r, siteID)
@@ -1439,23 +1818,39 @@ func (s *Server) handleSSLForceHTTPS(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
+	unlock := s.siteLocks.Lock(siteID)
+	defer unlock()
+
 	st, err := s.deps.Store.GetSite(r.Context(), siteID)
 	if err != nil || st == nil {
 		writeErr(w, http.StatusNotFound, "site not found")
 		return
 	}
-	flags := map[string]bool{}
+	flags := map[string]any{}
 	if st.FeatureFlags != "" {
-		_ = json.Unmarshal([]byte(st.FeatureFlags), &flags)
+		if err := json.Unmarshal([]byte(st.FeatureFlags), &flags); err != nil {
+			if s.deps.Log != nil {
+				s.deps.Log.Error("corrupted site feature_flags JSON in handleSSLForceHTTPS", "site", siteID, "error", err)
+			}
+			writeErr(w, http.StatusInternalServerError, "corrupted site feature_flags")
+			return
+		}
+		if flags == nil {
+			flags = map[string]any{}
+		}
 	}
 	flags["tls_redirect"] = req.Enabled
-	raw, _ := json.Marshal(flags)
+	raw, err := json.Marshal(flags)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to encode site feature_flags")
+		return
+	}
 	prevFlags := st.FeatureFlags
 	if err := s.deps.Store.UpdateSiteFeatureFlags(r.Context(), siteID, string(raw)); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if err := s.reconcileSiteVhost(r.Context(), siteID); err != nil {
+	if err := s.reconcileSiteVhostUnlocked(r.Context(), siteID); err != nil {
 		_ = s.deps.Store.UpdateSiteFeatureFlags(r.Context(), siteID, prevFlags)
 		writeErr(w, http.StatusBadGateway, "vhost reconcile failed: "+err.Error())
 		return

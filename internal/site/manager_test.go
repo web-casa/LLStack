@@ -385,3 +385,65 @@ func TestFeatureFlags(t *testing.T) {
 		t.Fatal("bilinmeyen özellik kabul edildi")
 	}
 }
+
+func TestSetFeatureFlagsPreservesNonRuntimeFlags(t *testing.T) {
+	m, st, _, _ := testManager(t)
+	ctx := context.Background()
+	id, err := m.Create(ctx, defaultReq())
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := `{"waf_enabled":true,"tls_redirect":true,"enable_gzip":true,"enable_zstd":true,"modsec_resp_body_limit":2097152,"modsec_resp_body_limit_action":"ProcessPartial","php":true}`
+	if err := st.UpdateSiteFeatureFlags(ctx, id, orig); err != nil {
+		t.Fatalf("seed feature_flags: %v", err)
+	}
+	if err := m.SetFeatureFlags(ctx, id, map[string]bool{"php": false, "node": true}); err != nil {
+		t.Fatalf("SetFeatureFlags: %v", err)
+	}
+	s, err := st.GetSite(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`"waf_enabled":true`,
+		`"tls_redirect":true`,
+		`"enable_gzip":true`,
+		`"enable_zstd":true`,
+		`"modsec_resp_body_limit":2097152`,
+		`"modsec_resp_body_limit_action":"ProcessPartial"`,
+		`"php":false`,
+		`"node":true`,
+	} {
+		if !strings.Contains(s.FeatureFlags, want) {
+			t.Errorf("SetFeatureFlags dropped %s; got %s", want, s.FeatureFlags)
+		}
+	}
+}
+
+func TestSiteLocksAndReconcileVhostUnlocked(t *testing.T) {
+	m, _, _, fv := testManager(t)
+	ctx := context.Background()
+	if m.SiteLocks() != nil {
+		t.Fatal("expected nil SiteLocks before SetSiteLocks")
+	}
+	locks := ols.NewSiteLockMap()
+	m.SetSiteLocks(locks)
+	if m.SiteLocks() != locks {
+		t.Fatal("SiteLocks did not return injected map")
+	}
+	id, err := m.Create(ctx, defaultReq())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fv.calls = nil
+
+	// Must not deadlock when caller already holds m.SiteLocks().Lock(id).
+	unlock := m.SiteLocks().Lock(id)
+	defer unlock()
+	if err := m.ReconcileVhostUnlocked(ctx, id); err != nil {
+		t.Fatalf("ReconcileVhostUnlocked: %v", err)
+	}
+	if strings.Join(fv.calls, ",") != "vhost.apply" {
+		t.Fatalf("expected vhost.apply call, got %v", fv.calls)
+	}
+}

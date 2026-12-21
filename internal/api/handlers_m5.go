@@ -21,10 +21,16 @@ func (s *Server) writeM5LiteHTTPDErr(w http.ResponseWriter, op string, err error
 	switch {
 	case errors.Is(err, litehttpd.ErrFeatureDisabled):
 		writeErr(w, http.StatusForbidden, "LiteHTTPD advanced security feature is disabled (enable in M5 feature flags)")
+	case errors.Is(err, litehttpd.ErrConflict):
+		s.logAndWriteM5Err(w, op, err, http.StatusConflict, fallbackMsg)
+	case errors.Is(err, litehttpd.ErrNotFound):
+		s.logAndWriteM5Err(w, op, err, http.StatusNotFound, fallbackMsg)
 	case errors.Is(err, litehttpd.ErrModSecDetectionOnlyBlocked):
 		writeErr(w, http.StatusBadRequest, litehttpd.ErrModSecDetectionOnlyBlocked.Error())
 	case errors.Is(err, litehttpd.ErrVerifiedBotsPreflight):
 		writeErr(w, http.StatusPreconditionFailed, "verified-bots.conf preflight failed (blocked to prevent fail-closed HTTP 500)")
+	case errors.Is(err, litehttpd.ErrWorkerVaultHS256Unsupported):
+		writeErr(w, http.StatusPreconditionFailed, litehttpd.ErrWorkerVaultHS256Unsupported.Error())
 	case errors.Is(err, litehttpd.ErrInvalidInput):
 		writeErr(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, litehttpd.ErrAuditRejected):
@@ -32,7 +38,9 @@ func (s *Server) writeM5LiteHTTPDErr(w http.ResponseWriter, op string, err error
 	default:
 		// Distinguish validation errors from priv helper vs unexpected internal/backend failures.
 		msg := strings.ToLower(err.Error())
-		if strings.Contains(msg, "invalid") || strings.Contains(msg, "refusing") || strings.Contains(msg, "required") ||
+		if strings.Contains(msg, "conflict") {
+			s.logAndWriteM5Err(w, op, err, http.StatusConflict, fallbackMsg)
+		} else if strings.Contains(msg, "invalid") || strings.Contains(msg, "refusing") || strings.Contains(msg, "required") ||
 			strings.Contains(msg, "requires") || strings.Contains(msg, "specify either") ||
 			strings.Contains(msg, "must be") || strings.Contains(msg, "unknown") || strings.Contains(msg, "not found") ||
 			strings.Contains(msg, "already exists") {
@@ -226,6 +234,14 @@ func (s *Server) handleVerifiedBotsUpdate(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		if errors.Is(err, litehttpd.ErrFeatureDisabled) {
 			writeErr(w, http.StatusForbidden, "LiteHTTPD advanced security feature is disabled")
+			return
+		}
+		if errors.Is(err, litehttpd.ErrVerifiedBotsPreflight) {
+			if res != nil {
+				writeJSON(w, http.StatusPreconditionFailed, res)
+				return
+			}
+			writeErr(w, http.StatusPreconditionFailed, "verified-bots.conf preflight failed (blocked to prevent fail-closed HTTP 500)")
 			return
 		}
 		if res != nil {

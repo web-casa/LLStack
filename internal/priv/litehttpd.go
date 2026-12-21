@@ -30,22 +30,134 @@ type litehttpdAuditArgs struct {
 }
 
 type litehttpdExplainArgs struct {
-	Site              string `json:"site"`
-	URI               string `json:"uri"`
-	Method            string `json:"method"`
-	Host              string `json:"host"`
-	IP                string `json:"ip"`
-	UA                string `json:"ua,omitempty"`
-	HTTPS             bool   `json:"https,omitempty"`
-	SimHTTPFails      int    `json:"sim_http_fails,omitempty"`
-	SimChallengeFails int    `json:"sim_challenge_fails,omitempty"`
-	SimPowCleared     bool   `json:"sim_pow_cleared,omitempty"`
+	Site              string   `json:"site"`
+	URI               string   `json:"uri"`
+	Method            string   `json:"method"`
+	Host              string   `json:"host"`
+	IP                string   `json:"ip"`
+	UA                string   `json:"ua,omitempty"`
+	HTTPS             bool     `json:"https,omitempty"`
+	SimHTTPFails      int      `json:"sim_http_fails,omitempty"`
+	SimChallengeFails int      `json:"sim_challenge_fails,omitempty"`
+	SimPowCleared     bool     `json:"sim_pow_cleared,omitempty"`
+	AuthHeader        string   `json:"auth_header,omitempty"`
+	Headers           []string `json:"headers,omitempty"`
+	UseBotBundle      bool     `json:"use_bot_bundle,omitempty"`
+}
+
+const (
+	explainMaxHeaders      = 16
+	explainMaxHeadersBytes = 512
+	explainMaxAuthBytes    = 4096
+)
+
+var forbiddenExplainHeaderNames = map[string]bool{
+	"authorization":       true,
+	"proxy-authorization": true,
+	"cookie":              true,
+	"set-cookie":          true,
+	"x-api-key":           true,
+	"signature":           true,
+	"signature-input":     true,
+}
+
+func isRFC7230TokenChar(c byte) bool {
+	if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+		return true
+	}
+	switch c {
+	case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
+		return true
+	default:
+		return false
+	}
+}
+
+var forbiddenExplainHeaderSubstrings = []string{
+	"token",
+	"secret",
+	"api-key",
+	"apikey",
+	"passwd",
+	"password",
+	"credential",
+	"auth",
+}
+
+func isForbiddenExplainHeader(lowerName string) bool {
+	if forbiddenExplainHeaderNames[lowerName] {
+		return true
+	}
+	if strings.HasPrefix(lowerName, "x-litehttpd-edgeauth-") {
+		return true
+	}
+	for _, sub := range forbiddenExplainHeaderSubstrings {
+		if strings.Contains(lowerName, sub) {
+			return true
+		}
+	}
+	return false
+}
+
+func validateExplainHeaders(headers []string) ([]string, error) {
+	if len(headers) > explainMaxHeaders {
+		return nil, fmt.Errorf("litehttpd.explain: too many headers (max %d)", explainMaxHeaders)
+	}
+	if len(headers) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(headers))
+	totalBytes := 0
+	for _, raw := range headers {
+		if hasControlChar(raw) {
+			return nil, errors.New("litehttpd.explain: header must not contain control characters")
+		}
+		colon := strings.IndexByte(raw, ':')
+		if colon <= 0 {
+			return nil, errors.New("litehttpd.explain: each header must be in 'Name: Value' format")
+		}
+		name := raw[:colon]
+		if len(name) > 64 {
+			return nil, errors.New("litehttpd.explain: header name too long")
+		}
+		for i := 0; i < len(name); i++ {
+			if !isRFC7230TokenChar(name[i]) {
+				return nil, fmt.Errorf("litehttpd.explain: invalid RFC 7230 header name %q", name)
+			}
+		}
+		lower := strings.ToLower(name)
+		if isForbiddenExplainHeader(lower) {
+			return nil, fmt.Errorf("litehttpd.explain: sensitive header %q is forbidden in --header argv (use auth_header for Authorization)", name)
+		}
+		val := strings.TrimSpace(raw[colon+1:])
+		if hasControlChar(val) {
+			return nil, errors.New("litehttpd.explain: header value must not contain control characters")
+		}
+		entry := name + ": " + val
+		totalBytes += len(entry)
+		if totalBytes > explainMaxHeadersBytes {
+			return nil, fmt.Errorf("litehttpd.explain: total headers length exceeds %d bytes", explainMaxHeadersBytes)
+		}
+		out = append(out, entry)
+	}
+	return out, nil
+}
+
+func validateExplainAuthHeader(raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	if len(raw) > explainMaxAuthBytes || hasControlChar(raw) {
+		return "", errors.New("litehttpd.explain: invalid auth_header (max 4096 bytes, single line without control characters)")
+	}
+	return strings.TrimSpace(raw), nil
 }
 
 type litehttpdHtaccessUpdateArgs struct {
-	Site    string `json:"site"`
-	Content string `json:"content"`
-	Strict  bool   `json:"strict,omitempty"`
+	Site           string `json:"site"`
+	Content        string `json:"content"`
+	Strict         bool   `json:"strict,omitempty"`
+	ExpectedSHA256 string `json:"expected_sha256,omitempty"`
 }
 
 func hasControlChar(s string) bool {
@@ -116,6 +228,16 @@ func validateLitehttpdExplain(cfg *runtimeCfg, raw json.RawMessage) (litehttpdEx
 	if a.SimChallengeFails < 0 || a.SimChallengeFails > 1000 {
 		return a, errors.New("litehttpd.explain: sim_challenge_fails out of bounds (0..1000)")
 	}
+	authHdr, err := validateExplainAuthHeader(a.AuthHeader)
+	if err != nil {
+		return a, err
+	}
+	a.AuthHeader = authHdr
+	normHeaders, err := validateExplainHeaders(a.Headers)
+	if err != nil {
+		return a, err
+	}
+	a.Headers = normHeaders
 	return a, nil
 }
 
@@ -135,6 +257,17 @@ func validateLitehttpdHtaccessUpdate(cfg *runtimeCfg, raw json.RawMessage) (lite
 	}
 	if HasHtaccessDetectionOnly(a.Content) {
 		return a, errors.New("litehttpd.htaccess_update: SecRuleEngine DetectionOnly is forbidden in .htaccess (LiteHTTPD modsec-bridge treats DetectionOnly as On; use On/Off or native OLS mod_security)")
+	}
+	if a.ExpectedSHA256 != "" && a.ExpectedSHA256 != "absent" {
+		a.ExpectedSHA256 = strings.ToLower(strings.TrimSpace(a.ExpectedSHA256))
+		if len(a.ExpectedSHA256) != 64 {
+			return a, errors.New("litehttpd.htaccess_update: expected_sha256 must be 'absent' or 64 lowercase hex characters")
+		}
+		for _, c := range a.ExpectedSHA256 {
+			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+				return a, errors.New("litehttpd.htaccess_update: expected_sha256 must be lowercase hex")
+			}
+		}
 	}
 	return a, nil
 }

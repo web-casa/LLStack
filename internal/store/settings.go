@@ -66,6 +66,40 @@ func (s *Store) CreateSettingIfAbsent(ctx context.Context, key, value string) (s
 	return current, nil
 }
 
+// SetSettingCAS atomically checks inside a SQLite transaction that key's current value
+// matches (expectedPrev, expectedExisted) and writes newValue only on match.
+// Returns (true, nil) when written and (false, nil) on concurrent modification conflict.
+func (s *Store) SetSettingCAS(ctx context.Context, key, expectedPrev string, expectedExisted bool, newValue string) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("setting cas begin: %w", err)
+	}
+	defer tx.Rollback()
+
+	var res sql.Result
+	if !expectedExisted {
+		res, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO system_settings (key, value) VALUES (?, ?)`, key, newValue)
+	} else {
+		res, err = tx.ExecContext(ctx, `UPDATE system_settings
+			SET value = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+			WHERE key = ? AND value = ?`, newValue, key, expectedPrev)
+	}
+	if err != nil {
+		return false, fmt.Errorf("setting cas exec: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("setting cas rows: %w", err)
+	}
+	if affected != 1 {
+		return false, nil
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("setting cas commit: %w", err)
+	}
+	return true, nil
+}
+
 // GetSetting, system_settings anahtarını döndürür (yoksa ok=false).
 func (s *Store) GetSetting(ctx context.Context, key string) (string, bool, error) {
 	var v string

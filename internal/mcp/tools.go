@@ -52,6 +52,9 @@ var catalog = []toolDef{
 	{Name: "verify_audit_chain", Description: "Verify the tamper-evident Ed25519 audit log hash chain (admin only).", InputSchema: objSchema(map[string]any{}), AdminOnly: true},
 	{Name: "list_jobs", Description: "List recent durable background jobs (admin only).", InputSchema: objSchema(map[string]any{"limit": intProp("Max rows (1..100)")}), AdminOnly: true},
 	{Name: "list_service_plans", Description: "List multi-tenant resource service plans (admin only).", InputSchema: objSchema(map[string]any{}), AdminOnly: true},
+	{Name: "litehttpd_capabilities", Description: "Probe LiteHTTPD v3.4.1 runtime capabilities, SHM feature flags, worker identity, and coexistence checks (admin only).", InputSchema: objSchema(map[string]any{}), AdminOnly: true},
+	{Name: "litehttpd_ols_audit", Description: "Run read-only LiteHTTPD OLS configuration audit, optionally scoped to active WordPress site IDs (admin only).", InputSchema: objSchema(map[string]any{"wp_site_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional list of WordPress site IDs (max 64); omitted auto-collects active WordPress sites"}}), AdminOnly: true},
+	{Name: "litehttpd_telemetry", Description: "Read LiteHTTPD v3.4.1 runtime .rtreport and SHM telemetry counters (admin only).", InputSchema: objSchema(map[string]any{}), AdminOnly: true},
 
 	// Group 2: Sites & Hosting (Read)
 	{Name: "list_sites", Description: "List sites accessible to the authenticated PAT owner.", InputSchema: objSchema(map[string]any{})},
@@ -190,6 +193,104 @@ func (s *Server) handleToolCall(ctx context.Context, p *authPrincipal, rawParams
 			return nil, &rpcError{Code: -32000, Message: err.Error()}
 		}
 		return toolContent(plans), nil
+
+	case "litehttpd_capabilities":
+		if !p.IsAdmin {
+			return nil, &rpcError{Code: -32003, Message: "admin privileges required"}
+		}
+		if s.deps.Priv == nil {
+			return nil, &rpcError{Code: -32000, Message: "privileged helper unavailable"}
+		}
+		res, err := s.deps.Priv.Call(ctx, "litehttpd.capabilities", map[string]any{})
+		if err != nil {
+			return nil, &rpcError{Code: -32000, Message: err.Error()}
+		}
+		return toolContent(res), nil
+
+	case "litehttpd_telemetry":
+		if !p.IsAdmin {
+			return nil, &rpcError{Code: -32003, Message: "admin privileges required"}
+		}
+		if s.deps.Priv == nil {
+			return nil, &rpcError{Code: -32000, Message: "privileged helper unavailable"}
+		}
+		res, err := s.deps.Priv.Call(ctx, "litehttpd.telemetry", map[string]any{})
+		if err != nil {
+			return nil, &rpcError{Code: -32000, Message: err.Error()}
+		}
+		return toolContent(res), nil
+
+	case "litehttpd_ols_audit":
+		if !p.IsAdmin {
+			return nil, &rpcError{Code: -32003, Message: "admin privileges required"}
+		}
+		if s.deps.Priv == nil {
+			return nil, &rpcError{Code: -32000, Message: "privileged helper unavailable"}
+		}
+		var a struct {
+			WPSiteIDs []string `json:"wp_site_ids"`
+		}
+		if err := json.Unmarshal(call.Arguments, &a); err != nil {
+			return nil, &rpcError{Code: -32602, Message: "invalid arguments"}
+		}
+		cleaned := make([]string, 0, len(a.WPSiteIDs))
+		seen := make(map[string]bool, len(a.WPSiteIDs))
+		for _, raw := range a.WPSiteIDs {
+			id := strings.TrimSpace(raw)
+			if id == "" {
+				continue
+			}
+			if !reMCPSiteID.MatchString(id) {
+				return nil, &rpcError{Code: -32602, Message: fmt.Sprintf("invalid wp_site_id %q", id)}
+			}
+			if !seen[id] {
+				seen[id] = true
+				cleaned = append(cleaned, id)
+			}
+		}
+		if len(cleaned) > 64 {
+			return nil, &rpcError{Code: -32602, Message: "at most 64 wp_site_ids allowed"}
+		}
+		if len(cleaned) == 0 && s.deps.Store != nil {
+			sites, err := s.deps.Store.ListSites(ctx)
+			if err != nil {
+				return nil, &rpcError{Code: -32000, Message: err.Error()}
+			}
+			active := make(map[string]bool, len(sites))
+			for _, st := range sites {
+				if st.Status != "active" {
+					continue
+				}
+				active[st.ID] = true
+				if strings.EqualFold(st.AppType, "wordpress") && !seen[st.ID] && len(cleaned) < 64 {
+					seen[st.ID] = true
+					cleaned = append(cleaned, st.ID)
+				}
+			}
+			if len(cleaned) < 64 {
+				if wps, err := s.deps.Store.ListWPInstances(ctx); err == nil {
+					for _, wp := range wps {
+						if !active[wp.SiteID] || seen[wp.SiteID] {
+							continue
+						}
+						seen[wp.SiteID] = true
+						cleaned = append(cleaned, wp.SiteID)
+						if len(cleaned) >= 64 {
+							break
+						}
+					}
+				}
+			}
+		}
+		args := map[string]any{}
+		if len(cleaned) > 0 {
+			args["wp_site_ids"] = cleaned
+		}
+		res, err := s.deps.Priv.Call(ctx, "litehttpd.ols_audit", args)
+		if err != nil {
+			return nil, &rpcError{Code: -32000, Message: err.Error()}
+		}
+		return toolContent(res), nil
 
 	case "list_sites":
 		uid := p.User.ID
@@ -663,12 +764,14 @@ func (s *Server) executeClaimedProposal(ctx context.Context, p *authPrincipal, p
 		if err := s.checkDomainAvailableForSite(ctx, a.Domain); err != nil {
 			return nil, err
 		}
+		unlock := s.siteLocks.Lock(a.SiteID)
+		defer unlock()
 		id, err := s.deps.Store.InsertDomain(ctx, store.Domain{SiteID: a.SiteID, Domain: a.Domain, Kind: "alias"})
 		if err != nil {
 			return nil, err
 		}
 		if s.deps.Sites != nil {
-			if err := s.deps.Sites.ReconcileVhost(ctx, a.SiteID); err != nil {
+			if err := s.reconcileSiteVhostUnlocked(ctx, a.SiteID); err != nil {
 				_, _ = s.deps.Store.DeleteDomainByID(ctx, a.SiteID, id)
 				return nil, fmt.Errorf("vhost reconcile failed (rolled back): %w", err)
 			}
@@ -685,6 +788,8 @@ func (s *Server) executeClaimedProposal(ctx context.Context, p *authPrincipal, p
 		if err := json.Unmarshal([]byte(prop.ArgsJSON), &a); err != nil {
 			return nil, err
 		}
+		unlock := s.siteLocks.Lock(a.SiteID)
+		defer unlock()
 		st, err := s.canAccessSite(ctx, p, a.SiteID)
 		if err != nil {
 			return nil, err
@@ -696,14 +801,19 @@ func (s *Server) executeClaimedProposal(ctx context.Context, p *authPrincipal, p
 		if a.ForceHTTPS != nil {
 			flags := map[string]any{}
 			if st.FeatureFlags != "" {
-				_ = json.Unmarshal([]byte(st.FeatureFlags), &flags)
+				if err := json.Unmarshal([]byte(st.FeatureFlags), &flags); err != nil {
+					return nil, fmt.Errorf("corrupted site feature_flags: %w", err)
+				}
+				if flags == nil {
+					flags = map[string]any{}
+				}
 			}
 			flags["tls_redirect"] = *a.ForceHTTPS
 			raw, _ := json.Marshal(flags)
 			_ = s.deps.Store.UpdateSiteFeatureFlags(ctx, a.SiteID, string(raw))
 		}
 		if s.deps.Sites != nil {
-			if err := s.deps.Sites.ReconcileVhost(ctx, a.SiteID); err != nil {
+			if err := s.reconcileSiteVhostUnlocked(ctx, a.SiteID); err != nil {
 				_ = s.deps.Store.UpdateSiteGovernance(ctx, a.SiteID, prevRel, prevMaint)
 				if a.ForceHTTPS != nil {
 					_ = s.deps.Store.UpdateSiteFeatureFlags(ctx, a.SiteID, prevFlags)
@@ -724,6 +834,8 @@ func (s *Server) executeClaimedProposal(ctx context.Context, p *authPrincipal, p
 		if err := json.Unmarshal([]byte(prop.ArgsJSON), &a); err != nil {
 			return nil, err
 		}
+		unlock := s.siteLocks.Lock(a.SiteID)
+		defer unlock()
 		st, err := s.canAccessSite(ctx, p, a.SiteID)
 		if err != nil {
 			return nil, err
@@ -740,7 +852,7 @@ func (s *Server) executeClaimedProposal(ctx context.Context, p *authPrincipal, p
 			return nil, err
 		}
 		if s.deps.Sites != nil {
-			if err := s.deps.Sites.ReconcileVhost(ctx, a.SiteID); err != nil {
+			if err := s.reconcileSiteVhostUnlocked(ctx, a.SiteID); err != nil {
 				_ = s.deps.Store.SetSiteStatus(ctx, a.SiteID, prevStatus)
 				return nil, fmt.Errorf("vhost reconcile failed (rolled back): %w", err)
 			}
@@ -763,6 +875,8 @@ func (s *Server) executeClaimedProposal(ctx context.Context, p *authPrincipal, p
 		if err := validateMCPRedirect(a.SourcePath, a.TargetURL, a.StatusCode); err != nil {
 			return nil, err
 		}
+		unlock := s.siteLocks.Lock(a.SiteID)
+		defer unlock()
 		id, err := s.deps.Store.InsertSiteRedirect(ctx, store.SiteRedirect{
 			SiteID: a.SiteID, SourcePath: a.SourcePath, TargetURL: a.TargetURL, StatusCode: a.StatusCode, PreserveQuery: true, Enabled: true,
 		})
@@ -770,7 +884,7 @@ func (s *Server) executeClaimedProposal(ctx context.Context, p *authPrincipal, p
 			return nil, err
 		}
 		if s.deps.Sites != nil {
-			if err := s.deps.Sites.ReconcileVhost(ctx, a.SiteID); err != nil {
+			if err := s.reconcileSiteVhostUnlocked(ctx, a.SiteID); err != nil {
 				_, _ = s.deps.Store.DeleteSiteRedirect(ctx, a.SiteID, id)
 				return nil, fmt.Errorf("vhost reconcile failed (rolled back): %w", err)
 			}
@@ -794,6 +908,8 @@ func (s *Server) executeClaimedProposal(ctx context.Context, p *authPrincipal, p
 		if err := validateMCPProxy(a.Name, a.PathPrefix, a.UpstreamAddr); err != nil {
 			return nil, err
 		}
+		unlock := s.siteLocks.Lock(a.SiteID)
+		defer unlock()
 		id, err := s.deps.Store.InsertSiteProxy(ctx, store.SiteProxy{
 			SiteID: a.SiteID, Name: a.Name, PathPrefix: a.PathPrefix, UpstreamAddr: a.UpstreamAddr, WebSocket: a.WebSocket, Enabled: true,
 		})
@@ -801,7 +917,7 @@ func (s *Server) executeClaimedProposal(ctx context.Context, p *authPrincipal, p
 			return nil, err
 		}
 		if s.deps.Sites != nil {
-			if err := s.deps.Sites.ReconcileVhost(ctx, a.SiteID); err != nil {
+			if err := s.reconcileSiteVhostUnlocked(ctx, a.SiteID); err != nil {
 				_, _ = s.deps.Store.DeleteSiteProxy(ctx, a.SiteID, id)
 				return nil, fmt.Errorf("vhost reconcile failed (rolled back): %w", err)
 			}
@@ -834,24 +950,36 @@ func (s *Server) executeClaimedProposal(ctx context.Context, p *authPrincipal, p
 			doms, _ := s.deps.Store.ListDomainsBySite(ctx, st.ID)
 			for _, d := range doms {
 				if d.Kind == "main" && d.SSLenabled == 1 {
-					flags := map[string]any{}
-					if st.FeatureFlags != "" {
-						_ = json.Unmarshal([]byte(st.FeatureFlags), &flags)
+					unlock := s.siteLocks.Lock(st.ID)
+					cur, gErr := s.deps.Store.GetSite(ctx, st.ID)
+					if gErr != nil || cur == nil {
+						unlock()
+						break
 					}
-					if cur, _ := flags["tls_redirect"].(bool); !cur {
-						prevFlags := st.FeatureFlags
+					flags := map[string]any{}
+					if cur.FeatureFlags != "" {
+						if json.Unmarshal([]byte(cur.FeatureFlags), &flags) != nil || flags == nil {
+							unlock()
+							break
+						}
+					}
+					if enabled, _ := flags["tls_redirect"].(bool); !enabled {
+						prevFlags := cur.FeatureFlags
 						flags["tls_redirect"] = true
 						raw, _ := json.Marshal(flags)
 						if s.deps.Store.UpdateSiteFeatureFlags(ctx, st.ID, string(raw)) == nil {
 							if s.deps.Sites != nil {
-								if rErr := s.deps.Sites.ReconcileVhost(ctx, st.ID); rErr != nil {
+								if rErr := s.reconcileSiteVhostUnlocked(ctx, st.ID); rErr != nil {
 									_ = s.deps.Store.UpdateSiteFeatureFlags(ctx, st.ID, prevFlags)
-									continue
+									unlock()
+									break
 								}
 							}
 							fixed++
 						}
 					}
+					unlock()
+					break
 				}
 			}
 		}
@@ -866,6 +994,7 @@ var (
 	reMCPRedirSource = regexp.MustCompile(`^/[a-zA-Z0-9._/~-]{0,255}$`)
 	reMCPProxyName   = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]{1,31}$`)
 	reMCPProxyPath   = regexp.MustCompile(`^/[a-zA-Z0-9._/-]{0,128}$`)
+	reMCPSiteID      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 )
 
 var mcpReservedLoopbackPorts = map[int]string{

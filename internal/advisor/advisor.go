@@ -16,6 +16,12 @@ import (
 	"github.com/web-casa/llstack-panel/internal/upgrade"
 )
 
+// LiteHTTPDCapabilitiesProvider supplies optional live LiteHTTPD runtime and
+// coexistence metadata to Advisor without creating hard package coupling.
+type LiteHTTPDCapabilitiesProvider interface {
+	GetCapabilities(ctx context.Context) (map[string]any, error)
+}
+
 // Check represents a single scored Advisor audit item.
 type Check struct {
 	ID          string `json:"id"`
@@ -43,12 +49,19 @@ type Report struct {
 
 // Service evaluates host & site posture against live SQLite/audit/upgrade state.
 type Service struct {
-	store *store.Store
-	audit *audit.Service
+	store     *store.Store
+	audit     *audit.Service
+	litehttpd LiteHTTPDCapabilitiesProvider
 }
 
 func New(st *store.Store, au *audit.Service) *Service {
 	return &Service{store: st, audit: au}
+}
+
+// SetLiteHTTPD attaches an optional capabilities provider for LiteHTTPD runtime
+// and coexistence posture checks.
+func (s *Service) SetLiteHTTPD(p LiteHTTPDCapabilitiesProvider) {
+	s.litehttpd = p
 }
 
 func (s *Service) Evaluate(ctx context.Context) (*Report, error) {
@@ -63,7 +76,7 @@ func (s *Service) Evaluate(ctx context.Context) (*Report, error) {
 		}
 	}
 
-	checks := make([]Check, 0, 10)
+	checks := make([]Check, 0, 12)
 
 	// 1. SSL coverage (15 pts)
 	sslCovered := 0
@@ -172,31 +185,40 @@ func (s *Service) Evaluate(ctx context.Context) (*Report, error) {
 	}
 
 	// 5. Admin TOTP MFA (10 pts)
-	users, _ := s.store.ListUsers(ctx)
-	adminRoleID, _ := s.store.GetRoleIDByName(ctx, "admin")
-	adminCount, mfaAdmins := 0, 0
-	for _, u := range users {
-		if u.RoleID == adminRoleID && u.Status == "active" {
-			adminCount++
-			if u.TOTPEnabled {
-				mfaAdmins++
-			}
-		}
-	}
-	if adminCount == 0 || mfaAdmins == adminCount {
+	users, usersErr := s.store.ListUsers(ctx)
+	adminRoleID, roleErr := s.store.GetRoleIDByName(ctx, "admin")
+	if usersErr != nil || roleErr != nil {
 		checks = append(checks, Check{
 			ID: "admin_mfa", Category: "security", Title: "Administrator TOTP MFA",
-			Status: "pass", Weight: 10, Earned: 10,
-			Detail: fmt.Sprintf("%d / %d active admin accounts have TOTP MFA enabled.", mfaAdmins, adminCount),
+			Status: "warn", Weight: 10, Earned: 0,
+			Detail:      "Unable to verify administrator MFA status due to database query error.",
 			ActionRoute: "/settings",
 		})
 	} else {
-		checks = append(checks, Check{
-			ID: "admin_mfa", Category: "security", Title: "Administrator TOTP MFA",
-			Status: "warn", Weight: 10, Earned: (10 * mfaAdmins) / adminCount,
-			Detail: fmt.Sprintf("%d admin account(s) have not enabled TOTP two-factor authentication.", adminCount-mfaAdmins),
-			ActionRoute: "/settings",
-		})
+		adminCount, mfaAdmins := 0, 0
+		for _, u := range users {
+			if u.RoleID == adminRoleID && u.Status == "active" {
+				adminCount++
+				if u.TOTPEnabled {
+					mfaAdmins++
+				}
+			}
+		}
+		if adminCount == 0 || mfaAdmins == adminCount {
+			checks = append(checks, Check{
+				ID: "admin_mfa", Category: "security", Title: "Administrator TOTP MFA",
+				Status: "pass", Weight: 10, Earned: 10,
+				Detail:      fmt.Sprintf("%d / %d active admin accounts have TOTP MFA enabled.", mfaAdmins, adminCount),
+				ActionRoute: "/settings",
+			})
+		} else {
+			checks = append(checks, Check{
+				ID: "admin_mfa", Category: "security", Title: "Administrator TOTP MFA",
+				Status: "warn", Weight: 10, Earned: (10 * mfaAdmins) / adminCount,
+				Detail:      fmt.Sprintf("%d admin account(s) have not enabled TOTP two-factor authentication.", adminCount-mfaAdmins),
+				ActionRoute: "/settings",
+			})
+		}
 	}
 
 	// 6. EOL PHP Check (10 pts)
@@ -314,6 +336,14 @@ func (s *Service) Evaluate(ctx context.Context) (*Report, error) {
 		})
 	}
 
+	// Optional LiteHTTPD checks (only added when a provider is injected and returns capabilities).
+	if s.litehttpd != nil {
+		if caps, err := s.litehttpd.GetCapabilities(ctx); err == nil && caps != nil {
+			checks = append(checks, evalLiteHTTPDAdminConflict(caps))
+			checks = append(checks, evalLiteHTTPDRuntime(caps))
+		}
+	}
+
 	score, maxScore, passed, warned, failed := 0, 0, 0, 0, 0
 	for _, c := range checks {
 		score += c.Earned
@@ -327,13 +357,17 @@ func (s *Service) Evaluate(ctx context.Context) (*Report, error) {
 			failed++
 		}
 	}
+	pct := score
+	if maxScore > 0 && maxScore != 100 {
+		pct = (score * 100) / maxScore
+	}
 	grade := "A"
 	switch {
-	case score < 50:
+	case pct < 50:
 		grade = "D"
-	case score < 70:
+	case pct < 70:
 		grade = "C"
-	case score < 85:
+	case pct < 85:
 		grade = "B"
 	}
 
@@ -347,4 +381,182 @@ func (s *Service) Evaluate(ctx context.Context) (*Report, error) {
 		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
 		Checks:      checks,
 	}, nil
+}
+
+func evalLiteHTTPDAdminConflict(caps map[string]any) Check {
+	active := lookupBool(caps, "litehttpd_admin_active", "admin_service_active", "admin_conflict")
+	enabled := lookupBool(caps, "litehttpd_admin_enabled", "admin_service_enabled")
+
+	if conflictStr := strings.ToLower(lookupString(caps, "litehttpd_admin_conflict")); conflictStr != "" {
+		switch conflictStr {
+		case "active":
+			active = true
+		case "enabled":
+			enabled = true
+		}
+	}
+
+	for _, nestedKey := range []string{"litehttpd_admin", "admin_coexistence", "coexistence"} {
+		if sub, ok := caps[nestedKey].(map[string]any); ok {
+			if !active {
+				active = lookupBool(sub, "active", "service_active", "conflict")
+			}
+			if !enabled {
+				enabled = lookupBool(sub, "enabled", "service_enabled")
+			}
+		}
+	}
+
+	if active || enabled {
+		stateParts := make([]string, 0, 2)
+		if active {
+			stateParts = append(stateParts, "active")
+		}
+		if enabled {
+			stateParts = append(stateParts, "enabled")
+		}
+		return Check{
+			ID:          "litehttpd_admin_conflict",
+			Category:    "reliability",
+			Title:       "LiteHTTPD Dual-Manager Conflict Risk",
+			Status:      "warn",
+			Weight:      5,
+			Earned:      0,
+			Detail:      fmt.Sprintf("litehttpd-admin is %s; concurrent management risks conflicting writes to httpd_config.conf.", strings.Join(stateParts, " and ")),
+			ActionRoute: "/litehttpd",
+		}
+	}
+
+	return Check{
+		ID:          "litehttpd_admin_conflict",
+		Category:    "reliability",
+		Title:       "LiteHTTPD Dual-Manager Conflict Risk",
+		Status:      "pass",
+		Weight:      5,
+		Earned:      5,
+		Detail:      "litehttpd-admin is neither active nor enabled; single-manager control confirmed.",
+		ActionRoute: "/litehttpd",
+	}
+}
+
+func evalLiteHTTPDRuntime(caps map[string]any) Check {
+	runtimeSub, _ := caps["runtime"].(map[string]any)
+	olsSub, _ := caps["ols"].(map[string]any)
+	pqcSub, _ := caps["pqc"].(map[string]any)
+	shmSub, _ := caps["shm"].(map[string]any)
+	shmFeatSub, _ := caps["shm_features"].(map[string]any)
+	workerIDSub, _ := caps["worker_identity"].(map[string]any)
+	featuresSub, _ := caps["features"].(map[string]any)
+
+	workerUser := firstNonEmptyString(
+		lookupString(caps, "worker_user", "workerUser", "ols_worker_user"),
+		lookupString(workerIDSub, "worker_user", "workerUser"),
+		lookupString(runtimeSub, "worker_user", "workerUser"),
+		lookupString(olsSub, "worker_user", "workerUser"),
+	)
+	workerOK := strings.EqualFold(workerUser, "lswrkr")
+
+	shmCL9 := lookupBool(caps, "shm_cl9", "shm_v9", "cl9", "cl9_ready") ||
+		lookupBool(shmFeatSub, "cl9", "has_cl9") ||
+		lookupBool(featuresSub, "cl9_policy_epoch", "has_cl9_policy_epoch") ||
+		lookupBool(runtimeSub, "shm_cl9", "shm_v9", "cl9_ready") ||
+		lookupBool(shmSub, "cl9", "cl9_ready")
+	if !shmCL9 {
+		shmLayout := firstNonEmptyString(
+			lookupString(caps, "shm_layout", "shm_version"),
+			lookupString(runtimeSub, "shm_layout", "shm_version"),
+			lookupString(shmSub, "layout", "version"),
+		)
+		if strings.Contains(strings.ToUpper(shmLayout), "CL9") {
+			shmCL9 = true
+		}
+	}
+
+	pqcReady := lookupBool(caps, "pqc_symbol_present", "pqc_mlkem768", "pqc_enabled", "pqc_ready", "x25519mlkem768") ||
+		lookupBool(featuresSub, "pqc", "has_pqc") ||
+		lookupBool(runtimeSub, "pqc_mlkem768", "pqc_enabled", "pqc_ready") ||
+		lookupBool(pqcSub, "mlkem768", "enabled", "ready", "x25519mlkem768")
+
+	earned := 0
+	var notes []string
+	if workerOK {
+		earned += 2
+		notes = append(notes, "workerUser=lswrkr")
+	} else if workerUser != "" {
+		notes = append(notes, fmt.Sprintf("workerUser=%s (lswrkr recommended)", workerUser))
+	} else {
+		notes = append(notes, "workerUser=unknown (lswrkr recommended)")
+	}
+	if shmCL9 {
+		earned++
+		notes = append(notes, "SHM CL9=ready")
+	} else {
+		notes = append(notes, "SHM CL9=not ready")
+	}
+	if pqcReady {
+		earned += 2
+		notes = append(notes, "PQC X25519MLKEM768=ready")
+	} else {
+		notes = append(notes, "PQC X25519MLKEM768=not detected")
+	}
+
+	status := "pass"
+	if earned < 5 {
+		status = "warn"
+	}
+	return Check{
+		ID:          "litehttpd_runtime",
+		Category:    "performance",
+		Title:       "LiteHTTPD / OLS 1.9.6 Runtime Readiness",
+		Status:      status,
+		Weight:      5,
+		Earned:      earned,
+		Detail:      strings.Join(notes, "; "),
+		ActionRoute: "/litehttpd",
+	}
+}
+
+func lookupBool(m map[string]any, keys ...string) bool {
+	if m == nil {
+		return false
+	}
+	for _, k := range keys {
+		if v, ok := m[k]; ok {
+			switch b := v.(type) {
+			case bool:
+				if b {
+					return true
+				}
+			case string:
+				low := strings.ToLower(strings.TrimSpace(b))
+				if low == "true" || low == "1" || low == "yes" || low == "active" || low == "enabled" || low == "ready" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func lookupString(m map[string]any, keys ...string) string {
+	if m == nil {
+		return ""
+	}
+	for _, k := range keys {
+		if v, ok := m[k].(string); ok {
+			if s := strings.TrimSpace(v); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+func firstNonEmptyString(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }

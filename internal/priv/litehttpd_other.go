@@ -19,3 +19,7 @@ func runLitehttpdExplain(ctx context.Context, cfg *runtimeCfg, raw json.RawMessa
 func runLitehttpdHtaccessUpdate(ctx context.Context, cfg *runtimeCfg, raw json.RawMessage) (map[string]any, error) {
 	return nil, errors.New("litehttpd.htaccess_update is only supported on Linux")
 }
+
+const auditStageRoot = "/run/llstack/audit-stage"
+
+func cleanupStaleAuditStageDirs(string) {}

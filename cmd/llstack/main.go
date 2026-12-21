@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -414,8 +415,13 @@ func main() {
 	securitySvc.SetVhostSync(phpSvc.SyncSiteVhost)
 	securitySvc.SetAudit(au)
 
-	// Sağlık kontrolcüsü
+	// Sağlık kontrolcüsü (decoupled from legacy :7080 WebAdmin via priv telemetry + service probe)
 	healthChecker := health.NewChecker(st, mysqlDB, "http://127.0.0.1:7080")
+	if privC != nil {
+		healthChecker.SetOLSProbe(func(pctx context.Context) health.Status {
+			return probeOLSHealth(pctx, privC)
+		})
+	}
 
 	// WordPress 1-Click Installer & Toolkit (wired to Per-User Valkey/Redis + sandboxed extractor).
 	wpSvc := wordpress.NewService(st, dbSvc, privC, sitesRoot, au)
@@ -462,7 +468,7 @@ func main() {
 		Store: st, Audit: au, Sessions: sessions, Cipher: cipher, Cfg: cfg, Log: log,
 		Priv:  privC,
 		Web:   webui.Handler(),
-		Sites: siteMgr, Files: files, Uploads: uploads, Archive: archives, Trash: trash,
+		Sites: siteMgr, SiteLocks: siteLocks, Files: files, Uploads: uploads, Archive: archives, Trash: trash,
 		PHP: phpSvc, DB: dbSvc, SSL: sslSvc, Backups: bkSvc, SFTP: sftpSvc,
 		DriftScan: scanner, DriftFix: repairer,
 		Cron: cronSvc, Security: securitySvc, Health: healthChecker,
@@ -600,4 +606,101 @@ func bootstrapAdmin(ctx context.Context, st *store.Store, au *audit.Service, log
 	log.Warn("LLStack Panel initial admin created; credentials written to 0600 file (delete after first login)",
 		"username", username, "credentials_file", credPath)
 	return nil
+}
+
+func probeOLSHealth(ctx context.Context, privC *privclient.Client) health.Status {
+	pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	services, svcErr := privC.Call(pctx, "server.services", nil)
+	telemetry, telErr := privC.Call(pctx, "litehttpd.telemetry", map[string]any{})
+
+	lshttpdState := ""
+	if svcErr == nil {
+		lshttpdState, _ = services["lshttpd"].(string)
+	}
+	lshttpdActive := svcErr == nil && lshttpdState == "active"
+
+	rtAvail := false
+	rtStatus := ""
+	staleFiles := 0
+	incompleteFiles := 0
+	if telErr == nil {
+		rtAvail, _ = telemetry["rtreport_available"].(bool)
+		rtStatus, _ = telemetry["rtreport_status"].(string)
+		if rtMap, ok := telemetry["rtreport"].(map[string]any); ok {
+			if n, ok := rtMap["stale_files"].(float64); ok {
+				staleFiles = int(n)
+			}
+			if n, ok := rtMap["incomplete_files"].(float64); ok {
+				incompleteFiles = int(n)
+			}
+		}
+	}
+	rtFresh := telErr == nil && rtAvail && rtStatus == "ok"
+
+	if svcErr != nil && telErr != nil {
+		return health.Status{
+			Name:    "ols",
+			OK:      false,
+			State:   health.StateUnhealthy,
+			Message: fmt.Sprintf("lshttpd service probe failed (%v); telemetry probe failed (%v)", svcErr, telErr),
+		}
+	}
+	if svcErr == nil && !lshttpdActive {
+		msg := "lshttpd.service is inactive"
+		if lshttpdState != "" {
+			msg = "lshttpd.service is " + lshttpdState
+		}
+		return health.Status{
+			Name:    "ols",
+			OK:      false,
+			State:   health.StateUnhealthy,
+			Message: msg,
+		}
+	}
+	if lshttpdActive && rtFresh {
+		if staleFiles > 0 || incompleteFiles > 0 {
+			return health.Status{
+				Name:    "ols",
+				OK:      true,
+				State:   health.StateDegraded,
+				Message: fmt.Sprintf("lshttpd active; .rtreport partially degraded (stale=%d incomplete=%d)", staleFiles, incompleteFiles),
+			}
+		}
+		return health.Status{
+			Name:    "ols",
+			OK:      true,
+			State:   health.StateHealthy,
+			Message: "lshttpd active; .rtreport fresh",
+		}
+	}
+	if lshttpdActive {
+		msg := "lshttpd active; .rtreport unavailable or stale"
+		if telErr != nil {
+			msg = fmt.Sprintf("lshttpd active; telemetry probe failed (%v)", telErr)
+		} else if rtStatus != "" {
+			msg = fmt.Sprintf("lshttpd active; .rtreport status=%s", strings.TrimSpace(rtStatus))
+		}
+		return health.Status{
+			Name:    "ols",
+			OK:      true,
+			State:   health.StateDegraded,
+			Message: msg,
+		}
+	}
+	if rtFresh {
+		return health.Status{
+			Name:    "ols",
+			OK:      true,
+			State:   health.StateDegraded,
+			Message: fmt.Sprintf(".rtreport fresh, but server.services probe failed (%v)", svcErr),
+		}
+	}
+	return health.Status{
+		Name:    "ols",
+		OK:      false,
+		State:   health.StateUnhealthy,
+		Message: fmt.Sprintf("server.services probe failed (%v) and .rtreport unavailable (status=%s)", svcErr, strings.TrimSpace(rtStatus)),
+	}
 }

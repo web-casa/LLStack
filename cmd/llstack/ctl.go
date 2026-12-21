@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -387,17 +388,32 @@ func ctlDoctor(args []string, stdout, stderr io.Writer) int {
 		checks = append(checks, doctorCheck{Name: "litehttpd_htaccess", Status: "fail", Critical: true, Detail: "missing /usr/local/lsws/modules/litehttpd_htaccess.so"})
 	}
 
-	// 3. litehttpd CLI suite & version floor (>= 2.12.2)
+	// 3. litehttpd CLI suite & version floor (>= 2.12.2, v3.4.1 recommended)
 	if out, err := exec.CommandContext(ctx, "/usr/bin/litehttpd-audit", "--version").CombinedOutput(); err == nil {
 		verStr := strings.TrimSpace(string(out))
 		status := "ok"
+		detail := verStr
 		if !semverAtLeast(verStr, 2, 12, 2) {
 			status = "warn"
+		} else if !semverAtLeast(verStr, 3, 4, 0) {
+			detail = verStr + " — compatible (v3.4.1 recommended for Edge Auth / ESI / wp-dynamic)"
 		}
-		checks = append(checks, doctorCheck{Name: "litehttpd_audit", Status: status, Critical: false, Detail: verStr})
+		checks = append(checks, doctorCheck{Name: "litehttpd_audit", Status: status, Critical: false, Detail: detail})
 	} else {
 		checks = append(checks, doctorCheck{Name: "litehttpd_audit", Status: "warn", Critical: false, Detail: "litehttpd-audit not installed"})
 	}
+
+	// 3a. LiteHTTPD worker & vault configuration
+	checks = append(checks, checkDoctorLiteHTTPDWorker("/usr/local/lsws/conf/httpd_config.conf"))
+
+	// 3b. LiteHTTPD BoringSSL PQC (X25519MLKEM768) binary capability scan
+	checks = append(checks, checkDoctorLiteHTTPDPQC([]string{
+		"/usr/local/lsws/bin/openlitespeed",
+		"/usr/local/lsws/bin/lshttpd",
+	}))
+
+	// 3c. litehttpd-admin coexistence conflict check (non-critical)
+	checks = append(checks, checkDoctorLiteHTTPDAdminCoexistence(ctx))
 
 	// 4. REMI / OLS lsphp runtimes
 	phpVers := scanDoctorPHP()
@@ -654,6 +670,227 @@ func isServiceActive(ctx context.Context, unit string) bool {
 	defer cancel()
 	cmd := exec.CommandContext(sCtx, "/usr/bin/systemctl", "is-active", "--quiet", unit)
 	return cmd.Run() == nil
+}
+
+func isServiceEnabled(ctx context.Context, unit string) bool {
+	sCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(sCtx, "/usr/bin/systemctl", "is-enabled", unit).Output()
+	if err != nil {
+		return false
+	}
+	state := strings.TrimSpace(string(out))
+	return state == "enabled" || state == "enabled-runtime" || state == "indirect"
+}
+
+func checkDoctorLiteHTTPDWorker(confPath string) doctorCheck {
+	data, err := os.ReadFile(confPath)
+	if err != nil {
+		return doctorCheck{
+			Name:     "litehttpd_worker",
+			Status:   "warn",
+			Critical: false,
+			Detail:   fmt.Sprintf("unable to read %s: %v", confPath, err),
+		}
+	}
+	workerUser, cfgUser, cfgGroup, workerVault := "", "", "", ""
+	depth := 0
+	for _, rawLine := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if idx := strings.IndexByte(line, '#'); idx >= 0 {
+			line = strings.TrimSpace(line[:idx])
+			if line == "" {
+				continue
+			}
+		}
+		opens := strings.Count(line, "{")
+		closes := strings.Count(line, "}")
+		atTopLevel := depth == 0 && opens == 0 && closes == 0
+		depth += opens - closes
+		if depth < 0 {
+			depth = 0
+		}
+		if !atTopLevel {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		key := strings.ToLower(fields[0])
+		val := strings.Join(fields[1:], " ")
+		switch key {
+		case "workeruser":
+			if workerUser == "" {
+				workerUser = fields[1]
+			}
+		case "user":
+			if cfgUser == "" {
+				cfgUser = fields[1]
+			}
+		case "group":
+			if cfgGroup == "" {
+				cfgGroup = fields[1]
+			}
+		case "workervault":
+			if workerVault == "" {
+				workerVault = val
+			}
+		}
+	}
+	workerOK := strings.EqualFold(workerUser, "lswrkr")
+	if workerUser == "" {
+		workerUser = "unset"
+	}
+	if cfgUser == "" {
+		cfgUser = "unset"
+	}
+	if cfgGroup == "" {
+		cfgGroup = "unset"
+	}
+	if workerVault == "" {
+		workerVault = "unset"
+	}
+	status := "ok"
+	detail := fmt.Sprintf("workerUser=%s user=%s group=%s workerVault=%s", workerUser, cfgUser, cfgGroup, workerVault)
+	if !workerOK {
+		status = "warn"
+		detail += " (lswrkr recommended)"
+	}
+	return doctorCheck{
+		Name:     "litehttpd_worker",
+		Status:   status,
+		Critical: false,
+		Detail:   detail,
+	}
+}
+
+func checkDoctorLiteHTTPDPQC(candidates []string) doctorCheck {
+	const pqcMarker = "X25519MLKEM768"
+	checked := ""
+	for _, p := range candidates {
+		fi, err := os.Stat(p)
+		if err != nil || fi.IsDir() {
+			continue
+		}
+		checked = p
+		found, err := fileContainsTokenStreaming(p, []byte(pqcMarker))
+		if err != nil {
+			return doctorCheck{
+				Name:     "litehttpd_pqc",
+				Status:   "warn",
+				Critical: false,
+				Detail:   fmt.Sprintf("failed to scan %s: %v", p, err),
+			}
+		}
+		if found {
+			return doctorCheck{
+				Name:     "litehttpd_pqc",
+				Status:   "ok",
+				Critical: false,
+				Detail:   fmt.Sprintf("%s contains %s marker", p, pqcMarker),
+			}
+		}
+	}
+	if checked == "" {
+		return doctorCheck{
+			Name:     "litehttpd_pqc",
+			Status:   "warn",
+			Critical: false,
+			Detail:   "openlitespeed/lshttpd binary not found",
+		}
+	}
+	return doctorCheck{
+		Name:     "litehttpd_pqc",
+		Status:   "warn",
+		Critical: false,
+		Detail:   fmt.Sprintf("%s does not contain %s marker", checked, pqcMarker),
+	}
+}
+
+// fileContainsTokenStreaming scans a potentially large binary in fixed-size chunks
+// with a sliding overlap so tokens split across read boundaries are detected without
+// loading the whole file into memory.
+func fileContainsTokenStreaming(path string, token []byte) (bool, error) {
+	if len(token) == 0 {
+		return false, nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+
+	const chunkSize = 64 * 1024
+	overlap := len(token) - 1
+	buf := make([]byte, overlap+chunkSize)
+	carry := 0
+
+	for {
+		n, readErr := f.Read(buf[carry:])
+		if n > 0 {
+			window := buf[:carry+n]
+			if bytes.Contains(window, token) {
+				return true, nil
+			}
+			if len(window) >= overlap {
+				copy(buf[:overlap], window[len(window)-overlap:])
+				carry = overlap
+			} else {
+				copy(buf[:len(window)], window)
+				carry = len(window)
+			}
+		}
+		if readErr == io.EOF {
+			return false, nil
+		}
+		if readErr != nil {
+			return false, readErr
+		}
+	}
+}
+
+func checkDoctorLiteHTTPDAdminCoexistence(ctx context.Context) doctorCheck {
+	active := isServiceActive(ctx, "litehttpd-admin.service")
+	enabled := isServiceEnabled(ctx, "litehttpd-admin.service")
+	_, statErr := os.Stat("/usr/bin/litehttpd-admin")
+	binExists := statErr == nil
+	return evaluateAdminCoexistence(active, enabled, binExists)
+}
+
+func evaluateAdminCoexistence(active, enabled, binExists bool) doctorCheck {
+	if active || enabled {
+		states := make([]string, 0, 2)
+		if active {
+			states = append(states, "active")
+		}
+		if enabled {
+			states = append(states, "enabled")
+		}
+		return doctorCheck{
+			Name:     "litehttpd_admin_coexistence",
+			Status:   "warn",
+			Critical: false,
+			Detail:   fmt.Sprintf("litehttpd-admin.service is %s (dual-panel coexistence risk on httpd_config.conf)", strings.Join(states, " and ")),
+		}
+	}
+	if binExists {
+		return doctorCheck{
+			Name:     "litehttpd_admin_coexistence",
+			Status:   "ok",
+			Critical: false,
+			Detail:   "/usr/bin/litehttpd-admin present but service is inactive and disabled",
+		}
+	}
+	return doctorCheck{
+		Name:     "litehttpd_admin_coexistence",
+		Status:   "ok",
+		Critical: false,
+		Detail:   "litehttpd-admin not installed",
+	}
 }
 
 func ensureRegularNoSymlink(p string) error {

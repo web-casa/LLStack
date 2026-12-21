@@ -339,14 +339,30 @@ func (s *Service) Apply(ctx context.Context, req ApplyRequest) (*ApplyResult, er
 		Status:      "applied",
 		CreatedBy:   req.Actor,
 	}
-	snapID, err := s.store.InsertOptimizerSnapshot(ctx, snap)
+	snapCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	snapID, err := s.store.InsertOptimizerSnapshot(snapCtx, snap)
 	if err != nil {
-		return nil, err
+		revertCtx, rCancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+		defer rCancel()
+		revertArgs := map[string]any{
+			"service": req.Service,
+			"content": prevContent,
+			"reload":  false,
+		}
+		if req.PHPVersion != "" {
+			revertArgs["php_version"] = req.PHPVersion
+		}
+		_, revertErr := s.priv.Call(revertCtx, "optimizer.apply", revertArgs)
+		if revertErr != nil {
+			return nil, fmt.Errorf("record optimizer snapshot: %w (automatic revert ALSO failed: %v)", err, revertErr)
+		}
+		return nil, fmt.Errorf("record optimizer snapshot (auto-reverted): %w", err)
 	}
 	snap.ID = snapID
 
 	if s.audit != nil {
-		_ = s.audit.Write(ctx, audit.Event{
+		_ = s.audit.Write(snapCtx, audit.Event{
 			User:   req.Actor,
 			Action: "optimizer.apply",
 			Target: req.Service,
@@ -410,7 +426,11 @@ func (s *Service) Rollback(ctx context.Context, snapshotID int64, reload bool, a
 		return nil, fmt.Errorf("rollback snapshot %d: %w", snapshotID, err)
 	}
 
-	_ = s.store.UpdateOptimizerSnapshotStatus(ctx, snapshotID, "rolled_back")
+	statusCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	if err := s.store.UpdateOptimizerSnapshotStatus(statusCtx, snapshotID, "rolled_back"); err != nil {
+		return nil, fmt.Errorf("update snapshot %d status after rollback: %w", snapshotID, err)
+	}
 	snap.Status = "rolled_back"
 	reloaded, _ := resData["reloaded"].(bool)
 	removed, _ := resData["removed"].(bool)
@@ -699,6 +719,10 @@ func renderLiteHTTPDPreset(tier string, cores int) (string, []ParamItem) {
 		{Key: "gzipCompressLevel", Value: "6"},
 		{Key: "enableBrCompress", Value: "6"},
 		{Key: "brStaticCompressLevel", Value: "6"},
+		{Key: "enableZstdCompress", Value: "1"},
+		{Key: "zstdCompressLevel", Value: "3"},
+		{Key: "zstdAutoUpdateStatic", Value: "1"},
+		{Key: "zstdStaticCompressLevel", Value: "3"},
 		{Key: "maxCachedFileSize", Value: "4096"},
 		{Key: "totalInMemCacheSize", Value: m.inMem},
 		{Key: "maxMMapFileSize", Value: "256K"},

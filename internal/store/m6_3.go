@@ -56,6 +56,11 @@ type SiteProxy struct {
 	UpstreamAddr     string `json:"upstream_addr"`
 	WebSocket        bool   `json:"websocket"`
 	ExtraHeadersJSON string `json:"extra_headers_json"`
+	Profile          string `json:"profile"`
+	Streaming        bool   `json:"streaming"`
+	InitTimeout      int    `json:"init_timeout"`
+	StripPrefix      bool   `json:"strip_prefix"`
+	BackendsJSON     string `json:"backends_json"`
 	Enabled          bool   `json:"enabled"`
 	CreatedAt        string `json:"created_at"`
 }
@@ -300,8 +305,23 @@ func (s *Store) ReplaceSiteErrorPages(ctx context.Context, siteID string, pages 
 
 // --- Generic Local Loopback Reverse Proxies ---
 
+func normalizeSiteProxyDefaults(p *SiteProxy) {
+	if p.ExtraHeadersJSON == "" {
+		p.ExtraHeadersJSON = "{}"
+	}
+	if p.Profile == "" {
+		p.Profile = "custom"
+	}
+	if p.InitTimeout <= 0 {
+		p.InitTimeout = 60
+	}
+	if p.BackendsJSON == "" {
+		p.BackendsJSON = "[]"
+	}
+}
+
 func (s *Store) ListSiteProxies(ctx context.Context, siteID string) ([]SiteProxy, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, site_id, name, path_prefix, upstream_addr, websocket, extra_headers_json, enabled, created_at
+	rows, err := s.db.QueryContext(ctx, `SELECT id, site_id, name, path_prefix, upstream_addr, websocket, extra_headers_json, profile, streaming, init_timeout, strip_prefix, backends_json, enabled, created_at
 		FROM site_proxies WHERE site_id = ? ORDER BY id`, siteID)
 	if err != nil {
 		return nil, err
@@ -310,30 +330,58 @@ func (s *Store) ListSiteProxies(ctx context.Context, siteID string) ([]SiteProxy
 	out := []SiteProxy{}
 	for rows.Next() {
 		var p SiteProxy
-		var ws, en int
-		if err := rows.Scan(&p.ID, &p.SiteID, &p.Name, &p.PathPrefix, &p.UpstreamAddr, &ws, &p.ExtraHeadersJSON, &en, &p.CreatedAt); err != nil {
+		var ws, streaming, stripPrefix, en int
+		if err := rows.Scan(&p.ID, &p.SiteID, &p.Name, &p.PathPrefix, &p.UpstreamAddr, &ws, &p.ExtraHeadersJSON, &p.Profile, &streaming, &p.InitTimeout, &stripPrefix, &p.BackendsJSON, &en, &p.CreatedAt); err != nil {
 			return nil, err
 		}
 		p.WebSocket = ws == 1
+		p.Streaming = streaming == 1
+		p.StripPrefix = stripPrefix == 1
 		p.Enabled = en == 1
+		normalizeSiteProxyDefaults(&p)
 		out = append(out, p)
 	}
 	return out, rows.Err()
 }
 
+func (s *Store) GetSiteProxy(ctx context.Context, siteID string, id int64) (*SiteProxy, error) {
+	var p SiteProxy
+	var ws, streaming, stripPrefix, en int
+	err := s.db.QueryRowContext(ctx, `SELECT id, site_id, name, path_prefix, upstream_addr, websocket, extra_headers_json, profile, streaming, init_timeout, strip_prefix, backends_json, enabled, created_at
+		FROM site_proxies WHERE id = ? AND site_id = ?`, id, siteID).Scan(
+		&p.ID, &p.SiteID, &p.Name, &p.PathPrefix, &p.UpstreamAddr, &ws, &p.ExtraHeadersJSON, &p.Profile, &streaming, &p.InitTimeout, &stripPrefix, &p.BackendsJSON, &en, &p.CreatedAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get site proxy: %w", err)
+	}
+	p.WebSocket = ws == 1
+	p.Streaming = streaming == 1
+	p.StripPrefix = stripPrefix == 1
+	p.Enabled = en == 1
+	normalizeSiteProxyDefaults(&p)
+	return &p, nil
+}
+
 func (s *Store) InsertSiteProxy(ctx context.Context, p SiteProxy) (int64, error) {
-	ws, en := 0, 0
+	ws, streaming, stripPrefix, en := 0, 0, 0, 0
 	if p.WebSocket {
 		ws = 1
+	}
+	if p.Streaming {
+		streaming = 1
+	}
+	if p.StripPrefix {
+		stripPrefix = 1
 	}
 	if p.Enabled {
 		en = 1
 	}
-	if p.ExtraHeadersJSON == "" {
-		p.ExtraHeadersJSON = "{}"
-	}
-	res, err := s.db.ExecContext(ctx, `INSERT INTO site_proxies (site_id, name, path_prefix, upstream_addr, websocket, extra_headers_json, enabled)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`, p.SiteID, p.Name, p.PathPrefix, p.UpstreamAddr, ws, p.ExtraHeadersJSON, en)
+	normalizeSiteProxyDefaults(&p)
+	res, err := s.db.ExecContext(ctx, `INSERT INTO site_proxies (site_id, name, path_prefix, upstream_addr, websocket, extra_headers_json, profile, streaming, init_timeout, strip_prefix, backends_json, enabled)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		p.SiteID, p.Name, p.PathPrefix, p.UpstreamAddr, ws, p.ExtraHeadersJSON, p.Profile, streaming, p.InitTimeout, stripPrefix, p.BackendsJSON, en)
 	if err != nil {
 		return 0, err
 	}
@@ -341,20 +389,24 @@ func (s *Store) InsertSiteProxy(ctx context.Context, p SiteProxy) (int64, error)
 }
 
 func (s *Store) UpdateSiteProxy(ctx context.Context, p SiteProxy) (bool, error) {
-	ws, en := 0, 0
+	ws, streaming, stripPrefix, en := 0, 0, 0, 0
 	if p.WebSocket {
 		ws = 1
+	}
+	if p.Streaming {
+		streaming = 1
+	}
+	if p.StripPrefix {
+		stripPrefix = 1
 	}
 	if p.Enabled {
 		en = 1
 	}
-	if p.ExtraHeadersJSON == "" {
-		p.ExtraHeadersJSON = "{}"
-	}
+	normalizeSiteProxyDefaults(&p)
 	res, err := s.db.ExecContext(ctx, `UPDATE site_proxies
-		SET name = ?, path_prefix = ?, upstream_addr = ?, websocket = ?, extra_headers_json = ?, enabled = ?
+		SET name = ?, path_prefix = ?, upstream_addr = ?, websocket = ?, extra_headers_json = ?, profile = ?, streaming = ?, init_timeout = ?, strip_prefix = ?, backends_json = ?, enabled = ?
 		WHERE id = ? AND site_id = ?`,
-		p.Name, p.PathPrefix, p.UpstreamAddr, ws, p.ExtraHeadersJSON, en, p.ID, p.SiteID)
+		p.Name, p.PathPrefix, p.UpstreamAddr, ws, p.ExtraHeadersJSON, p.Profile, streaming, p.InitTimeout, stripPrefix, p.BackendsJSON, en, p.ID, p.SiteID)
 	if err != nil {
 		return false, err
 	}

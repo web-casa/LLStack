@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/web-casa/llstack-panel/internal/jobs"
@@ -39,10 +40,16 @@ func mapLitehttpdErr(err error) (int, string) {
 	switch {
 	case errors.Is(err, jobs.ErrInProgress):
 		return http.StatusConflict, "another operation is already in progress for this site"
+	case errors.Is(err, litehttpd.ErrConflict):
+		return http.StatusConflict, err.Error()
+	case errors.Is(err, litehttpd.ErrModSecDetectionOnlyBlocked):
+		return http.StatusBadRequest, litehttpd.ErrModSecDetectionOnlyBlocked.Error()
 	case errors.Is(err, litehttpd.ErrInvalidInput):
 		return http.StatusBadRequest, err.Error()
 	case errors.Is(err, litehttpd.ErrAuditRejected):
 		return http.StatusUnprocessableEntity, "litehttpd-audit --strict rejected the proposed .htaccess"
+	case strings.Contains(strings.ToLower(err.Error()), "conflict"):
+		return http.StatusConflict, "operation conflicted with a concurrent update"
 	default:
 		return http.StatusBadGateway, "litehttpd operation failed"
 	}

@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -15,20 +16,47 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/web-casa/llstack-panel/internal/audit"
 	"github.com/web-casa/llstack-panel/internal/auth"
+	"github.com/web-casa/llstack-panel/internal/ols"
+	"github.com/web-casa/llstack-panel/internal/priv"
+	"github.com/web-casa/llstack-panel/internal/privclient"
 	"github.com/web-casa/llstack-panel/internal/site"
 	"github.com/web-casa/llstack-panel/internal/store"
 )
 
 type fakeMCPSites struct {
-	reconciled int32
+	reconciled         int32
+	reconciledUnlocked int32
+	lockProbe          *ols.SiteLockMap
+	lockWasHeld        int32
 }
 
 func (f *fakeMCPSites) Create(_ context.Context, _ site.CreateRequest) (string, error) { return "newsite", nil }
 func (f *fakeMCPSites) ReconcileVhost(_ context.Context, _ string) error {
 	atomic.AddInt32(&f.reconciled, 1)
+	return nil
+}
+func (f *fakeMCPSites) ReconcileVhostUnlocked(_ context.Context, siteID string) error {
+	atomic.AddInt32(&f.reconciledUnlocked, 1)
+	if f.lockProbe != nil {
+		// Verify caller already holds the shared site lock: attempting Lock from a goroutine
+		// must NOT complete before we return.
+		ch := make(chan struct{})
+		go func() {
+			u := f.lockProbe.Lock(siteID)
+			close(ch)
+			u()
+		}()
+		select {
+		case <-ch:
+			atomic.StoreInt32(&f.lockWasHeld, 0)
+		case <-time.After(30 * time.Millisecond):
+			atomic.StoreInt32(&f.lockWasHeld, 1)
+		}
+	}
 	return nil
 }
 
@@ -236,5 +264,193 @@ func TestBuildSkillTarGzContainsSkillAndReferences(t *testing.T) {
 		if !found[want] {
 			t.Fatalf("skill bundle missing %s (found: %v)", want, found)
 		}
+	}
+}
+
+func startFakePrivUnixServer(t *testing.T, handler func(priv.Request) priv.Response) *privclient.Client {
+	t.Helper()
+	sock := filepath.Join(t.TempDir(), "priv.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("listen unix: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer func() { _ = c.Close() }()
+				var req priv.Request
+				if err := json.NewDecoder(c).Decode(&req); err != nil {
+					return
+				}
+				resp := handler(req)
+				resp.RequestID = req.RequestID
+				b, _ := json.Marshal(resp)
+				_, _ = c.Write(append(b, '\n'))
+			}(conn)
+		}
+	}()
+	return privclient.New(sock, 3*time.Second)
+}
+
+func TestMCPLiteHTTPDv3ReadOnlyAdminTools(t *testing.T) {
+	srv, st, _, adminRO, tenantRW := setupMCPTest(t)
+	ctx := context.Background()
+	_ = st.SetSetting(ctx, SettingEnabledKey, "1")
+
+	// Seed active WordPress site + suspended WordPress site to verify auto-collection.
+	_ = st.InsertSite(ctx, store.Site{ID: "wp1", Name: "wp1.test", LinuxUser: "www-wp1", HomeDir: "/srv/llstack/sites/wp1/home", Status: "active", AppType: "wordpress"})
+	_ = st.InsertSite(ctx, store.Site{ID: "wp2", Name: "wp2.test", LinuxUser: "www-wp2", HomeDir: "/srv/llstack/sites/wp2/home", Status: "suspended", AppType: "wordpress"})
+
+	var capturedWPSites []string
+	var capMu sync.Mutex
+	srv.deps.Priv = startFakePrivUnixServer(t, func(req priv.Request) priv.Response {
+		switch req.Op {
+		case "litehttpd.capabilities":
+			return priv.Response{OK: true, Data: map[string]any{"ols_version": "3.4.1", "worker_vault": true}}
+		case "litehttpd.telemetry":
+			return priv.Response{OK: true, Data: map[string]any{"rtreport_available": true, "rtreport_status": "ok"}}
+		case "litehttpd.ols_audit":
+			var a struct {
+				WPSiteIDs []string `json:"wp_site_ids"`
+			}
+			_ = json.Unmarshal(req.Args, &a)
+			capMu.Lock()
+			capturedWPSites = append([]string(nil), a.WPSiteIDs...)
+			capMu.Unlock()
+			return priv.Response{OK: true, Data: map[string]any{"passed": true, "wp_site_ids": a.WPSiteIDs}}
+		default:
+			return priv.Response{OK: false, Error: "unexpected op: " + req.Op}
+		}
+	})
+
+	// 1. tools/list hides all 3 tools from tenantRW and exposes all 3 to read-only adminRO.
+	listTenant := doRPC(srv, http.MethodPost, tenantRW, "", "", []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	if body := listTenant.Body.String(); strings.Contains(body, "litehttpd_capabilities") || strings.Contains(body, "litehttpd_ols_audit") || strings.Contains(body, "litehttpd_telemetry") {
+		t.Fatalf("tenant tools/list must not include admin-only litehttpd v3 tools: %s", body)
+	}
+	listAdmin := doRPC(srv, http.MethodPost, adminRO, "", "", []byte(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`))
+	for _, want := range []string{"litehttpd_capabilities", "litehttpd_ols_audit", "litehttpd_telemetry"} {
+		if !strings.Contains(listAdmin.Body.String(), want) {
+			t.Fatalf("adminRO tools/list missing read-only tool %s", want)
+		}
+	}
+
+	// 2. Calling tools as tenantRW MUST be rejected with -32003.
+	for _, name := range []string{"litehttpd_capabilities", "litehttpd_ols_audit", "litehttpd_telemetry"} {
+		payload, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0", "id": 10, "method": "tools/call",
+			"params": map[string]any{"name": name, "arguments": map[string]any{}},
+		})
+		rec := doRPC(srv, http.MethodPost, tenantRW, "", "", payload)
+		var resp rpcResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+		if resp.Error == nil || resp.Error.Code != -32003 {
+			t.Fatalf("tenant calling %s expected -32003, got %+v", name, resp)
+		}
+	}
+
+	// 3. Calling all 3 tools as read-only adminRO succeeds.
+	for _, tc := range []struct {
+		name string
+		want string
+	}{
+		{"litehttpd_capabilities", `"ols_version": "3.4.1"`},
+		{"litehttpd_telemetry", `"rtreport_status": "ok"`},
+		{"litehttpd_ols_audit", `"passed": true`},
+	} {
+		payload, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0", "id": 20, "method": "tools/call",
+			"params": map[string]any{"name": tc.name, "arguments": map[string]any{}},
+		})
+		rec := doRPC(srv, http.MethodPost, adminRO, "", "", payload)
+		var resp struct {
+			Result struct {
+				Content []struct{ Text string `json:"text"` } `json:"content"`
+			} `json:"result"`
+			Error *rpcError `json:"error"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+		if resp.Error != nil || len(resp.Result.Content) == 0 || !strings.Contains(resp.Result.Content[0].Text, tc.want) {
+			t.Fatalf("adminRO calling %s failed: %s", tc.name, rec.Body.String())
+		}
+	}
+
+	// Auto-collection included active wp1 and excluded suspended wp2.
+	capMu.Lock()
+	gotWP := strings.Join(capturedWPSites, ",")
+	capMu.Unlock()
+	if gotWP != "wp1" {
+		t.Fatalf("expected auto-collected wp_site_ids [wp1], got %q", gotWP)
+	}
+
+	// 4. Invalid wp_site_id rejected with -32602.
+	badPayload, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 30, "method": "tools/call",
+		"params": map[string]any{"name": "litehttpd_ols_audit", "arguments": map[string]any{"wp_site_ids": []string{"../evil"}}},
+	})
+	badRec := doRPC(srv, http.MethodPost, adminRO, "", "", badPayload)
+	var badResp rpcResponse
+	_ = json.Unmarshal(badRec.Body.Bytes(), &badResp)
+	if badResp.Error == nil || badResp.Error.Code != -32602 {
+		t.Fatalf("invalid wp_site_id expected -32602, got %+v", badResp)
+	}
+}
+
+func TestMCPCreateSiteProxyHoldsSharedSiteLockAndUsesUnlockedReconcile(t *testing.T) {
+	srv, st, adminRW, _, _ := setupMCPTest(t)
+	ctx := context.Background()
+	_ = st.SetSetting(ctx, SettingEnabledKey, "1")
+	_ = st.SetSetting(ctx, SettingAllowWriteKey, "1")
+
+	locks := ols.NewSiteLockMap()
+	fakeSites := &fakeMCPSites{lockProbe: locks}
+	srv.deps.Sites = fakeSites
+	srv.deps.SiteLocks = locks
+	srv.siteLocks = locks
+
+	propPayload := []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_site_proxy","arguments":{"site_id":"s1","name":"api1","path_prefix":"/api","upstream_addr":"127.0.0.1:4100"}}}`)
+	propRec := doRPC(srv, http.MethodPost, adminRW, "", "", propPayload)
+	var propRPC struct {
+		Result struct {
+			Content []struct{ Text string `json:"text"` } `json:"content"`
+		} `json:"result"`
+		Error *rpcError `json:"error"`
+	}
+	_ = json.Unmarshal(propRec.Body.Bytes(), &propRPC)
+	if propRPC.Error != nil || len(propRPC.Result.Content) == 0 {
+		t.Fatalf("propose create_site_proxy failed: %s", propRec.Body.String())
+	}
+	var propData struct {
+		ProposalToken string `json:"proposal_token"`
+		Tool          string `json:"tool"`
+		ArgsSHA256    string `json:"args_sha256"`
+	}
+	_ = json.Unmarshal([]byte(propRPC.Result.Content[0].Text), &propData)
+
+	confirmBody, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+		"params": map[string]any{"name": "confirm_action", "arguments": map[string]string{
+			"proposal_token": propData.ProposalToken,
+			"tool":           propData.Tool,
+			"args_sha256":    propData.ArgsSHA256,
+		}},
+	})
+	confirmRec := doRPC(srv, http.MethodPost, adminRW, "", "", confirmBody)
+	var confirmResp rpcResponse
+	_ = json.Unmarshal(confirmRec.Body.Bytes(), &confirmResp)
+	if confirmResp.Error != nil {
+		t.Fatalf("confirm create_site_proxy failed: %+v", confirmResp.Error)
+	}
+	if atomic.LoadInt32(&fakeSites.reconciledUnlocked) != 1 {
+		t.Fatalf("expected ReconcileVhostUnlocked called once, got %d (ReconcileVhost=%d)",
+			atomic.LoadInt32(&fakeSites.reconciledUnlocked), atomic.LoadInt32(&fakeSites.reconciled))
+	}
+	if atomic.LoadInt32(&fakeSites.lockWasHeld) != 1 {
+		t.Fatalf("expected shared site lock to be held during ReconcileVhostUnlocked")
 	}
 }

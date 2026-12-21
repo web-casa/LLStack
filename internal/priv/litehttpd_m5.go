@@ -32,7 +32,11 @@ var (
 		"bot-challenge": true,
 		"brute-force":   true,
 		"rate-limit":    true,
+		"ai-policy":     true,
+		"waf":           true,
+		"worker":        true,
 	}
+	maxWhitelistNoteBytes = 128
 	protectedCIDRs = []netip.Prefix{
 		netip.MustParsePrefix("10.0.0.0/8"),      // RFC1918
 		netip.MustParsePrefix("172.16.0.0/12"),   // RFC1918
@@ -96,6 +100,18 @@ type firewalldFlushArgs struct {
 	Source  string `json:"source,omitempty"`
 	All     bool   `json:"all,omitempty"`
 	Confirm string `json:"confirm,omitempty"`
+}
+
+type firewalldWhitelistArgs struct{}
+
+type firewalldAllowArgs struct {
+	Target string `json:"target"`
+	Note   string `json:"note,omitempty"`
+	Force  bool   `json:"force,omitempty"`
+}
+
+type firewalldUnallowArgs struct {
+	Target string `json:"target"`
 }
 
 func validatePolicyStatus(cfg *runtimeCfg, raw json.RawMessage) (policyStatusArgs, error) {
@@ -220,6 +236,9 @@ func ValidateFirewalldTarget(raw string) (string, error) {
 		// Unmap IPv4-mapped IPv6 prefixes (e.g. ::ffff:10.0.0.0/104 -> 10.0.0.0/8)
 		// so they cannot bypass IPv4 prefix length or private-range guards.
 		rawAddr := pfx.Addr()
+		if rawAddr.Zone() != "" {
+			return "", fmt.Errorf("refusing IPv6 zone identifier in CIDR %q", s)
+		}
 		bits := pfx.Bits()
 		if rawAddr.Is4In6() {
 			if bits < 96 {
@@ -250,6 +269,9 @@ func ValidateFirewalldTarget(raw string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("invalid IP %q: %w", s, err)
 	}
+	if addr.Zone() != "" {
+		return "", fmt.Errorf("refusing IPv6 zone identifier in IP %q", s)
+	}
 	addr = addr.Unmap()
 	if err := rejectProtectedAddr(addr); err != nil {
 		return "", err
@@ -271,6 +293,133 @@ func rejectProtectedAddr(addr netip.Addr) error {
 		return errors.New("refusing broadcast address 255.255.255.255")
 	}
 	return nil
+}
+
+var whitelistDeniedCIDRs = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("::1/128"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("fe80::/10"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("224.0.0.0/4"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("ff00::/8"),
+	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("255.255.255.255/32"),
+}
+
+// ValidateFirewalldWhitelistTarget validates an IP or canonical CIDR target for
+// whitelist allow/unallow. Unlike ValidateFirewalldTarget (bans), private/VPN
+// ranges (RFC1918, CGNAT 100.64.0.0/10, ULA fc00::/7) are allowed, while
+// 0.0.0.0/0, ::/0, loopback, link-local, multicast, broadcast, special-purpose
+// reserved/documentation/NAT64 ranges, zone-scoped IPv6, control chars,
+// and overly broad CIDRs (IPv4 < /8, IPv6 < /32) remain rejected.
+func ValidateFirewalldWhitelistTarget(raw string) (string, error) {
+	if hasControlChar(raw) {
+		return "", errors.New("invalid IP or CIDR target: control characters forbidden")
+	}
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > 64 {
+		return "", errors.New("invalid IP or CIDR target")
+	}
+	if strings.Contains(s, "/") {
+		pfx, err := netip.ParsePrefix(s)
+		if err != nil {
+			return "", fmt.Errorf("invalid CIDR %q: %w", s, err)
+		}
+		rawAddr := pfx.Addr()
+		if rawAddr.Zone() != "" {
+			return "", fmt.Errorf("refusing IPv6 zone identifier in CIDR %q", s)
+		}
+		bits := pfx.Bits()
+		if rawAddr.Is4In6() {
+			if bits < 96 {
+				return "", errors.New("refusing overly broad IPv4-mapped IPv6 CIDR")
+			}
+			pfx = netip.PrefixFrom(rawAddr.Unmap(), bits-96).Masked()
+		} else {
+			pfx = pfx.Masked()
+		}
+		addr := pfx.Addr()
+		if pfx.Bits() == 0 {
+			return "", fmt.Errorf("refusing catch-all CIDR %s", pfx.String())
+		}
+		if addr.Is4() && pfx.Bits() < 8 {
+			return "", errors.New("IPv4 whitelist CIDR prefix /8 or narrower is required")
+		}
+		if addr.Is6() && pfx.Bits() < 32 {
+			return "", errors.New("IPv6 whitelist CIDR prefix /32 or narrower is required")
+		}
+		if err := rejectProtectedAddr(addr); err != nil {
+			return "", err
+		}
+		for _, denied := range whitelistDeniedCIDRs {
+			if pfx.Overlaps(denied) {
+				return "", fmt.Errorf("refusing protected CIDR overlapping %s", denied.String())
+			}
+		}
+		return pfx.String(), nil
+	}
+	addr, err := netip.ParseAddr(s)
+	if err != nil {
+		return "", fmt.Errorf("invalid IP %q: %w", s, err)
+	}
+	if addr.Zone() != "" {
+		return "", fmt.Errorf("refusing IPv6 zone identifier in IP %q", s)
+	}
+	addr = addr.Unmap()
+	if err := rejectProtectedAddr(addr); err != nil {
+		return "", err
+	}
+	for _, denied := range whitelistDeniedCIDRs {
+		if denied.Contains(addr) {
+			return "", fmt.Errorf("refusing protected address in %s", denied.String())
+		}
+	}
+	return addr.String(), nil
+}
+
+func validateFirewalldAllow(raw json.RawMessage) (firewalldAllowArgs, error) {
+	var a firewalldAllowArgs
+	if err := strictDecode(raw, &a); err != nil {
+		return a, fmt.Errorf("litehttpd.firewalld_allow: %w", err)
+	}
+	canon, err := ValidateFirewalldWhitelistTarget(a.Target)
+	if err != nil {
+		return a, fmt.Errorf("litehttpd.firewalld_allow: %w", err)
+	}
+	a.Target = canon
+	if hasControlChar(a.Note) {
+		return a, errors.New("litehttpd.firewalld_allow: note must not contain control characters")
+	}
+	note := strings.TrimSpace(a.Note)
+	if len(note) > maxWhitelistNoteBytes {
+		return a, fmt.Errorf("litehttpd.firewalld_allow: note exceeds %d bytes", maxWhitelistNoteBytes)
+	}
+	if strings.ContainsRune(note, ',') {
+		return a, errors.New("litehttpd.firewalld_allow: note must not contain ','")
+	}
+	a.Note = note
+	return a, nil
+}
+
+func validateFirewalldUnallow(raw json.RawMessage) (firewalldUnallowArgs, error) {
+	var a firewalldUnallowArgs
+	if err := strictDecode(raw, &a); err != nil {
+		return a, fmt.Errorf("litehttpd.firewalld_unallow: %w", err)
+	}
+	canon, err := ValidateFirewalldWhitelistTarget(a.Target)
+	if err != nil {
+		return a, fmt.Errorf("litehttpd.firewalld_unallow: %w", err)
+	}
+	a.Target = canon
+	return a, nil
 }
 
 func validateFirewalldStatus(raw json.RawMessage) (firewalldStatusArgs, error) {
@@ -336,7 +485,7 @@ func validateFirewalldFlush(raw json.RawMessage) (firewalldFlushArgs, error) {
 		return a, nil
 	}
 	if !validFWSources[a.Source] {
-		return a, fmt.Errorf("litehttpd.firewalld_flush: source is required when all=false (valid: manual, bot-challenge, brute-force, rate-limit)")
+		return a, fmt.Errorf("litehttpd.firewalld_flush: source is required when all=false (valid: manual, bot-challenge, brute-force, rate-limit, ai-policy, waf, worker)")
 	}
 	return a, nil
 }

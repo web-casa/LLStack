@@ -2,13 +2,18 @@ package litehttpd
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"net"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/web-casa/llstack-panel/internal/audit"
 	"github.com/web-casa/llstack-panel/internal/privclient"
@@ -21,21 +26,50 @@ type privCaller interface {
 }
 
 var (
-	reExplainHost   = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,253}$`)
-	allowedMethods  = map[string]bool{"GET": true, "HEAD": true, "POST": true, "PUT": true, "DELETE": true, "OPTIONS": true, "PATCH": true}
+	reExplainHost  = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,253}$`)
+	allowedMethods = map[string]bool{"GET": true, "HEAD": true, "POST": true, "PUT": true, "DELETE": true, "OPTIONS": true, "PATCH": true}
+
+	sensitiveExplainHeaders = map[string]bool{
+		"authorization":        true,
+		"proxy-authorization":  true,
+		"cookie":               true,
+		"set-cookie":           true,
+		"x-api-key":            true,
+		"signature":            true,
+		"signature-input":      true,
+		"x-litehttpd-edgeauth": true,
+	}
 )
+
+const (
+	explainMaxAuthHeaderBytes = 2048
+	explainMaxHeaders         = 16
+	explainMaxHeaderLineBytes = 512
+	explainMaxTotalHdrBytes   = 512
+)
+
+func isSensitiveExplainHeader(name string) bool {
+	lower := strings.ToLower(name)
+	if sensitiveExplainHeaders[lower] {
+		return true
+	}
+	return strings.HasPrefix(lower, "x-litehttpd-edgeauth-")
+}
 
 // ExplainRequest defines a request simulation query for litehttpd-explain.
 type ExplainRequest struct {
-	URI               string `json:"uri"`
-	Method            string `json:"method"`
-	Host              string `json:"host"`
-	IP                string `json:"ip"`
-	UA                string `json:"ua"`
-	HTTPS             bool   `json:"https"`
-	SimHTTPFails      int    `json:"sim_http_fails"`
-	SimChallengeFails int    `json:"sim_challenge_fails"`
-	SimPowCleared     bool   `json:"sim_pow_cleared"`
+	URI               string   `json:"uri"`
+	Method            string   `json:"method"`
+	Host              string   `json:"host"`
+	IP                string   `json:"ip"`
+	UA                string   `json:"ua"`
+	HTTPS             bool     `json:"https"`
+	SimHTTPFails      int      `json:"sim_http_fails"`
+	SimChallengeFails int      `json:"sim_challenge_fails"`
+	SimPowCleared     bool     `json:"sim_pow_cleared"`
+	AuthHeader        string   `json:"auth_header,omitempty"`
+	Headers           []string `json:"headers,omitempty"`
+	UseBotBundle      bool     `json:"use_bot_bundle,omitempty"`
 }
 
 // Validate normalizes and strictly checks ExplainRequest fields before IPC.
@@ -74,14 +108,167 @@ func (r *ExplainRequest) Validate() error {
 	if r.SimChallengeFails < 0 || r.SimChallengeFails > 1000 {
 		return fmt.Errorf("%w: sim_challenge_fails out of bounds (0..1000)", ErrInvalidInput)
 	}
+	if r.AuthHeader != "" {
+		if hasControlRune(r.AuthHeader) || len(r.AuthHeader) > explainMaxAuthHeaderBytes {
+			return fmt.Errorf("%w: auth_header must be <= %d bytes with no control characters or newlines", ErrInvalidInput, explainMaxAuthHeaderBytes)
+		}
+		trimmed := strings.TrimSpace(r.AuthHeader)
+		if trimmed == "" {
+			r.AuthHeader = ""
+		} else {
+			r.AuthHeader = trimmed
+		}
+	}
+	if len(r.Headers) > explainMaxHeaders {
+		return fmt.Errorf("%w: at most %d custom headers allowed", ErrInvalidInput, explainMaxHeaders)
+	}
+	if len(r.Headers) > 0 {
+		cleaned := make([]string, 0, len(r.Headers))
+		totalBytes := 0
+		for i, raw := range r.Headers {
+			if hasControlRune(raw) || len(raw) > explainMaxHeaderLineBytes {
+				return fmt.Errorf("%w: headers[%d] must be <= %d bytes with no control characters or newlines", ErrInvalidInput, i, explainMaxHeaderLineBytes)
+			}
+			trimmed := strings.TrimSpace(raw)
+			if trimmed == "" {
+				continue
+			}
+			parts := strings.SplitN(trimmed, ":", 2)
+			if len(parts) != 2 {
+				return fmt.Errorf("%w: headers[%d] must use 'Name: Value' format", ErrInvalidInput, i)
+			}
+			name := parts[0]
+			if !isValidHTTPHeaderToken(name) {
+				return fmt.Errorf("%w: headers[%d] has invalid HTTP header name %q", ErrInvalidInput, i, name)
+			}
+			if isSensitiveExplainHeader(name) {
+				return fmt.Errorf("%w: headers[%d] disallows sensitive header %q (use auth_header for Authorization)", ErrInvalidInput, i, name)
+			}
+			val := strings.TrimSpace(parts[1])
+			entry := name + ": " + val
+			totalBytes += len(entry)
+			if totalBytes > explainMaxTotalHdrBytes {
+				return fmt.Errorf("%w: total headers length exceeds %d bytes", ErrInvalidInput, explainMaxTotalHdrBytes)
+			}
+			cleaned = append(cleaned, entry)
+		}
+		r.Headers = cleaned
+	}
 	return nil
 }
 
+const siteLockShards = 64
+
 // Service coordinates unprivileged LiteHTTPD audit, explain, and BotChallenge config.
 type Service struct {
-	store *store.Store
-	priv  privCaller
-	audit *audit.Service
+	store     *store.Store
+	priv      privCaller
+	audit     *audit.Service
+	siteLocks [siteLockShards]sync.Mutex
+}
+
+func validateSiteID(siteID string) error {
+	if !reEdgeSiteID.MatchString(siteID) {
+		return fmt.Errorf("%w: invalid site id %q", ErrInvalidInput, siteID)
+	}
+	return nil
+}
+
+// lockSite serializes all .htaccess read-merge-audit-write-persist-resign operations
+// and EdgeAuth key mutations using a fixed 64-shard mutex array indexed by FNV-32a(siteID).
+func (s *Service) lockSite(siteID string) func() {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(siteID))
+	m := &s.siteLocks[h.Sum32()%siteLockShards]
+	m.Lock()
+	return m.Unlock
+}
+
+func isConflictError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, ErrConflict) {
+		return true
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "conflict") ||
+		strings.Contains(lower, "sha256 mismatch") ||
+		strings.Contains(lower, "changed before signing") ||
+		strings.Contains(lower, "changed concurrently") ||
+		strings.Contains(lower, "modified concurrently")
+}
+
+func wrapPrivMutationErr(prefix string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if isConflictError(err) {
+		return fmt.Errorf("%w: %v", ErrConflict, err)
+	}
+	if strings.Contains(strings.ToLower(err.Error()), "rejected") {
+		return fmt.Errorf("%w: %v", ErrAuditRejected, err)
+	}
+	return fmt.Errorf("%s: %w", prefix, err)
+}
+
+func (s *Service) rollbackHtaccess(ctx context.Context, siteID, existing string, exists bool, writtenContent string, writeRes map[string]any) error {
+	if s.priv == nil {
+		return nil
+	}
+	rbSHA, _ := writeRes["sha256"].(string)
+	if !reEdgeSHA256.MatchString(rbSHA) {
+		sum := sha256.Sum256([]byte(writtenContent))
+		rbSHA = hex.EncodeToString(sum[:])
+	}
+	rbContent := existing
+	if !exists {
+		rbContent = ""
+	}
+	rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	_, err := s.priv.Call(rbCtx, "litehttpd.htaccess_update", map[string]any{
+		"site":            siteID,
+		"content":         rbContent,
+		"strict":          false,
+		"expected_sha256": rbSHA,
+	})
+	return err
+}
+
+func (s *Service) persistSettingCASOrRollback(
+	ctx context.Context,
+	siteID, key, label string,
+	prevRaw string, prevExisted bool, newValue string,
+	existing string, exists bool, merged string, writeRes map[string]any,
+) error {
+	if s.store == nil {
+		return nil
+	}
+	ok, err := s.store.SetSettingCAS(ctx, key, prevRaw, prevExisted, newValue)
+	if err != nil {
+		rbErr := s.rollbackHtaccess(ctx, siteID, existing, exists, merged, writeRes)
+		if rbErr != nil {
+			return fmt.Errorf("persist %s setting: %w (htaccess rollback error: %v)", label, err, rbErr)
+		}
+		return fmt.Errorf("persist %s setting: %w", label, err)
+	}
+	if !ok {
+		rbErr := s.rollbackHtaccess(ctx, siteID, existing, exists, merged, writeRes)
+		if rbErr != nil {
+			return fmt.Errorf("%w: concurrent %s update detected (htaccess rollback error: %v)", ErrConflict, label, rbErr)
+		}
+		return fmt.Errorf("%w: concurrent %s update detected", ErrConflict, label)
+	}
+	return nil
+}
+
+func htaccessExpectedSHA(existing string, exists bool) string {
+	if !exists {
+		return "absent"
+	}
+	sum := sha256.Sum256([]byte(existing))
+	return hex.EncodeToString(sum[:])
 }
 
 // NewService creates a LiteHTTPD feature service backed by llstack-priv.
@@ -100,6 +287,9 @@ func NewServiceWithCaller(st *store.Store, p privCaller, au *audit.Service) *Ser
 
 // AuditSite runs `litehttpd-audit --format json [--strict]` inside the site's UID sandbox.
 func (s *Service) AuditSite(ctx context.Context, siteID string, strict bool) (map[string]any, error) {
+	if err := validateSiteID(siteID); err != nil {
+		return nil, err
+	}
 	if s.priv == nil {
 		return nil, fmt.Errorf("litehttpd audit unavailable: priv helper not connected")
 	}
@@ -131,6 +321,9 @@ func (s *Service) AuditSiteStrictCheck(ctx context.Context, siteID string) error
 
 // ExplainRequest runs `litehttpd-explain --format json` inside the site's UID sandbox.
 func (s *Service) ExplainRequest(ctx context.Context, siteID string, req ExplainRequest) (map[string]any, error) {
+	if err := validateSiteID(siteID); err != nil {
+		return nil, err
+	}
 	if s.priv == nil {
 		return nil, fmt.Errorf("litehttpd explain unavailable: priv helper not connected")
 	}
@@ -162,6 +355,16 @@ func (s *Service) ExplainRequest(ctx context.Context, siteID string, req Explain
 	if req.SimPowCleared {
 		args["sim_pow_cleared"] = true
 	}
+	if req.AuthHeader != "" {
+		// Passed strictly via IPC JSON to priv helper; never put on argv or in audit logs.
+		args["auth_header"] = req.AuthHeader
+	}
+	if len(req.Headers) > 0 {
+		args["headers"] = req.Headers
+	}
+	if req.UseBotBundle {
+		args["use_bot_bundle"] = true
+	}
 	return s.priv.Call(ctx, "litehttpd.explain", args)
 }
 
@@ -171,8 +374,11 @@ func botChallengeSettingKey(siteID string) string {
 
 // GetBotChallenge returns the site's persisted BotChallenge config.
 // SQLite desired state is authoritative; .htaccess is parsed ONLY when no DB record
-// exists yet (initial bootstrap), preventing tenants from spoofing panel state.
+// exists yet (!ok), preventing tenants from spoofing panel state when DB rows exist.
 func (s *Service) GetBotChallenge(ctx context.Context, siteID string) (BotChallengeConfig, string, error) {
+	if err := validateSiteID(siteID); err != nil {
+		return DefaultBotChallenge(), "", err
+	}
 	cfg := DefaultBotChallenge()
 	hasPersisted := false
 	if s.store != nil {
@@ -180,13 +386,20 @@ func (s *Service) GetBotChallenge(ctx context.Context, siteID string) (BotChalle
 		if err != nil {
 			return cfg, "", fmt.Errorf("load bot_challenge setting: %w", err)
 		}
-		if ok && raw != "" {
-			if err := json.Unmarshal([]byte(raw), &cfg); err == nil {
-				if norm, err := cfg.NormalizeAndValidate(); err == nil {
-					cfg = norm
-					hasPersisted = true
-				}
+		if ok {
+			if raw == "" {
+				return cfg, "", fmt.Errorf("corrupt bot_challenge setting for site %s: empty value", siteID)
 			}
+			var parsed BotChallengeConfig
+			if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+				return cfg, "", fmt.Errorf("corrupt bot_challenge setting for site %s: %w", siteID, err)
+			}
+			norm, err := parsed.NormalizeAndValidate()
+			if err != nil {
+				return cfg, "", fmt.Errorf("invalid persisted bot_challenge setting for site %s: %w", siteID, err)
+			}
+			cfg = norm
+			hasPersisted = true
 		}
 	}
 	if !hasPersisted {
@@ -204,8 +417,11 @@ func (s *Service) GetBotChallenge(ctx context.Context, siteID string) (BotChalle
 // SaveBotChallenge validates the 5D BotChallenge config, safely reads existing .htaccess
 // (aborting on any non-ENOENT error so custom user rules are never silently wiped),
 // merges the managed block, validates via unprivileged `litehttpd-audit --strict`,
-// atomically installs via `os.OpenRoot`, and persists desired state + audit entry.
+// atomically installs via `os.OpenRoot`, and persists desired state via CAS + audit entry.
 func (s *Service) SaveBotChallenge(ctx context.Context, siteID string, cfg BotChallengeConfig, actor, ip string) (BotChallengeConfig, map[string]any, error) {
+	if err := validateSiteID(siteID); err != nil {
+		return cfg, nil, err
+	}
 	if s.priv == nil {
 		return cfg, nil, fmt.Errorf("priv helper not connected")
 	}
@@ -218,9 +434,24 @@ func (s *Service) SaveBotChallenge(ctx context.Context, siteID string, cfg BotCh
 		return cfg, nil, fmt.Errorf("%w: %v", ErrInvalidInput, err)
 	}
 
-	existing, _, err := s.readSiteHtaccess(ctx, siteID)
+	unlock := s.lockSite(siteID)
+	defer unlock()
+
+	existing, exists, err := s.readSiteHtaccess(ctx, siteID)
 	if err != nil {
 		return norm, nil, fmt.Errorf("read existing .htaccess before merge (aborted to protect user rules): %w", err)
+	}
+	if HasHtaccessDetectionOnly(existing) {
+		return norm, nil, ErrModSecDetectionOnlyBlocked
+	}
+	key := botChallengeSettingKey(siteID)
+	var prevRaw string
+	var prevExisted bool
+	if s.store != nil {
+		prevRaw, prevExisted, err = s.store.GetSetting(ctx, key)
+		if err != nil {
+			return norm, nil, fmt.Errorf("load bot_challenge setting: %w", err)
+		}
 	}
 	merged, err := MergeManagedBlock(existing, block)
 	if err != nil {
@@ -231,23 +462,22 @@ func (s *Service) SaveBotChallenge(ctx context.Context, siteID string, cfg BotCh
 	}
 
 	res, err := s.priv.Call(ctx, "litehttpd.htaccess_update", map[string]any{
-		"site":    siteID,
-		"content": merged,
-		"strict":  true,
+		"site":            siteID,
+		"content":         merged,
+		"strict":          true,
+		"expected_sha256": htaccessExpectedSHA(existing, exists),
 	})
 	if err != nil {
-		if strings.Contains(err.Error(), "rejected") {
-			return norm, nil, fmt.Errorf("%w: %v", ErrAuditRejected, err)
-		}
-		return norm, nil, fmt.Errorf("apply bot_challenge .htaccess: %w", err)
+		return norm, nil, wrapPrivMutationErr("apply bot_challenge .htaccess", err)
 	}
 	if s.store != nil {
 		b, err := json.Marshal(norm)
 		if err != nil {
-			return norm, res, fmt.Errorf("marshal bot_challenge setting: %w", err)
+			_ = s.rollbackHtaccess(ctx, siteID, existing, exists, merged, res)
+			return norm, nil, fmt.Errorf("marshal bot_challenge setting: %w", err)
 		}
-		if err := s.store.SetSetting(ctx, botChallengeSettingKey(siteID), string(b)); err != nil {
-			return norm, res, fmt.Errorf("persist bot_challenge setting: %w", err)
+		if err := s.persistSettingCASOrRollback(ctx, siteID, key, "bot_challenge", prevRaw, prevExisted, string(b), existing, exists, merged, res); err != nil {
+			return norm, nil, err
 		}
 	}
 	if resignErr := s.autoResignIfActive(ctx, siteID, actor, ip); resignErr != nil {
